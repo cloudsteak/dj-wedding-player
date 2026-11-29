@@ -110,17 +110,196 @@ It does not remember which mode you were in, or which songs were loaded on the d
 
 ## Google Drive
 
-Drive is optional. Songs that are already on the tablet do not need it.
+Drive is optional. Songs that are already on the tablet do not need any of this. You only do these steps if you want to browse Google Drive inside WeddingCue and copy mp3 or wav files onto the tablet.
 
-To sign in, a developer adds one line to a file named `local.properties` in this folder:
+WeddingCue does not stream. It downloads a file into the tablet, then plays that copy. It can only see files. It does not change or delete anything in Drive.
 
-```
-WEDDINGCUE_GOOGLE_WEB_CLIENT_ID=the-id-from-google-cloud
-```
+You do the Google Cloud steps once. After that, every computer that builds the app needs the same client id in its own `local.properties` file. The app reads that id when it is built. Changing the file does nothing until you build again and install the app on the tablet again.
 
-That file stays on the computer. It is not part of the project upload. Without that line, the rest of the app still builds and still plays local songs. Drive sign-in will not complete.
+Leave the app in **Testing**. That is the right choice for one DJ and one tablet. Do not publish it to production. Google would then have to review the Drive permission, and that can take a long time.
 
-Disconnecting the Google account only stops browsing. It does not delete songs already downloaded. Clearing the cache is a separate button, and it asks you to confirm. The original file in Drive is not deleted.
+### What you need before you start
+
+- A Google account that can open [Google Cloud Console](https://console.cloud.google.com/).
+- The Google account that owns the music. It can be the same account.
+- The tablet on the internet for browsing and downloading. Playback of songs already downloaded does not need the internet.
+- Android Studio opened on the `dj-wedding-player` folder, with one successful build already done. The sections for Windows 11, MacBook, and Linux Mint explain that build.
+
+### 1. Create a Google Cloud project
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and sign in.
+2. In the top bar, click the project name. Then click **New project**.
+3. Project name: `WeddingCue`. You can leave the organization as "No organization".
+4. Click **Create**. Wait until the new project is selected in the top bar. If it is not, open the project list and choose `WeddingCue`.
+
+Every later step must be done inside this project. If the wrong project is selected, the app will not sign in.
+
+### 2. Turn on the Google Drive API
+
+1. Open [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) while the `WeddingCue` project is selected.
+2. Click **Enable**.
+3. Wait until the button changes to **Manage** or the page says the API is enabled.
+
+### 3. Set up the permission screen
+
+Google asks the DJ, on the tablet, for permission to see Drive files. You configure that question here.
+
+The menu name depends on the age of the console. It is either **APIs & Services → OAuth consent screen**, or **Google Auth platform**.
+
+1. Open [the OAuth consent screen](https://console.cloud.google.com/apis/credentials/consent). If Google sends you to **Google Auth platform**, use **Branding**, **Audience**, and **Data Access** there. The fields are the same.
+2. If it asks for a user type, choose **External**. Then click **Create**.
+3. App name: `WeddingCue`.
+4. User support email: your own email.
+5. Developer contact email: your own email.
+6. Save.
+7. Open **Data Access**, or the **Scopes** step. Click **Add or remove scopes**.
+8. Find the Google Drive API and tick this scope, and only this scope:
+
+   `https://www.googleapis.com/auth/drive.readonly`
+
+   In the list it may be described as seeing and downloading the files in Drive. Do not tick a scope that says the app can change or delete files.
+9. Save. If there is a **Save and continue**, click through until the consent screen is stored.
+10. Open **Audience**, or the **Test users** step. Under **Test users**, click **Add users**.
+11. Type the Gmail address that will sign in on the tablet. That is the account that owns the music. Click **Add**, then **Save**.
+
+Only those test users can sign in while the app stays in Testing. If the DJ uses a different Gmail, add that address too.
+
+In Testing, Google may ask that account to sign in again after about 7 days. A few days before the wedding, open Drive in the app once while the tablet is online. If it asks you to connect again, do it. Songs already downloaded keep playing either way.
+
+### 4. Find the SHA-1 fingerprint of this computer
+
+Google only accepts the app if it knows the signature of the build on this computer. A debug build from Android Studio uses the debug keystore. Each computer has its own.
+
+1. Open a terminal in the `dj-wedding-player` folder. In Android Studio that is **View → Tool Windows → Terminal**.
+2. On Windows 11 run:
+
+   ```
+   .\gradlew.bat signingReport
+   ```
+
+   On a MacBook or on Linux Mint run:
+
+   ```
+   ./gradlew signingReport
+   ```
+
+3. Wait until it finishes. In the text, find the block whose variant is **debug**. It looks like this:
+
+   ```
+   Variant: debug
+   Config: debug
+   Store: C:\Users\you\.android\debug.keystore
+   Alias: AndroidDebugKey
+   SHA1: AB:CD:EF:12:34:56:78:90:AB:CD:EF:12:34:56:78:90:AB:CD:EF:12
+   ```
+
+4. Copy the whole **SHA1** value, including the colons. Do not copy SHA-256.
+
+If the report says the keystore does not exist, build the app once (`.\gradlew.bat assembleDebug` on Windows, `./gradlew assembleDebug` on a Mac or Linux Mint) and run `signingReport` again. The first Android build creates the debug keystore.
+
+The debug keystore path is:
+
+- Windows 11: `C:\Users\your-name\.android\debug.keystore`
+- MacBook and Linux Mint: `/Users/your-name/.android/debug.keystore` or `/home/your-name/.android/debug.keystore`
+
+If you build on two computers, run `signingReport` on each one. You will add one Android client per SHA-1 in the next step. The web client id stays the same.
+
+### 5. Create the Android client
+
+1. Open [Credentials](https://console.cloud.google.com/apis/credentials).
+2. Click **Create credentials**, then **OAuth client ID**.
+3. If Google asks you to configure the consent screen first, finish section 3 and come back.
+4. Application type: **Android**.
+5. Name: `WeddingCue Android`.
+6. Package name: `app.weddingcue`. Type it exactly like that. No spaces.
+7. SHA-1 certificate fingerprint: paste the SHA1 from section 4.
+8. Click **Create**.
+
+You do not copy a secret from this client. Google recognizes the app by the package name plus the SHA-1.
+
+If you have a second computer, click **Create credentials** again and make another Android client with the same package name and the other SHA-1. Name it `WeddingCue Android Mac` or `WeddingCue Android Windows` so you can tell them apart.
+
+A release build, the kind you sign with your own keystore, has a different SHA-1. The green **Run** button in Android Studio does not use that. You only need a release client if you later install a release package. Create one more Android client then, with that SHA-1, still using the package name `app.weddingcue`.
+
+### 6. Create the web client and copy its id
+
+The app also needs a web client id. It is not a website. It is the id WeddingCue sends when the DJ signs in.
+
+1. On the same Credentials page, click **Create credentials**, then **OAuth client ID**.
+2. Application type: **Web application**.
+3. Name: `WeddingCue web client`.
+4. Leave **Authorized JavaScript origins** empty.
+5. Leave **Authorized redirect URIs** empty.
+6. Click **Create**.
+7. Copy the **Client ID**. It ends with `.apps.googleusercontent.com`. It looks like `123456789012-abcdef.apps.googleusercontent.com`.
+8. Do not copy the client secret. Do not put the secret in the app, in this README, or in git.
+
+If you close the dialog too soon, open the web client in the credentials list. The client id is on its detail page.
+
+### 7. Put the client id on this computer
+
+1. In the `dj-wedding-player` folder, open the file `local.properties`. It sits next to `settings.gradle.kts`, not inside the `app` folder. Android Studio usually creates it on the first build. If it is missing, create it.
+2. Leave the `sdk.dir=...` line as it is. Add this line under it. Paste your own client id. Do not add quotes. Do not add spaces around the `=`.
+
+   ```
+   WEDDINGCUE_GOOGLE_WEB_CLIENT_ID=123456789012-abcdef.apps.googleusercontent.com
+   ```
+
+3. Save the file.
+
+`local.properties` is listed in `.gitignore`. Git does not upload it. That is what you want. Each computer keeps its own copy. The client id on every computer is the same web client id from section 6.
+
+### 8. Build again and install on the tablet
+
+The id is copied into the app at build time. An app that is already on the tablet does not see the new line.
+
+1. In Android Studio, choose **Build → Rebuild Project**. Or, in the terminal:
+
+   Windows 11:
+
+   ```
+   .\gradlew.bat assembleDebug
+   ```
+
+   MacBook or Linux Mint:
+
+   ```
+   ./gradlew assembleDebug
+   ```
+
+2. Press the green **Run** triangle and install onto the tablet again.
+3. On the tablet, turn on Wi-Fi.
+4. In WeddingCue, open **Settings**. Find **Google account**. It should say **Not connected**. Tap **Connect**.
+   You can also open **Library**, then **Google Drive**, then **Connect**. Both buttons start the same sign-in.
+5. Pick the Gmail address you added as a test user. If Google shows a warning that the app is not verified, that is normal in Testing. Choose **Continue** or **Advanced**, then continue, and allow the Drive permission.
+6. Come back to WeddingCue. The Google account line should show that email.
+7. Open **Library**, then **Google Drive**. You should see **My Drive**. Tap a folder. Only folders, mp3 files, and wav files are listed.
+8. Tap **Download** on one song. A progress line appears. When it finishes, open **Downloaded**. The song is there, and **To A** and **To B** are available. Load it and press play.
+
+Until the download finishes, that Drive row cannot be loaded onto a deck.
+
+### 9. If connection fails
+
+The app says **The Google account could not be connected.** Check these in order:
+
+1. The tablet is online. Drive browsing says **A network connection is needed to browse.** when it is not.
+2. The project selected in Google Cloud is `WeddingCue`, and the Drive API is enabled.
+3. The Gmail you picked is listed under test users.
+4. The Android client package name is exactly `app.weddingcue`.
+5. The SHA-1 on that Android client is the **debug** SHA-1 from the computer that installed this build. A SHA-1 from another computer will not match.
+6. `local.properties` contains `WEDDINGCUE_GOOGLE_WEB_CLIENT_ID` with the web client id, not the client secret, and not the Android client name.
+7. You rebuilt the app and installed it again after saving `local.properties`.
+8. The Drive API is enabled, and the consent screen includes the scope `https://www.googleapis.com/auth/drive.readonly`.
+
+Wait one or two minutes after creating the clients, then try **Connect** again. Google sometimes takes that long to recognize a new SHA-1.
+
+### Disconnect, cache, and a missing file
+
+**Disconnect** only stops browsing. Songs already downloaded stay on the tablet.
+
+**Clear cache** in Settings asks you to confirm. It removes the downloaded copies. It does not delete the original in Drive. If you download the same Drive file again, the cue points and the beat data come back.
+
+A playlist or queue row whose file is gone stays in place and shows that it is unavailable. Autoplay skips it. It cannot be loaded.
 
 ## How to try it on Windows 11
 
