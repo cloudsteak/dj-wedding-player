@@ -292,7 +292,7 @@ class DriveClient(
 
     private fun tokenBlocking(): String {
         val account = GoogleSignIn.getLastSignedInAccount(context)?.account ?: error("signed out")
-        return GoogleAuthUtil.getToken(context, account, "oauth2:$DRIVE_SCOPE")
+        return GoogleAuthUtil.getToken(context, account, "oauth2:$SCOPE_READ $SCOPE_FILE $SCOPE_APPDATA")
     }
 
     private suspend fun token(): String = withContext(Dispatchers.IO) { tokenBlocking() }
@@ -313,10 +313,84 @@ class DriveClient(
             mime == "audio/mpeg" || mime == "audio/wav" || mime == "audio/x-wav"
     }
 
+    suspend fun saveBackup(account: Boolean, json: String) = withContext(Dispatchers.IO) {
+        val existing = findBackupId(account)
+        if (existing == null) createBackupFile(account, json) else replaceBackupFile(existing, json)
+    }
+
+    suspend fun loadBackup(account: Boolean): String? = withContext(Dispatchers.IO) {
+        val id = findBackupId(account) ?: return@withContext null
+        getJson(mediaUrl(id))
+    }
+
+    private fun findBackupId(account: Boolean): String? {
+        val query = URLEncoder.encode("name = '$BACKUP_NAME' and trashed = false", "UTF-8")
+        val space = if (account) "&spaces=appDataFolder" else ""
+        val json = JSONObject(getJson("https://www.googleapis.com/drive/v3/files?q=$query$space&fields=files(id)"))
+        val files = json.optJSONArray("files") ?: return null
+        if (files.length() == 0) return null
+        return files.getJSONObject(0).getString("id")
+    }
+
+    private fun createBackupFile(account: Boolean, body: String) {
+        val parent = if (account) "appDataFolder" else "root"
+        val metadata = JSONObject().put("name", BACKUP_NAME).put("parents", org.json.JSONArray().put(parent)).toString()
+        val boundary = "weddingcue-backup-boundary"
+        val payload = buildString {
+            append("--").append(boundary).append("\r\n")
+            append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+            append(metadata).append("\r\n")
+            append("--").append(boundary).append("\r\n")
+            append("Content-Type: application/json\r\n\r\n")
+            append(body).append("\r\n")
+            append("--").append(boundary).append("--")
+        }
+        sendBackup(
+            url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+            method = "POST",
+            contentType = "multipart/related; boundary=$boundary",
+            payload = payload,
+        )
+    }
+
+    private fun replaceBackupFile(id: String, body: String) {
+        sendBackup(
+            url = "https://www.googleapis.com/upload/drive/v3/files/$id?uploadType=media",
+            method = "PATCH",
+            contentType = "application/json",
+            payload = body,
+        )
+    }
+
+    private fun sendBackup(url: String, method: String, contentType: String, payload: String) {
+        var token = tokenBlocking()
+        fun send(current: String): HttpURLConnection {
+            val connection = URL(url).openConnection() as HttpURLConnection
+            connection.requestMethod = method
+            connection.doOutput = true
+            connection.setRequestProperty("Authorization", "Bearer $current")
+            connection.setRequestProperty("Content-Type", contentType)
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            return connection
+        }
+        var connection = send(token)
+        if (connection.responseCode == 401) {
+            GoogleAuthUtil.clearToken(context, token)
+            connection.disconnect()
+            token = tokenBlocking()
+            connection = send(token)
+        }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val text = stream?.bufferedReader()?.readText().orEmpty()
+        connection.disconnect()
+        if (code !in 200..299) error(text.ifBlank { "HTTP $code" })
+    }
+
     private fun options(): GoogleSignInOptions {
         val builder = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             .requestEmail()
-            .requestScopes(Scope(DRIVE_SCOPE))
+            .requestScopes(Scope(SCOPE_READ), Scope(SCOPE_FILE), Scope(SCOPE_APPDATA))
         val clientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
         if (clientId.isNotBlank()) builder.requestIdToken(clientId)
         return builder.build()
@@ -337,6 +411,9 @@ class DriveClient(
     }
 
     companion object {
-        private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+        private const val SCOPE_READ = "https://www.googleapis.com/auth/drive.readonly"
+        private const val SCOPE_FILE = "https://www.googleapis.com/auth/drive.file"
+        private const val SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
+        private const val BACKUP_NAME = "WeddingCue-backup.json"
     }
 }

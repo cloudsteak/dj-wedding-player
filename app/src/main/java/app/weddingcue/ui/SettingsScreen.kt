@@ -1,7 +1,9 @@
 package app.weddingcue.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +39,7 @@ import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.midi.MidiLink
 import app.weddingcue.model.OutputKind
+import com.google.android.gms.auth.UserRecoverableAuthException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -50,12 +53,73 @@ fun SettingsScreen(onBack: () -> Unit) {
     var cacheBytes by remember { mutableLongStateOf(graph.library.cacheBytes()) }
     var freeBytes by remember { mutableLongStateOf(graph.library.freeBytes()) }
     var clearing by remember { mutableStateOf(false) }
+    var backupMessage by remember { mutableStateOf<String?>(null) }
+    var backupWorking by remember { mutableStateOf(false) }
+    var confirmAccount by remember { mutableStateOf(false) }
+    var confirmDrive by remember { mutableStateOf(false) }
+    var confirmTablet by remember { mutableStateOf<Uri?>(null) }
+    var pendingBackup by remember { mutableStateOf<(() -> Unit)?>(null) }
     val context = LocalContext.current
     val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         graph.drive.onSignInResult(result.data)
     }
     val bluetoothPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted.values.all { it }) graph.midi.searchBluetooth()
+    }
+    val backupConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val again = pendingBackup
+        pendingBackup = null
+        if (result.resultCode == Activity.RESULT_OK) again?.invoke()
+    }
+    val createBackupFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            backupWorking = true
+            backupMessage = null
+            val saved = runCatching {
+                graph.backup.writeToTablet(uri, graph.backup.exportJson())
+            }
+            backupWorking = false
+            backupMessage = context.getString(if (saved.isSuccess) R.string.backup_saved else R.string.backup_failed)
+        }
+    }
+    val openBackupFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) confirmTablet = uri
+    }
+    fun runRemote(account: Boolean, restore: Boolean) {
+        if (drive.email == null) {
+            backupMessage = context.getString(R.string.backup_need_account)
+            return
+        }
+        val attempt = {
+            scope.launch {
+                backupWorking = true
+                backupMessage = null
+                val outcome = runCatching {
+                    if (restore) {
+                        val json = graph.drive.loadBackup(account)
+                        if (json == null) error("missing") else graph.backup.restoreJson(json)
+                    } else {
+                        graph.drive.saveBackup(account, graph.backup.exportJson())
+                    }
+                }
+                backupWorking = false
+                outcome.onSuccess {
+                    backupMessage = context.getString(if (restore) R.string.backup_restored else R.string.backup_saved)
+                }.onFailure { error ->
+                    val consent = (error as? UserRecoverableAuthException)?.intent
+                    if (consent != null) {
+                        pendingBackup = { runRemote(account, restore) }
+                        backupConsent.launch(consent)
+                    } else if (error.message == "missing") {
+                        backupMessage = context.getString(R.string.backup_missing)
+                    } else {
+                        backupMessage = context.getString(R.string.backup_failed)
+                    }
+                }
+            }
+        }
+        attempt()
     }
     LaunchedEffect(Unit) { graph.drive.refreshAccount() }
     ScreenColumn(onBack) {
@@ -135,9 +199,61 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Text(drive.email ?: "")
                 TextButton(onClick = graph.drive::disconnect) { Text(stringResource(R.string.drive_disconnect)) }
             }
+            Text(stringResource(R.string.backup_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.backup_body))
+            TextButton(onClick = { createBackupFile.launch("WeddingCue-backup.json") }, enabled = !backupWorking) {
+                Text(stringResource(R.string.backup_save_tablet))
+            }
+            TextButton(onClick = { runRemote(account = true, restore = false) }, enabled = !backupWorking) {
+                Text(stringResource(R.string.backup_save_account))
+            }
+            TextButton(onClick = { runRemote(account = false, restore = false) }, enabled = !backupWorking) {
+                Text(stringResource(R.string.backup_save_drive))
+            }
+            TextButton(onClick = { openBackupFile.launch(arrayOf("application/json", "text/plain", "*/*")) }, enabled = !backupWorking) {
+                Text(stringResource(R.string.backup_restore_tablet))
+            }
+            TextButton(onClick = { confirmAccount = true }, enabled = !backupWorking) {
+                Text(stringResource(R.string.backup_restore_account))
+            }
+            TextButton(onClick = { confirmDrive = true }, enabled = !backupWorking) {
+                Text(stringResource(R.string.backup_restore_drive))
+            }
+            backupMessage?.let { Text(it) }
             Text(stringResource(R.string.name_label), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.app_name))
         }
+    }
+    if (confirmAccount || confirmDrive) {
+        ConfirmDialog(
+            body = stringResource(R.string.backup_confirm),
+            onConfirm = {
+                val account = confirmAccount
+                confirmAccount = false
+                confirmDrive = false
+                runRemote(account = account, restore = true)
+            },
+            onDismiss = {
+                confirmAccount = false
+                confirmDrive = false
+            },
+        )
+    }
+    confirmTablet?.let { uri ->
+        ConfirmDialog(
+            body = stringResource(R.string.backup_confirm),
+            onConfirm = {
+                confirmTablet = null
+                scope.launch {
+                    backupWorking = true
+                    backupMessage = null
+                    val restored = runCatching { graph.backup.restoreJson(graph.backup.readFromTablet(uri)) }
+                    backupWorking = false
+                    backupMessage = context.getString(if (restored.isSuccess) R.string.backup_restored else R.string.backup_failed)
+                }
+            },
+            onDismiss = { confirmTablet = null },
+        )
     }
     if (clearing) {
         ConfirmDialog(

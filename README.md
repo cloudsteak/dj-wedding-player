@@ -153,11 +153,15 @@ The menu name depends on the age of the console. It is either **APIs & Services 
 5. Developer contact email: your own email.
 6. Save.
 7. Open **Data Access**, or the **Scopes** step. Click **Add or remove scopes**.
-8. Find the Google Drive API and tick this scope, and only this scope:
+8. Find the Google Drive API and tick these three scopes:
 
    `https://www.googleapis.com/auth/drive.readonly`
 
-   In the list it may be described as seeing and downloading the files in Drive. Do not tick a scope that says the app can change or delete files.
+   `https://www.googleapis.com/auth/drive.appdata`
+
+   `https://www.googleapis.com/auth/drive.file`
+
+   The first one lets WeddingCue see and download mp3 and wav files. The other two are only for the settings backup: one hidden file on the Google account, and one `WeddingCue-backup.json` file in Drive. Do not tick a scope that says the app can change or delete every file in Drive.
 9. Save. If there is a **Save and continue**, click through until the consent screen is stored.
 10. Open **Audience**, or the **Test users** step. Under **Test users**, click **Add users**.
 11. Type the Gmail address that will sign in on the tablet. That is the account that owns the music. Click **Add**, then **Save**.
@@ -289,7 +293,7 @@ The app says **The Google account could not be connected.** Check these in order
 5. The SHA-1 on that Android client is the **debug** SHA-1 from the computer that installed this build. A SHA-1 from another computer will not match.
 6. `local.properties` contains `WEDDINGCUE_GOOGLE_WEB_CLIENT_ID` with the web client id, not the client secret, and not the Android client name.
 7. You rebuilt the app and installed it again after saving `local.properties`.
-8. The Drive API is enabled, and the consent screen includes the scope `https://www.googleapis.com/auth/drive.readonly`.
+8. The Drive API is enabled, and the consent screen includes `drive.readonly`, `drive.appdata`, and `drive.file`.
 
 Wait one or two minutes after creating the clients, then try **Connect** again. Google sometimes takes that long to recognize a new SHA-1.
 
@@ -300,6 +304,18 @@ Wait one or two minutes after creating the clients, then try **Connect** again. 
 **Clear cache** in Settings asks you to confirm. It removes the downloaded copies. It does not delete the original in Drive. If you download the same Drive file again, the cue points and the beat data come back.
 
 A playlist or queue row whose file is gone stays in place and shows that it is unavailable. Autoplay skips it. It cannot be loaded.
+
+### Backup and restore
+
+In **Settings**, under **Backup**, you can save every setting and bring it back. The backup includes the language, theme, keep awake, audio output, mixer, auto mix, overlap, auto sync, playlists, queue, cue points, beat data, and library folders. It does not copy the music files.
+
+There are three places:
+
+- **Save to the tablet** asks where to put `WeddingCue-backup.json` on the tablet.
+- **Save to the Google account** puts a hidden backup on that Google account. Connect the account first. It does not appear among your songs.
+- **Save to Google Drive** puts `WeddingCue-backup.json` in My Drive.
+
+Restore asks you to confirm, because it replaces the settings, playlists, queue, and cue points that are on the tablet now. If Google asks for permission again, allow the backup scopes from the setup steps, then try the button once more.
 
 ## How to try it on Windows 11
 

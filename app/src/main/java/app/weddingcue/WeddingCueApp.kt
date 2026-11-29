@@ -5,6 +5,7 @@ import app.weddingcue.audio.OutputRouter
 import app.weddingcue.data.AppDatabase
 import app.weddingcue.data.LibraryRepository
 import app.weddingcue.data.PlaylistRepository
+import app.weddingcue.data.SettingsBackup
 import app.weddingcue.data.SettingsRepository
 import app.weddingcue.drive.DriveClient
 import app.weddingcue.engine.AudioEngine
@@ -35,6 +36,7 @@ class AppGraph(app: Application) {
     val outputs = OutputRouter(app, settings)
     val midi = MidiController(app, engine)
     val drive = DriveClient(app, library)
+    val backup = SettingsBackup(app, database, settings, library, engine, outputs)
 
     init {
         analyzer.onDone = { trackId -> engine.onTrackAnalyzed(trackId) }

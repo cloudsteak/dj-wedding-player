@@ -70,6 +70,19 @@ class OutputRouter(
         flow.value = flow.value.copy(message = null)
     }
 
+    fun restoreSaved() {
+        val saved = settings.snapshot()
+        if (saved.outputKind == OutputKind.USB) {
+            val match = usbHardware().firstOrNull { it.id == saved.outputDeviceId }
+            if (match != null) {
+                val name = match.productName?.toString() ?: context.getString(R.string.output_connected)
+                apply(match, OutputKind.USB, match.id, name)
+                return
+            }
+        }
+        apply(speaker(), OutputKind.TABLET, -1, context.getString(R.string.output_tablet))
+    }
+
     fun selectTablet(): Boolean = route(speaker(), OutputKind.TABLET, -1, context.getString(R.string.output_tablet))
 
     fun selectUsb(id: Int): Boolean {

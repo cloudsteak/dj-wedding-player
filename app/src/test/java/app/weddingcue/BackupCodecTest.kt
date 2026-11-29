@@ -1,0 +1,90 @@
+package app.weddingcue
+
+import app.weddingcue.data.AnalysisBackup
+import app.weddingcue.data.BackupCodec
+import app.weddingcue.data.BackupDocument
+import app.weddingcue.data.CueEntity
+import app.weddingcue.data.FolderEntity
+import app.weddingcue.data.PersistedSettings
+import app.weddingcue.data.PlaylistBackup
+import app.weddingcue.data.PlaylistEntity
+import app.weddingcue.data.PlaylistEntryEntity
+import app.weddingcue.data.QueueEntryEntity
+import app.weddingcue.model.MixerState
+import app.weddingcue.model.OutputKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class BackupCodecTest {
+    @Test
+    fun backupRoundTripKeepsSettingsListsCuesAndBeatData() {
+        val original = BackupDocument(
+            settings = PersistedSettings(
+                language = "hu",
+                darkTheme = false,
+                keepAwake = true,
+                outputKind = OutputKind.USB,
+                outputDeviceId = 4,
+                autoSync = true,
+                playlistAutoMix = true,
+                queueAutoMix = false,
+                playlistOverlap = 12,
+                queueOverlap = 3,
+                mixer = MixerState(gainAutoA = false, gainKnobA = 0.25f, master = 0.4f),
+            ),
+            folders = listOf(FolderEntity("content://folder", "Wedding")),
+            cues = listOf(CueEntity("tablet:song", 2, 15_000L)),
+            analysis = listOf(AnalysisBackup("tablet:song", 120f, 40L, 0.2f, "ready")),
+            playlists = listOf(
+                PlaylistBackup(
+                    PlaylistEntity("list-1", "Arrival", 10L),
+                    listOf(
+                        PlaylistEntryEntity(
+                            entryId = "entry-1",
+                            playlistId = "list-1",
+                            position = 0,
+                            trackId = "tablet:song",
+                            title = "Song",
+                            artist = "",
+                            fileName = "song.mp3",
+                            durationMs = 180_000L,
+                            playUri = null,
+                            source = "tablet",
+                        ),
+                    ),
+                ),
+            ),
+            queue = listOf(
+                QueueEntryEntity(
+                    entryId = "queue-1",
+                    position = 0,
+                    trackId = "drive:file",
+                    title = "Queue song",
+                    artist = "Artist",
+                    fileName = "queue.wav",
+                    durationMs = 90_000L,
+                    playUri = "file://queue.wav",
+                    source = "drive",
+                ),
+            ),
+        )
+
+        val restored = BackupCodec.decode(BackupCodec.encode(original))
+
+        assertEquals("hu", restored.settings.language)
+        assertEquals(false, restored.settings.darkTheme)
+        assertEquals(OutputKind.USB, restored.settings.outputKind)
+        assertEquals(12, restored.settings.playlistOverlap)
+        assertEquals(3, restored.settings.queueOverlap)
+        assertEquals(0.25f, restored.settings.mixer.gainKnobA, 0.001f)
+        assertEquals(0.4f, restored.settings.mixer.master, 0.001f)
+        assertEquals("Wedding", restored.folders.single().name)
+        assertEquals(15_000L, restored.cues.single().positionMs)
+        assertEquals(120f, restored.analysis.single().bpm!!, 0.001f)
+        assertEquals("Arrival", restored.playlists.single().playlist.name)
+        assertNull(restored.playlists.single().entries.single().playUri)
+        assertEquals("queue.wav", restored.queue.single().fileName)
+        assertEquals("file://queue.wav", restored.queue.single().playUri)
+    }
+}

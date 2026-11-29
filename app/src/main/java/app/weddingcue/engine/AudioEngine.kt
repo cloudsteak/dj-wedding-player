@@ -132,6 +132,23 @@ class AudioEngine(
         publish()
     }
 
+    fun reloadSavedSettings() {
+        val saved = settings.snapshot()
+        mixer = saved.mixer
+        playlistAutoMix = saved.playlistAutoMix
+        queueAutoMix = saved.queueAutoMix
+        playlistOverlap = saved.playlistOverlap
+        queueOverlap = saved.queueOverlap
+        autoSync = saved.autoSync
+        transition = null
+        applyDeckEq(DeckId.A)
+        applyDeckEq(DeckId.B)
+        applyVolumes()
+        deckA.trackId?.let { reloadCues(it) }
+        deckB.trackId?.let { reloadCues(it) }
+        publish()
+    }
+
     @OptIn(UnstableApi::class)
     fun applyOutput(device: AudioDeviceInfo?) {
         runCatching { deckA.player.setPreferredAudioDevice(device) }

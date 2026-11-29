@@ -47,6 +47,9 @@ interface TrackDao {
     @Query("DELETE FROM tracks WHERE folderUri = :folder")
     suspend fun deleteFolder(folder: String)
 
+    @Query("SELECT * FROM tracks WHERE bpm IS NOT NULL OR firstBeatMs IS NOT NULL OR rms IS NOT NULL")
+    suspend fun analyzed(): List<TrackEntity>
+
     @Query(
         """
         UPDATE tracks
@@ -85,6 +88,12 @@ interface CueDao {
 
     @Query("DELETE FROM cues WHERE trackId = :trackId AND slot = :slot")
     suspend fun delete(trackId: String, slot: Int)
+
+    @Query("SELECT * FROM cues")
+    suspend fun all(): List<CueEntity>
+
+    @Query("DELETE FROM cues")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -134,6 +143,15 @@ interface PlaylistDao {
 
     @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_entries WHERE playlistId = :playlistId")
     suspend fun maxPosition(playlistId: String): Int
+
+    @Query("SELECT * FROM playlists")
+    suspend fun all(): List<PlaylistEntity>
+
+    @Query("DELETE FROM playlists")
+    suspend fun deleteAll()
+
+    @Query("DELETE FROM playlist_entries")
+    suspend fun deleteAllEntries()
 }
 
 @Dao

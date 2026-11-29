@@ -92,6 +92,38 @@ class SettingsRepository(context: Context) {
         emit()
     }
 
+    fun replace(saved: PersistedSettings) {
+        val mixer = saved.mixer
+        prefs.edit()
+            .putString(KEY_LANG, saved.language)
+            .putBoolean(KEY_DARK, saved.darkTheme)
+            .putBoolean(KEY_AWAKE, saved.keepAwake)
+            .putString(KEY_OUTPUT, saved.outputKind.name)
+            .putInt(KEY_OUTPUT_ID, saved.outputDeviceId)
+            .putBoolean(KEY_AUTO_SYNC, saved.autoSync)
+            .putBoolean(KEY_PL_MIX, saved.playlistAutoMix)
+            .putBoolean(KEY_Q_MIX, saved.queueAutoMix)
+            .putInt(KEY_PL_OVERLAP, MixMath.clampOverlap(saved.playlistOverlap))
+            .putInt(KEY_Q_OVERLAP, MixMath.clampOverlap(saved.queueOverlap))
+            .putBoolean(KEY_GAIN_AUTO_A, mixer.gainAutoA)
+            .putBoolean(KEY_GAIN_AUTO_B, mixer.gainAutoB)
+            .putFloat(KEY_GAIN_A, mixer.gainKnobA)
+            .putFloat(KEY_GAIN_B, mixer.gainKnobB)
+            .putFloat(KEY_HI_A, mixer.eqHiA)
+            .putFloat(KEY_MID_A, mixer.eqMidA)
+            .putFloat(KEY_LOW_A, mixer.eqLowA)
+            .putFloat(KEY_HI_B, mixer.eqHiB)
+            .putFloat(KEY_MID_B, mixer.eqMidB)
+            .putFloat(KEY_LOW_B, mixer.eqLowB)
+            .putFloat(KEY_CH_A, mixer.channelA)
+            .putFloat(KEY_CH_B, mixer.channelB)
+            .putFloat(KEY_CROSS, mixer.crossfader)
+            .putFloat(KEY_MASTER, mixer.master)
+            .apply()
+        applyLanguage(saved.language)
+        emit()
+    }
+
     fun setMixer(mixer: MixerState) {
         prefs.edit()
             .putBoolean(KEY_GAIN_AUTO_A, mixer.gainAutoA)
