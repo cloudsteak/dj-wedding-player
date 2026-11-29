@@ -29,7 +29,7 @@ A szolgáltatás a zene lejátszása közben fut, hogy a hang a képernyő kikap
 | Internet, hálózat állapota | Google Drive és a kapcsolat hiánya. |
 | Értesítés, előtérszolgáltatás, médialejátszás | A lejátszás jelzése és folytatása. |
 | Ébren tartás | A lejátszás ne álljon meg, amíg a szám megy. |
-| Hanglejátszás beállítása | Hangerő és a kiválasztott USB- vagy tabletsugárzó. |
+| Hanglejátszás beállítása | Hangerő és a kiválasztott kimenet: tablet, jack, Bluetooth, USB vagy USB-C. |
 | Bluetooth-csatlakozás és Bluetooth-keresés | Csatlakoztatott Bluetooth-hangszóró és MIDI-vezérlő. A keresés helyadatot nem használ. |
 
 Általános fotó- vagy zenemappa-engedély nincs. A mappát a rendszer fájlválasztója adja.

@@ -37,7 +37,7 @@ Downloaded music stays in the tablet cache. The app does not delete or rewrite t
 
 Bluetooth is used to find a MIDI controller and to play through a Bluetooth speaker that is already connected. It is not used for location.
 
-The USB audio device id is stored so the selected output can be remembered. That id stays on the tablet and in your own backup.
+The id of the selected audio output is stored so a jack, Bluetooth, USB, or USB-C device can be remembered. That id stays on the tablet and in your own backup.
 
 The app does not use ads, analytics, an advertising id, or location. It does not create a separate WeddingCue user and it does not ask you for a password held by CloudMentor.
 

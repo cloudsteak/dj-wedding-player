@@ -6,6 +6,8 @@ This is not a Windows app and not a Mac app. A Windows 11 PC, a MacBook, or a Li
 
 The tablet it is made for is a Lenovo Tab M10 Plus (3rd generation), with 4 GB of memory. The app needs Android 13 or newer. The screen is used sideways.
 
+This build is version 1.0.0. The version code is 1. Settings shows the same numbers.
+
 ## What you can do with it
 
 You get two players side by side. The left one is deck A. The right one is deck B. Between them is a mixer, the same idea as a small DJ mixer.
@@ -350,7 +352,7 @@ A short check on the device:
 4. Tap an empty cue pad, then tap it again. The song should jump back to that place.
 5. Open **Playlists**, create a list, add two songs, and start it. Turn **Auto mix** on and set **Overlap** to 8. Near the end of the first song, the next song should start on the other deck.
 6. Open **Queue**, add a song, and start the queue. Its overlap is separate from the playlist overlap.
-7. If you have an FLX-2, plug it in with USB. In Settings, choose that device as the output. The music should move to it without stopping. Unplug it. The music should return to the tablet, and a message should say so.
+7. In **Settings**, under **Audio output**, the tablet speaker is always listed. A 3.5 mm jack, a Bluetooth speaker, a USB device such as the FLX-2, or a USB-C jack/RCA converter appears only after it is connected. Choose one. The music should move to it without stopping. Unplug it. The music should return to the tablet, and a message should say so.
 
 ## How to try it on a MacBook
 

@@ -97,6 +97,7 @@
     <string name="audio_output">Hangkimenet</string>
     <string name="midi">MIDI</string>
     <string name="name_label">Név</string>
+    <string name="app_version">Verzió %1$s (%2$d)</string>
     <string name="not_connected">Nincs csatlakoztatva</string>
     <string name="active_controller">Aktív vezérlő: %1$s</string>
     <string name="delete_playlist_body">Törlöd a listát?</string>

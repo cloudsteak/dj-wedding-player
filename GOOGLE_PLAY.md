@@ -72,7 +72,7 @@ A kész fájl: `app/build/outputs/bundle/release/app-release.aab`. Ezt töltsd f
 
 Ha a négy kulcssor hiányzik, a parancs aláíratlan csomagot készít, és a Play elutasítja. Előbb a 3. lépés.
 
-A kicsinyítés ki van kapcsolva. Az első áruházi csomag így ugyanazt a kódot viszi, mint a mostani teszt. A verziószámot minden új feltöltésnél növelni kell a `app/build.gradle.kts` fájlban: a `versionCode` egész szám, a `versionName` a látható szám.
+A kiadási csomag R8-cal tömörítve készül. A hibakereső csomag nem. A látható verzió most `1.0.0`, a verziószám `1`. Ugyanez jelenik meg a Beállítások alján. Minden új feltöltésnél növeld a `versionCode` egész számot az `app/build.gradle.kts` fájlban, és írd át a `versionName` értéket.
 
 ## 5. API 36, mielőtt a Play befogadja
 
@@ -159,7 +159,7 @@ Az ellenőrzés, az engedélyek és a tartalomminősítés válaszai a `docs/pla
 
 1. Play Console, WeddingCue, tesztelés, belső teszt. Töltsd fel az `app-release.aab` fájlt. A kiadási jegyzet lehet: „Első tabletés próba.”
 2. Tedd tesztelőnek a tableten használt Google-fiókot. A kapott linken telepítsd. A Drive-nál ennek a fióknak az OAuth tesztfelhasználói között is szerepelnie kell, és a Play app signing SHA-1-nek a Cloud projektben.
-3. Próbáld végig: helyi zene, USB-hang, MIDI, Drive-ról letöltés, mentés mindhárom helyre, visszaállítás, magyar és angol, sötét és világos téma.
+3. Próbáld végig: helyi zene, hangkimenet (tablet, jack, Bluetooth, USB, USB-C, amelyik csatlakozik), MIDI, Drive-ról letöltés, mentés mindhárom helyre, visszaállítás, magyar és angol, sötét és világos téma. A Beállítások alján a verziónak 1.0.0 (1) kell lennie.
 4. Csak utána jöhet a nyilvános élesítés, ha az 5. lépés API 36-os csomagja megvan, a 8. képek megvannak, a 10. webcím él, és a 6. lépés OAuth-döntése tisztázott.
 
 A belső teszt nem látszik az áruházban. A nyilvános közzététel után a CloudMentor neve a WeddingCue alatt jelenik meg.

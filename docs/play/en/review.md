@@ -29,7 +29,7 @@ The service runs while music is playing so the sound continues after the screen 
 | Internet, network state | Google Drive, and showing when the network is missing. |
 | Notifications, foreground service, media playback | Showing and continuing playback. |
 | Wake lock | Playback keeps running while a track is playing. |
-| Modify audio settings | Volume and the selected USB or tablet speaker. |
+| Modify audio settings | Volume and the selected output: tablet, jack, Bluetooth, USB, or USB-C. |
 | Bluetooth connect and Bluetooth scan | A connected Bluetooth speaker and a MIDI controller. The scan does not use location. |
 
 There is no general photo or music-library permission. The folder comes from the system file picker.

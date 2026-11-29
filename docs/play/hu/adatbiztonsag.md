@@ -11,7 +11,7 @@ A WeddingCue nem küld adatot a CloudMentor szerverére, mert ilyen szerver ninc
 | Személyes adatok, e-mail-cím | Gyűjtve, nem megosztva | A csatlakoztatott Google-fiók címe megjelenik a Beállításokban. Cél: az alkalmazás működése. A Drive-csatlakozás nem kötelező. |
 | Fájlok és dokumentumok | Gyűjtve, nem megosztva | A felhasználó által indított mentés a saját Google-fiókjába vagy Drive-jára kerül. A CloudMentor nem kapja meg. |
 | Hangfájlok | Nincs gyűjtve | A zene a tableten és a felhasználó Drive-ján marad. A mentés a hangot nem tartalmazza. |
-| Eszköz- vagy egyéb azonosító | Gyűjtve, nem megosztva | A kiválasztott USB-hangkártya azonosítója a beállításban és a mentésben szerepel. Hirdetésazonosító nincs. |
+| Eszköz- vagy egyéb azonosító | Gyűjtve, nem megosztva | A kiválasztott hangkimenet azonosítója a beállításban és a mentésben szerepel. Hirdetésazonosító nincs. |
 | Név, cím, telefon, pénzügy, egészség, üzenetek, fotók, naptár, névjegyek, hely, böngészés, alkalmazástevékenység, diagnosztika | Nincs | Az alkalmazás ezeket nem kéri és nem méri. A Bluetooth-keresés hely nélkül fut. |
 
 A megosztás kérdéseinél a CloudMentor felé a válasz: nem osztjuk meg. A Drive-hívás a felhasználó saját Google-fiókjába megy, az ő kérésére.

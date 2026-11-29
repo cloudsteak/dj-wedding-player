@@ -33,7 +33,7 @@ The app has no server of its own, no ads, and no in-app purchases. WeddingCue do
 ## Release notes for 1.0.0
 
 ```text
-First version. Two decks, cue points, playlists, Google Drive, and a backup of the settings to the tablet, the Google account, or Drive.
+First version, 1.0.0. Two decks, cue points, playlists, Google Drive, backup, and audio output to the tablet, a jack, Bluetooth, USB, or a USB-C converter.
 ```
 
 ## Graphics to capture on the tablet

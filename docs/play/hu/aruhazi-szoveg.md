@@ -33,7 +33,7 @@ Az alkalmazásnak nincs saját szervere, nincs hirdetés és nincs alkalmazáson
 ## Kiadási megjegyzés az 1.0.0-hoz
 
 ```text
-Első változat. Két deck, cue pontok, listák, Google Drive, és a beállítások mentése a tabletre, a Google-fiókba vagy a Drive-ra.
+Első változat, 1.0.0. Két deck, cue pontok, listák, Google Drive, mentés, és hangkimenet a tabletre, jackre, Bluetoothra, USB-re vagy USB-C átalakítóra.
 ```
 
 ## Képek, amiket a tabletről kell mellé tenni

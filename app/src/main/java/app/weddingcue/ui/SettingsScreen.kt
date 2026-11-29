@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import app.weddingcue.BuildConfig
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.midi.MidiLink
@@ -214,6 +215,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             backupMessage?.let { Text(it) }
             Text(stringResource(R.string.name_label), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.app_name))
+            Text(stringResource(R.string.app_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
         }
     }
     if (confirmAccount || confirmDrive) {

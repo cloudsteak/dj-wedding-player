@@ -37,7 +37,7 @@ A letöltött zene a tablet gyorsítótárában marad. A Drive-on lévő eredeti
 
 A Bluetooth a MIDI-vezérlő megkeresésére és a már csatlakoztatott Bluetooth-hangszóróra szolgál. Helymeghatározásra nem használjuk.
 
-Az USB-hangkártya azonosítója azért tárolódik, hogy a kiválasztott hangkimenet megmaradjon. Ez az azonosító a tableten és a saját mentésedben van.
+A kiválasztott hangkimenet azonosítója azért tárolódik, hogy a jack, a Bluetooth, az USB vagy az USB-C eszköz megmaradjon. Ez az azonosító a tableten és a saját mentésedben van.
 
 Az alkalmazás nem használ hirdetést, elemzést, hirdetésazonosítót és helyadatot. Nem hoz létre külön WeddingCue-felhasználót, és nem kér jelszót a CloudMentortől.
 
