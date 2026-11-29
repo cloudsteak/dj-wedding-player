@@ -113,49 +113,10 @@ Gyakorlati sorrend: először belső teszt, a DJ saját Gmail-je tesztfelhaszná
 
 ## 7. Áruházi szöveg
 
-Rövid leírás, legfeljebb 80 karakter.
+A bemásolható magyar és angol szöveg a `docs/play` mappában van. Az alapnyelv a magyar, az angol a fordítás. A rövid és a teljes leírás külön mező a konzolban.
 
-Magyar (67 karakter):
-
-```text
-Esküvői DJ lejátszó tabletre: két deck, cue pontok és Google Drive.
-```
-
-Angol (71 karakter):
-
-```text
-Wedding DJ player for a tablet, with two decks, cues, and Google Drive.
-```
-
-Teljes leírás, magyar:
-
-```text
-A WeddingCue esküvői és rendezvényi lejátszó fekvő tabletre. Két decken indítható a zene, a keverő a hangerőt, a hangszínt és a csatornákat kezeli. A szinkron a pozíciót igazítja, a tempót nem változtatja.
-
-Cue pontból legfeljebb nyolc tehető egy számra. A lejátszási listának és a várólistának külön automatikus keverése és 0–30 másodperces átfedése van. A zene jöhet a tablet mappájából vagy a saját Google Drive-ból. A letöltött másolat a tableten marad.
-
-A beállítások, a listák, a várólista, a cue pontok és az ütemadat menthető a tabletre, a Google-fiók rejtett tárhelyére vagy egy WeddingCue-backup.json fájlba a Drive-on. A mentés a hangfájlokat nem viszi magával.
-
-A lejátszás a képernyő kikapcsolása után is megy. A hang kimehet a tablet hangszórójára vagy USB hangkártyára. Bluetooth MIDI-vezérlő csatlakoztatható. Bluetooth hangkimenet nincs.
-
-Az alkalmazásnak nincs saját szervere, nincs hirdetés és nincs alkalmazáson belüli vásárlás. A közzétevő a CloudMentor.
-```
-
-Teljes leírás, angol:
-
-```text
-WeddingCue is a landscape tablet player for a wedding or another event. Two decks start the music. The mixer handles loudness, tone, and the channel faders. Sync lines up the position and does not change the tempo.
-
-A track can hold up to eight cue points. The playlist and the queue each have their own auto mix and an overlap from 0 to 30 seconds. Music can come from a folder on the tablet or from your own Google Drive. A downloaded copy stays on the tablet.
-
-Settings, playlists, the queue, cue points, and beat data can be saved on the tablet, in a hidden file on the Google account, or as WeddingCue-backup.json in Drive. The backup does not include the music files.
-
-Playback continues while the screen is off. Sound can go to the tablet speaker or to a USB audio interface. A Bluetooth MIDI controller can be connected. Bluetooth is not an audio output.
-
-The app has no server of its own, no ads, and no in-app purchases. The publisher is CloudMentor.
-```
-
-A magyar legyen az alapnyelv. Az angolt fordításként add hozzá. A konzolban a rövid és a teljes leírás külön mező.
+- `docs/play/hu/aruhazi-szoveg.md`
+- `docs/play/en/store-listing.md`
 
 ## 8. Képek
 
@@ -168,57 +129,21 @@ Ezeket a tabletről kell elkészíteni. Ebben a tárolóban nincsenek áruházi 
 
 ## 9. Adatbiztonsági űrlap
 
-A konzol kérdőívét a CloudMentor tölti ki. A kód alapján ezek a válaszok illenek. Ha egy kérdés mást enged, a szűkebb, igaz állítás maradjon.
+A konzol kérdőívének válaszai:
 
-Az alkalmazás nem gyűjt adatot a CloudMentor szerverére, mert ilyen szerver nincs. A következő adatok a tableten keletkeznek, és csak akkor hagyják el a készüléket, ha a felhasználó a saját Google-fiókjába vagy Drive-jára ment, vagy ha a tablet Android-mentése be van kapcsolva.
-
-| Adat | Kell-e bejelölni | Miért |
-| --- | --- | --- |
-| E-mail-cím | Igen, gyűjtve, nem megosztva | A csatlakoztatott Google-fiók címe megjelenik a beállításokban. Cél: az alkalmazás működése. Nem kötelező, a Drive nélkül a helyi zene megy. |
-| Fájlok és dokumentumok | Igen, ha a kérdőív a felhasználó fájljait kéri | A zene és a mentés JSON a felhasználó tárhelye. A CloudMentor nem kapja meg. |
-| Hangfájlok | Helyben maradnak | A Drive-ról letöltött másolat a tablet gyorsítótárában van. A mentés nem tartalmazza a hangot. |
-| Alkalmazástevékenység, hirdetésazonosító, hely | Nem | Nincs analitika, nincs hirdetés, a Bluetooth-keresés hely nélkül fut (`neverForLocation`). |
-| Megosztás harmadik féllel | Nem a CloudMentor részéről | A Drive-hívás közvetlenül a Google felé megy, a felhasználó saját fiókjával. |
-
-Titkosítás átvitel közben: igen, a Google Drive HTTPS-en megy. Törlés: a felhasználó a Beállításokban leválasztja a fiókot, a mentésfájlt a Drive-jából törli, a gyorsítótárat a Beállítások törli. A CloudMentornak nincs külön törlendő fiókja. Fiókot az alkalmazás nem hoz létre, csak a meglévő Google-fiókkal jelentkezik be a Drive-hoz. Az áruházi „fióktörlés” kérdésnél ezt írd be, ne egy üres törlőképernyőt.
-
-Az `android:allowBackup` be van kapcsolva. A tablet saját Android-mentése a beállításokat és az adatbázist a felhasználó Google-fiókjába teheti. Ezt az adatbiztonsági lapon a biztonsági mentés kérdésénél igennek kell venni.
+- `docs/play/hu/adatbiztonsag.md`
+- `docs/play/en/data-safety.md`
 
 ## 10. Adatvédelmi tájékoztató
 
-Nyilvános közzététel előtt a Play egy bárki által nyitható webcímet kér. A szöveget egy CloudMentor oldalra kell kitenni, és a címét beírni a konzolba meg az OAuth hozzájárulási képernyőre. A szögletes részt cseréljétek a saját elérhetőségre.
+Nyilvános közzététel előtt a Play egy bárki által nyitható webcímet kér. A kész szöveg:
 
-Magyar szöveg:
+- `docs/play/hu/adatvedelmi-tajekoztato.md`
+- `docs/play/en/privacy-policy.md`
 
-```text
-Adatvédelmi tájékoztató — WeddingCue
+A magyar oldalt tedd ki nyilvános címre, az angolt mellé. A címet írd be a Play Console-ba és az OAuth hozzájárulási képernyőre.
 
-A WeddingCue alkalmazást a CloudMentor teszi közzé. Az alkalmazásnak nincs saját szervere.
-
-A tabletre másolt zenefájlok, a lejátszási listák, a várólista, a cue pontok, az ütemadat és a beállítások a készüléken maradnak. A Google Drive-ot csak akkor éri el az alkalmazás, ha egy Google-fiókkal csatlakozol. Ilyenkor a Google megkapja a bejelentkezést. Az alkalmazás a fiók e-mail-címét megjeleníti, a Drive-on a zenéket olvassa, és a mentést egy rejtett fiókfájlba vagy egy WeddingCue-backup.json fájlba írja. A hangfájlokat a mentés nem tartalmazza. Ezek a fájlok a te Google-fiókodban vannak, nem a CloudMentorénál.
-
-A Bluetooth a MIDI-vezérlő keresésére szolgál, helymeghatározásra nem. Az USB-hangkártya azonosítója a kiválasztott hangkimenet megjegyzéséhez kell, és a készüléken, illetve a saját mentésben tárolódik.
-
-Nincs hirdetés, nincs analitika, és az alkalmazás nem hoz létre külön WeddingCue-fiókot. A Drive-ról a Beállításokban lehet leválni. A mentésfájlt a Google Drive-ban törölheted. A letöltött zenéket a Beállítások gyorsítótár-törlése veszi le a tabletről. A tablet Android-mentése a készülék saját beállítása szerint másolatot készíthet az alkalmazás adatairól.
-
-Kapcsolat: [CloudMentor e-mail-cím]
-```
-
-Angol szöveg:
-
-```text
-Privacy notice — WeddingCue
-
-WeddingCue is published by CloudMentor. The app has no server of its own.
-
-Music copied onto the tablet, playlists, the queue, cue points, beat data, and settings stay on the device. The app reaches Google Drive only after you connect a Google account. Google then receives the sign-in. The app shows the account email, reads your music on Drive, and writes a backup to a hidden account file or to WeddingCue-backup.json. The backup does not include the music files. Those files stay in your Google account, not with CloudMentor.
-
-Bluetooth is used to find a MIDI controller, not for location. The USB audio device id is stored so the selected output can be remembered, on the device and in your own backup.
-
-There are no ads, no analytics, and no separate WeddingCue account. Disconnect Google Drive in Settings. Delete the backup file in Google Drive. Clear the cache in Settings to remove downloaded music from the tablet. The tablet’s own Android backup may copy the app data, according to the device settings.
-
-Contact: [CloudMentor email address]
-```
+Az ellenőrzés, az engedélyek és a tartalomminősítés válaszai a `docs/play/hu/felulvizsgalat.md` és a `docs/play/en/review.md` fájlban vannak. A mappa tartalmát a `docs/play/README.md` sorolja.
 
 ## 11. Tartalom, hirdetés, hozzáférés
 
