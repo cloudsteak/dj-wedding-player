@@ -35,7 +35,7 @@ Downloaded music stays in the tablet cache. The app does not delete or rewrite t
 
 ## Other data on the device
 
-Bluetooth is used to find a MIDI controller. It is not used for location.
+Bluetooth is used to find a MIDI controller and to play through a Bluetooth speaker that is already connected. It is not used for location.
 
 The USB audio device id is stored so the selected output can be remembered. That id stays on the tablet and in your own backup.
 

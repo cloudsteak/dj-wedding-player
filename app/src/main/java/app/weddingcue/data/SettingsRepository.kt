@@ -165,11 +165,8 @@ class SettingsRepository(context: Context) {
             crossfader = prefs.getFloat(KEY_CROSS, 0.5f),
             master = prefs.getFloat(KEY_MASTER, MixMath.DEFAULT_MASTER),
         )
-        val kind = if (prefs.getString(KEY_OUTPUT, OutputKind.TABLET.name) == OutputKind.USB.name) {
-            OutputKind.USB
-        } else {
-            OutputKind.TABLET
-        }
+        val storedKind = prefs.getString(KEY_OUTPUT, OutputKind.TABLET.name)
+        val kind = OutputKind.entries.firstOrNull { it.name == storedKind } ?: OutputKind.TABLET
         return PersistedSettings(
             language = prefs.getString(KEY_LANG, "system") ?: "system",
             darkTheme = prefs.getBoolean(KEY_DARK, true),

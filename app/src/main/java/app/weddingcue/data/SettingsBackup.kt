@@ -153,7 +153,7 @@ object BackupCodec {
             language = json.optString("language", "system"),
             darkTheme = json.optBoolean("darkTheme", true),
             keepAwake = json.optBoolean("keepAwake", false),
-            outputKind = if (json.optString("outputKind") == OutputKind.USB.name) OutputKind.USB else OutputKind.TABLET,
+            outputKind = OutputKind.entries.firstOrNull { it.name == json.optString("outputKind") } ?: OutputKind.TABLET,
             outputDeviceId = json.optInt("outputDeviceId", -1),
             autoSync = json.optBoolean("autoSync", false),
             playlistAutoMix = json.optBoolean("playlistAutoMix", false),

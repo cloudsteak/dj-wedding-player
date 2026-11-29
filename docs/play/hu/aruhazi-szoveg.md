@@ -25,7 +25,7 @@ Cue pontból legfeljebb nyolc tehető egy számra. A lejátszási listának és 
 
 A beállítások, a listák, a várólista, a cue pontok és az ütemadat menthető a tabletre, a Google-fiók rejtett tárhelyére vagy egy WeddingCue-backup.json fájlba a Drive-on. A mentés a hangfájlokat nem viszi magával.
 
-A lejátszás a képernyő kikapcsolása után is megy. A hang kimehet a tablet hangszórójára vagy USB hangkártyára. Bluetooth MIDI-vezérlő csatlakoztatható. Bluetooth hangkimenet nincs.
+A lejátszás a képernyő kikapcsolása után is megy. A hang kimehet a tablet hangszórójára, a 3,5 mm-es jackre, ha van, egy csatlakoztatott Bluetooth-hangszóróra, USB hangeszközre, vagy az USB-C portra kötött jack–RCA átalakítóra. Bluetooth MIDI-vezérlő is csatlakoztatható.
 
 Az alkalmazásnak nincs saját szervere, nincs hirdetés és nincs alkalmazáson belüli vásárlás. A WeddingCue nem ad zenét. A lejátszott és a tableten vagy a Google Drive-on tárolt felvételek jogtisztaságáért a felhasználó felel. A CloudMentor ezt nem vizsgálja, és ezért felelősséget nem vállal. A közzétevő a CloudMentor.
 ```

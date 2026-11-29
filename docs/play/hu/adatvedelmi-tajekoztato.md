@@ -35,7 +35,7 @@ A letöltött zene a tablet gyorsítótárában marad. A Drive-on lévő eredeti
 
 ## Egyéb adatok a készüléken
 
-A Bluetooth a MIDI-vezérlő megkeresésére szolgál. Helymeghatározásra nem használjuk.
+A Bluetooth a MIDI-vezérlő megkeresésére és a már csatlakoztatott Bluetooth-hangszóróra szolgál. Helymeghatározásra nem használjuk.
 
 Az USB-hangkártya azonosítója azért tárolódik, hogy a kiválasztott hangkimenet megmaradjon. Ez az azonosító a tableten és a saját mentésedben van.
 

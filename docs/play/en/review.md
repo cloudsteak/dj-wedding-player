@@ -30,7 +30,7 @@ The service runs while music is playing so the sound continues after the screen 
 | Notifications, foreground service, media playback | Showing and continuing playback. |
 | Wake lock | Playback keeps running while a track is playing. |
 | Modify audio settings | Volume and the selected USB or tablet speaker. |
-| Bluetooth connect and Bluetooth scan | A MIDI controller. The scan does not use location. |
+| Bluetooth connect and Bluetooth scan | A connected Bluetooth speaker and a MIDI controller. The scan does not use location. |
 
 There is no general photo or music-library permission. The folder comes from the system file picker.
 

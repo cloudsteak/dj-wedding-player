@@ -25,7 +25,6 @@
     <string name="keep_awake">Képernyő ébren tartása</string>
     <string name="awake_short">Ébren</string>
     <string name="output_tablet">Tablet</string>
-    <string name="output_connected">Csatlakoztatott eszköz</string>
     <string name="gain_auto">Auto</string>
     <string name="eq_flat">Lapos</string>
     <string name="master">Master</string>
@@ -67,10 +66,13 @@
     <string name="theme_light">Világos</string>
     <string name="lang_hu">Magyar</string>
     <string name="lang_en">English</string>
-    <string name="bluetooth_not_output">A Bluetooth nem hangkimenet.</string>
-    <string name="connect_usb_prompt">Csatlakoztasd az FLX-2-t vagy egy kompatibilis USB-s hangeszközt.</string>
+    <string name="output_jack">Jack</string>
+    <string name="output_bluetooth">Bluetooth</string>
+    <string name="output_usb">USB</string>
+    <string name="output_usbc">USB-C</string>
+    <string name="output_help">A Tablet a beépített hangszóró. A Jack a 3,5 mm-es kimenet, ha van a tableten és csatlakoztatva van. A Bluetooth egy már csatlakoztatott hangszóró vagy fejhallgató. Az USB egy hangeszköz, például a Pioneer DJ FLX-2. Az USB-C a portra kötött jack vagy RCA átalakító (DA/AD). Ha a rendszer ezt USB-ként látja, az USB sorban jelenik meg. Ami nincs csatlakoztatva, az nem választható.</string>
     <string name="output_not_ready">Az új kimenet nem kész. A hang a jelenlegi kimeneten marad.</string>
-    <string name="output_fell_back">A csatlakoztatott eszköz lecsatlakozott. A hang a tabletre váltott.</string>
+    <string name="output_fell_back">A kiválasztott kimenet lecsatlakozott. A hang a tabletre váltott.</string>
     <string name="midi_none">Nincs vezérlő</string>
     <string name="midi_wired">Vezetékes</string>
     <string name="midi_bluetooth">Bluetooth</string>

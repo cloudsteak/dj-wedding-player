@@ -140,22 +140,14 @@ fun SettingsScreen(onBack: () -> Unit) {
             RowChoice(stringResource(R.string.keep_awake), settings.keepAwake) { graph.settings.setKeepAwake(!settings.keepAwake) }
             Switch(checked = settings.keepAwake, onCheckedChange = graph.settings::setKeepAwake)
             Text(stringResource(R.string.audio_output), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.output_help))
             RowChoice(stringResource(R.string.output_tablet), output.kind == OutputKind.TABLET) { graph.outputs.selectTablet() }
-            if (output.devices.isEmpty()) {
-                Text(stringResource(R.string.connect_usb_prompt))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = false, onClick = null, enabled = false)
-                    Text(stringResource(R.string.output_connected))
-                }
-            } else {
-                output.devices.forEach { device ->
-                    RowChoice(
-                        device.name,
-                        output.kind == OutputKind.USB && output.deviceId == device.id,
-                    ) { graph.outputs.selectUsb(device.id) }
-                }
+            output.devices.forEach { device ->
+                RowChoice(
+                    device.name,
+                    output.kind == device.kind && output.deviceId == device.id,
+                ) { graph.outputs.selectDevice(device.id) }
             }
-            Text(stringResource(R.string.bluetooth_not_output))
             output.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text(stringResource(R.string.midi), style = MaterialTheme.typography.titleMedium)
             val active = midi.activeName ?: stringResource(R.string.midi_none)

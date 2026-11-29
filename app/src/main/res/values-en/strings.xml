@@ -25,7 +25,6 @@
     <string name="keep_awake">Keep screen awake</string>
     <string name="awake_short">Awake</string>
     <string name="output_tablet">Tablet</string>
-    <string name="output_connected">Connected device</string>
     <string name="gain_auto">Auto</string>
     <string name="eq_flat">Flat</string>
     <string name="master">Master</string>
@@ -67,10 +66,13 @@
     <string name="theme_light">Light</string>
     <string name="lang_hu">Magyar</string>
     <string name="lang_en">English</string>
-    <string name="bluetooth_not_output">Bluetooth is not an audio output.</string>
-    <string name="connect_usb_prompt">Connect the FLX-2 or a compatible USB audio device.</string>
+    <string name="output_jack">Jack</string>
+    <string name="output_bluetooth">Bluetooth</string>
+    <string name="output_usb">USB</string>
+    <string name="output_usbc">USB-C</string>
+    <string name="output_help">Tablet is the speaker built into the tablet. Jack is the 3.5 mm output when the tablet has one and a plug is connected. Bluetooth is a speaker or headphones already connected. USB is a sound device such as the Pioneer DJ FLX-2. USB-C is a jack or RCA converter (DA/AD) plugged into that port. If Android reports that converter as a USB sound device, it appears on the USB row. A choice that is not connected cannot be selected.</string>
     <string name="output_not_ready">The new output is not ready. Audio stays on the current output.</string>
-    <string name="output_fell_back">The connected device disconnected. Audio switched to the tablet.</string>
+    <string name="output_fell_back">The selected output disconnected. Audio switched to the tablet.</string>
     <string name="midi_none">No controller</string>
     <string name="midi_wired">Wired</string>
     <string name="midi_bluetooth">Bluetooth</string>

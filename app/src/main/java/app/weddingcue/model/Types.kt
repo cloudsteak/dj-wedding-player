@@ -21,7 +21,10 @@ enum class DeckView {
 
 enum class OutputKind {
     TABLET,
+    JACK,
+    BLUETOOTH,
     USB,
+    USB_C,
 }
 
 /** Peak waveform. Values are 0..255. Shared by reference, so ticks do not copy the samples. */

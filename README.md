@@ -17,8 +17,8 @@ You can:
 - Set up to 8 saved places in a song. These are called cue points. They belong to the song, not to the deck.
 - See the shape of the song (the waveform) and jump to a place by touching it.
 - Match the beat of the two songs. This moves the position only. It does not speed a song up or slow it down.
-- Send the sound to the tablet speaker, or to a USB sound device such as a Pioneer DJ FLX-2.
-- Control the same buttons from that USB device, or from a Bluetooth controller. Bluetooth does not carry the music. It only presses the buttons.
+- Send the sound to the tablet speaker, to a 3.5 mm jack when the tablet has one, to a Bluetooth speaker that is already connected, to a USB sound device such as a Pioneer DJ FLX-2, or to a jack/RCA converter plugged into the USB-C port.
+- Control the same buttons from that USB device, or from a Bluetooth controller. Bluetooth can also carry the music to a speaker. The controller and the speaker are chosen separately.
 - Use the app in Hungarian or English, and in a dark or a light theme.
 
 Songs must be mp3 or wav files. Files from Google Drive are copied onto the tablet first. After that, they play from the tablet with no network.
@@ -34,7 +34,6 @@ These are left out on purpose. The buttons for them on a controller do nothing.
 - No loop.
 - No choice of crossfader curve. The crossfader is one straight blend, from deck A on the left to deck B on the right.
 - No separate ceremony list. Guest arrival uses a playlist or a queue. The ceremony is the same two decks, with you loading each song by hand.
-- No Bluetooth speaker or Bluetooth headphones. Bluetooth is for the controller only.
 - No streaming. If the file is not on the tablet, it does not play.
 
 ## Music rights
@@ -96,9 +95,12 @@ The beats are worked out on the tablet, the first time a song is added. That wor
 Pick one output in Settings.
 
 - **Tablet** is the speaker in the tablet.
-- **Connected device** is a USB sound device. The Pioneer DJ FLX-2 is the one this app is aimed at. Other compatible USB sound devices can be used too. If none is plugged in, that choice cannot be selected, and the screen asks you to connect one.
+- **Jack** is the 3.5 mm headphone output. It appears when the tablet has that socket and a plug is connected.
+- **Bluetooth** is a speaker or headphones already connected in Android. Connect it in the tablet settings first. It then appears here. This is separate from the Bluetooth controller.
+- **USB** is a USB sound device. The Pioneer DJ FLX-2 is the one this app is aimed at. Other compatible USB sound devices can be used too.
+- **USB-C** is a jack or RCA converter cable (digital to analog, or analog to digital) plugged into the USB-C port. Android shows it when it recognizes that cable. If Android reports the converter as a USB sound device, it appears on the USB row.
 
-The change is immediate and does not stop the song. If the new output is not ready, the sound stays where it was and the screen says so. If the USB device is unplugged, the sound falls back to the tablet and the screen says so.
+A choice that is not connected cannot be selected. The change is immediate and does not stop the song. If the new output is not ready, the sound stays where it was and the screen says so. If the selected output is unplugged, the sound falls back to the tablet and the screen says so.
 
 One controller is active at a time. A wired USB controller wins over Bluetooth. The same USB cable can carry the sound and the wired control. If you unplug the wire and Bluetooth is still connected, Bluetooth takes over the buttons. The top bar shows the output name and whether the controller is none, wired, or Bluetooth.
 

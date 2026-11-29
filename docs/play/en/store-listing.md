@@ -25,7 +25,7 @@ A track can hold up to eight cue points. The playlist and the queue each have th
 
 Settings, playlists, the queue, cue points, and beat data can be saved on the tablet, in a hidden file on the Google account, or as WeddingCue-backup.json in Drive. The backup does not include the music files.
 
-Playback continues while the screen is off. Sound can go to the tablet speaker or to a USB audio interface. A Bluetooth MIDI controller can be connected. Bluetooth is not an audio output.
+Playback continues while the screen is off. Sound can go to the tablet speaker, to a 3.5 mm jack when the tablet has one, to a connected Bluetooth speaker, to a USB audio device, or to a jack/RCA converter on the USB-C port. A Bluetooth MIDI controller can be connected too.
 
 The app has no server of its own, no ads, and no in-app purchases. WeddingCue does not supply music. You are responsible for having the right to play and store the recordings on the tablet or in Google Drive. CloudMentor does not check those rights and accepts no responsibility for them. The publisher is CloudMentor.
 ```
