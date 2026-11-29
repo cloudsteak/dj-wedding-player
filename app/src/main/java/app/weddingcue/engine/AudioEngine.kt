@@ -8,9 +8,11 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import app.weddingcue.R
 import app.weddingcue.data.AppDatabase
 import app.weddingcue.data.LibraryRepository
@@ -130,6 +132,7 @@ class AudioEngine(
         publish()
     }
 
+    @OptIn(UnstableApi::class)
     fun applyOutput(device: AudioDeviceInfo?) {
         runCatching { deckA.player.setPreferredAudioDevice(device) }
         runCatching { deckB.player.setPreferredAudioDevice(device) }

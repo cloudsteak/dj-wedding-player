@@ -1,5 +1,7 @@
 package app.weddingcue.midi
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -7,12 +9,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiManager
 import android.media.midi.MidiReceiver
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import app.weddingcue.engine.AudioEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,7 +84,9 @@ class MidiController(
         context.registerReceiver(discovery, IntentFilter(BluetoothDevice.ACTION_FOUND), Context.RECEIVER_NOT_EXPORTED)
     }
 
+    @SuppressLint("MissingPermission")
     fun searchBluetooth() {
+        if (!canUseBluetooth()) return
         val adapter = bluetoothAdapter() ?: return
         val found = adapter.bondedDevices.orEmpty().mapNotNull { device ->
             val name = runCatching { device.name }.getOrNull() ?: return@mapNotNull null
@@ -90,12 +96,16 @@ class MidiController(
         runCatching { adapter.startDiscovery() }
     }
 
+    @SuppressLint("MissingPermission")
     fun stopSearch() {
+        if (!canUseBluetooth()) return
         runCatching { bluetoothAdapter()?.cancelDiscovery() }
         flow.value = flow.value.copy(scanning = false)
     }
 
+    @SuppressLint("MissingPermission")
     fun connectBluetooth(address: String) {
+        if (!canUseBluetooth()) return
         val adapter = bluetoothAdapter() ?: return
         val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return
         val manager = midiManager ?: return
@@ -195,7 +205,9 @@ class MidiController(
         )
     }
 
+    @SuppressLint("MissingPermission")
     private fun addFound(device: BluetoothDevice) {
+        if (!canUseBluetooth()) return
         val name = runCatching { device.name }.getOrNull() ?: return
         val item = BtDevice(device.address, name)
         val found = flow.value.found.filterNot { it.address == item.address } + item
@@ -211,4 +223,10 @@ class MidiController(
 
     private fun bluetoothAdapter(): BluetoothAdapter? =
         context.getSystemService(BluetoothManager::class.java)?.adapter
+
+    private fun canUseBluetooth(): Boolean {
+        val connect = ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT)
+        val scan = ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN)
+        return connect == PackageManager.PERMISSION_GRANTED && scan == PackageManager.PERMISSION_GRANTED
+    }
 }

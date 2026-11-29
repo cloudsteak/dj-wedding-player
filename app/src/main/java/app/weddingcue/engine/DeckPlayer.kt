@@ -4,15 +4,18 @@ import android.content.Context
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.Waveform
 import kotlin.math.roundToInt
 
+@OptIn(UnstableApi::class)
 internal class DeckPlayer(
     context: Context,
     val id: DeckId,

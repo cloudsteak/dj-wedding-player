@@ -158,4 +158,30 @@ class PlaybackRulesTest {
         assertEquals(EqBand.HI, center.band)
         assertEquals(0f, center.value, 0.05f)
     }
+
+    @Test
+    fun gainKnobIsUnityInTheMiddle() {
+        assertEquals(1f, MixMath.knobToLinear(0.5f), 0.02f)
+        assertTrue(MixMath.knobToLinear(0f) < 1f)
+        assertTrue(MixMath.knobToLinear(1f) > 1f)
+        assertEquals(0.5f, MixMath.linearToKnob(1f), 0.02f)
+    }
+
+    @Test
+    fun autoGainStaysInsideTheSafeRange() {
+        assertEquals(1f, MixMath.autoGainLinear(0f), 0.001f)
+        val quiet = MixMath.autoGainLinear(0.01f)
+        val hot = MixMath.autoGainLinear(0.5f)
+        assertTrue(quiet > hot)
+        assertTrue(quiet in 0.25f..4f)
+        assertTrue(hot in 0.25f..4f)
+    }
+
+    @Test
+    fun playlistAndQueueOverlapUseTheSameLimits() {
+        assertEquals(MixMath.DEFAULT_OVERLAP, MixMath.clampOverlap(8))
+        assertEquals(0, MixMath.clampOverlap(-1))
+        assertEquals(30, MixMath.clampOverlap(31))
+        assertEquals(0.75f, MixMath.DEFAULT_MASTER, 0.001f)
+    }
 }
