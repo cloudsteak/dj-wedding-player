@@ -27,7 +27,7 @@ Settings, playlists, the queue, cue points, and beat data can be saved on the ta
 
 Playback continues while the screen is off. Sound can go to the tablet speaker or to a USB audio interface. A Bluetooth MIDI controller can be connected. Bluetooth is not an audio output.
 
-The app has no server of its own, no ads, and no in-app purchases. The publisher is CloudMentor.
+The app has no server of its own, no ads, and no in-app purchases. WeddingCue does not supply music. You are responsible for having the right to play and store the recordings on the tablet or in Google Drive. CloudMentor does not check those rights and accepts no responsibility for them. The publisher is CloudMentor.
 ```
 
 ## Release notes for 1.0.0

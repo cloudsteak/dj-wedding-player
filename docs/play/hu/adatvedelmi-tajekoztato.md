@@ -9,6 +9,10 @@
 
 A WeddingCue fekvő tabletre készült esküvői és rendezvényi lejátszó. Ennek a tájékoztatónak a készítője a CloudMentor, mint az alkalmazás közzétevője.
 
+## A zenék jogai
+
+A WeddingCue nem szolgáltat, nem ad el és nem licencel zenét. A tableten lejátszott és tárolt felvételek, valamint a Google Drive-ról a tabletre mentett másolatok jogtisztaságáért kizárólag a felhasználó felel. Ide tartozik a tárolás, a lejátszás és a nyilvános megszólaltatás, például egy esküvőn. A CloudMentor a fájlok szerzői jogi helyzetét nem vizsgálja, és nem vállal felelősséget azért, ha a felhasználónak nincs joga egy felvételhez.
+
 ## Mi marad a tableten
 
 A zenefájlok, a lejátszási listák, a várólista, a cue pontok, az ütemadat, a keverő és a többi beállítás a készüléken tárolódik. A CloudMentornak nincs saját szervere, és ezekből a fájlokból nem kap másolatot.

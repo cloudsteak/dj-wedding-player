@@ -27,7 +27,7 @@ A beállítások, a listák, a várólista, a cue pontok és az ütemadat menthe
 
 A lejátszás a képernyő kikapcsolása után is megy. A hang kimehet a tablet hangszórójára vagy USB hangkártyára. Bluetooth MIDI-vezérlő csatlakoztatható. Bluetooth hangkimenet nincs.
 
-Az alkalmazásnak nincs saját szervere, nincs hirdetés és nincs alkalmazáson belüli vásárlás. A közzétevő a CloudMentor.
+Az alkalmazásnak nincs saját szervere, nincs hirdetés és nincs alkalmazáson belüli vásárlás. A WeddingCue nem ad zenét. A lejátszott és a tableten vagy a Google Drive-on tárolt felvételek jogtisztaságáért a felhasználó felel. A CloudMentor ezt nem vizsgálja, és ezért felelősséget nem vállal. A közzétevő a CloudMentor.
 ```
 
 ## Kiadási megjegyzés az 1.0.0-hoz

@@ -9,6 +9,10 @@
 
 WeddingCue is a landscape player for a wedding or another event. This notice is published by CloudMentor, the publisher of the app.
 
+## Music rights
+
+WeddingCue does not supply, sell, or license music. You alone are responsible for having the right to store and play the recordings on the tablet, including any copy saved from Google Drive. That covers storage, playback, and playing the music in public, such as at a wedding. CloudMentor does not check the copyright status of those files and accepts no responsibility if you do not have the right to a recording.
+
 ## What stays on the tablet
 
 Music files, playlists, the queue, cue points, beat data, the mixer, and the other settings are stored on the device. CloudMentor has no server of its own and does not receive a copy of these files.

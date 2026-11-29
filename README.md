@@ -37,6 +37,10 @@ These are left out on purpose. The buttons for them on a controller do nothing.
 - No Bluetooth speaker or Bluetooth headphones. Bluetooth is for the controller only.
 - No streaming. If the file is not on the tablet, it does not play.
 
+## Music rights
+
+WeddingCue does not supply music. Songs come from a folder on the tablet or from the user's own Google Drive. CloudMentor does not check whether a recording may be stored or played, and accepts no responsibility for that. The person who loads a song is responsible for having the right to store it, play it, and play it in public.
+
 ## The five screens
 
 The app opens on the player. There is no intro.
