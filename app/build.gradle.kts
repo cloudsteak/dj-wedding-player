@@ -15,6 +15,15 @@ val localProperties = Properties().apply {
 }
 val googleWebClientId = localProperties.getProperty("WEDDINGCUE_GOOGLE_WEB_CLIENT_ID") ?: ""
 
+fun localOrEnv(name: String): String? =
+    localProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(name)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = localOrEnv("WEDDINGCUE_STORE_FILE")
+val releaseStorePassword = localOrEnv("WEDDINGCUE_STORE_PASSWORD")
+val releaseKeyAlias = localOrEnv("WEDDINGCUE_KEY_ALIAS")
+val releaseKeyPassword = localOrEnv("WEDDINGCUE_KEY_PASSWORD")
+
 android {
     namespace = "app.weddingcue"
     compileSdk = 35
@@ -33,8 +42,22 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (releaseStoreFile != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
