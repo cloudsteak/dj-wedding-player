@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.StatFs
 import androidx.documentfile.provider.DocumentFile
 import app.weddingcue.engine.TrackAnalyzer
+import app.weddingcue.security.DriveSecurity
+import app.weddingcue.security.StorageGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -150,9 +152,10 @@ class LibraryRepository(
     fun freeBytes(): Long = StatFs(context.filesDir.absolutePath).availableBytes
 
     fun cacheFile(fileId: String, name: String): File {
-        val ext = name.substringAfterLast('.', "mp3").lowercase()
+        val id = DriveSecurity.fileId(fileId) ?: error("drive")
+        val ext = name.substringAfterLast('.', "mp3").lowercase().filter { it.isLetterOrDigit() }
         val safe = if (ext == "wav" || ext == "mp3") ext else "mp3"
-        return File(cacheDir(), "$fileId.$safe")
+        return StorageGuard.childFile(cacheDir(), "$id.$safe") ?: error("drive")
     }
 
     suspend fun track(id: String): TrackEntity? = db.tracks().get(id)
@@ -184,9 +187,10 @@ class LibraryRepository(
         return try {
             val uri = Uri.parse(value)
             when (uri.scheme) {
-                "file", null -> {
+                "file" -> {
                     val path = uri.path ?: return false
-                    File(path).exists() && File(path).length() > 0L
+                    val file = File(path)
+                    StorageGuard.isDirectChild(cacheDir(), file) && file.length() > 0L
                 }
                 else -> context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
             }
@@ -253,8 +257,10 @@ class LibraryRepository(
     private fun deletePlayFile(playUri: String?) {
         if (playUri.isNullOrBlank()) return
         val uri = Uri.parse(playUri)
-        if (uri.scheme == "file" || uri.scheme == null) {
-            uri.path?.let { File(it).delete() }
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return
+            val file = File(path)
+            if (StorageGuard.isDirectChild(cacheDir(), file)) file.delete()
         }
     }
 

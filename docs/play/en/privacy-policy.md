@@ -37,7 +37,7 @@ The USB audio device id is stored so the selected output can be remembered. That
 
 The app does not use ads, analytics, an advertising id, or location. It does not create a separate WeddingCue user and it does not ask you for a password held by CloudMentor.
 
-The tablet’s own Android backup, when that device setting is on, may copy the app data into your Google account.
+The app does not give music, playlists, or settings to the tablet’s automatic Android backup. You start WeddingCue’s own backup in Settings.
 
 ## How long it is kept
 

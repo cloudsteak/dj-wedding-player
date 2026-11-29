@@ -8,6 +8,8 @@ import android.net.Uri
 import app.weddingcue.BuildConfig
 import app.weddingcue.R
 import app.weddingcue.data.LibraryRepository
+import app.weddingcue.security.BoundedRead
+import app.weddingcue.security.DriveSecurity
 import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.UserRecoverableAuthException
 import com.google.android.gms.auth.api.signin.GoogleSignIn
@@ -116,13 +118,14 @@ class DriveClient(
                 } else if (!online()) {
                     publish(loading = false, online = false, error = context.getString(R.string.drive_need_network))
                 } else {
-                    publish(loading = false, error = error.message ?: context.getString(R.string.unreadable))
+                    publish(loading = false, error = context.getString(R.string.unreadable))
                 }
             }
         }
     }
 
     fun openFolder(id: String, name: String) {
+        if (DriveSecurity.fileId(id) == null) return
         stack.addLast(id to name)
         browse(reset = false)
     }
@@ -166,7 +169,7 @@ class DriveClient(
                 } else if (!online()) {
                     context.getString(R.string.drive_need_network)
                 } else {
-                    error.message ?: context.getString(R.string.unreadable)
+                    context.getString(R.string.unreadable)
                 }
                 downloads[entry.id] = DownloadState(0f, message)
                 publish(downloads = downloads.toMap(), online = online())
@@ -177,36 +180,48 @@ class DriveClient(
     private suspend fun save(entry: DriveEntry) = withContext(Dispatchers.IO) {
         val file = library.cacheFile(entry.id, entry.name)
         file.parentFile?.mkdirs()
-        var token = token()
-        var connection = open(mediaUrl(entry.id), token)
-        if (connection.responseCode == 401) {
-            GoogleAuthUtil.clearToken(context, token)
-            token = token()
-            connection.disconnect()
-            connection = open(mediaUrl(entry.id), token)
-        }
-        if (connection.responseCode !in 200..299) {
-            val detail = connection.errorStream?.bufferedReader()?.readText().orEmpty()
-            connection.disconnect()
-            error(detail.ifBlank { "HTTP ${connection.responseCode}" })
-        }
-        val total = if (entry.sizeBytes > 0) entry.sizeBytes else connection.contentLengthLong.coerceAtLeast(1L)
-        connection.inputStream.use { input ->
-            FileOutputStream(file).use { output ->
-                val buffer = ByteArray(16 * 1024)
-                var readSum = 0L
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    output.write(buffer, 0, read)
-                    readSum += read
-                    val progress = (readSum.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                    downloads[entry.id] = DownloadState(progress, null)
-                    withContext(Dispatchers.Main) { publish(downloads = downloads.toMap()) }
+        try {
+            var token = token()
+            var connection = followGet(mediaUrl(entry.id), token)
+            if (connection.responseCode == 401) {
+                GoogleAuthUtil.clearToken(context, token)
+                token = token()
+                connection.disconnect()
+                connection = followGet(mediaUrl(entry.id), token)
+            }
+            if (connection.responseCode !in 200..299) {
+                connection.disconnect()
+                file.delete()
+                error("drive")
+            }
+            val declared = entry.sizeBytes.takeIf { it > 0 } ?: connection.contentLengthLong.coerceAtLeast(0L)
+            val cap = if (declared > 0) declared + 1024 * 1024 else MAX_DOWNLOAD_BYTES
+            val total = declared.coerceAtLeast(1L)
+            connection.inputStream.use { input ->
+                FileOutputStream(file).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var readSum = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        readSum += read
+                        if (readSum > cap) {
+                            output.close()
+                            file.delete()
+                            error("drive")
+                        }
+                        output.write(buffer, 0, read)
+                        val progress = (readSum.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        downloads[entry.id] = DownloadState(progress, null)
+                        withContext(Dispatchers.Main) { publish(downloads = downloads.toMap()) }
+                    }
                 }
             }
+            connection.disconnect()
+        } catch (error: Throwable) {
+            file.delete()
+            throw error
         }
-        connection.disconnect()
         val track = library.ensureDriveTrack(entry.id, entry.name, file.length(), Uri.fromFile(file).toString(), true)
         val updated = track.copy(
             playUri = Uri.fromFile(file).toString(),
@@ -220,7 +235,7 @@ class DriveClient(
     }
 
     private suspend fun listFolder(folderId: String): List<DriveEntry> = withContext(Dispatchers.IO) {
-        val parent = if (folderId == "root") "root" else folderId
+        val parent = DriveSecurity.fileId(folderId) ?: return@withContext emptyList()
         val query = "'$parent' in parents and trashed = false and (" +
             "mimeType = 'application/vnd.google-apps.folder' or " +
             "mimeType = 'audio/mpeg' or mimeType = 'audio/wav' or mimeType = 'audio/x-wav')"
@@ -233,7 +248,7 @@ class DriveClient(
                 append("&fields=nextPageToken,files(id,name,mimeType,size)")
                 append("&q=")
                 append(URLEncoder.encode(query, "UTF-8"))
-                if (page != null) {
+                if (page != null && page.length <= 512) {
                     append("&pageToken=")
                     append(URLEncoder.encode(page, "UTF-8"))
                 }
@@ -266,27 +281,45 @@ class DriveClient(
 
     private fun getJson(url: String): String {
         var token = tokenBlocking()
-        var connection = open(url, token)
+        var connection = followGet(url, token)
         if (connection.responseCode == 401) {
             GoogleAuthUtil.clearToken(context, token)
             token = tokenBlocking()
             connection.disconnect()
-            connection = open(url, token)
+            connection = followGet(url, token)
         }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val body = stream?.bufferedReader()?.readText().orEmpty()
+        val body = stream?.let { BoundedRead.text(it) }.orEmpty()
         connection.disconnect()
-        if (code !in 200..299) error(body.ifBlank { "HTTP $code" })
+        if (code !in 200..299) error("drive")
         return body
     }
 
-    private fun open(url: String, token: String): HttpURLConnection {
+    private fun followGet(url: String, token: String): HttpURLConnection {
+        var current = url
+        var authorization: String? = token
+        repeat(3) {
+            if (!DriveSecurity.allowed(current)) error("drive")
+            val connection = openGet(current, authorization)
+            val code = connection.responseCode
+            if (code !in 300..399) return connection
+            val next = DriveSecurity.resolveRedirect(current, connection.getHeaderField("Location"))
+            connection.disconnect()
+            if (next == null) error("drive")
+            current = next
+            authorization = if (DriveSecurity.keepsAuthorization(current)) token else null
+        }
+        error("drive")
+    }
+
+    private fun openGet(url: String, token: String?): HttpURLConnection {
         val connection = URL(url).openConnection() as HttpURLConnection
-        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.instanceFollowRedirects = false
+        connection.requestMethod = "GET"
+        if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
         connection.connectTimeout = 20_000
         connection.readTimeout = 60_000
-        connection.instanceFollowRedirects = true
         return connection
     }
 
@@ -297,8 +330,10 @@ class DriveClient(
 
     private suspend fun token(): String = withContext(Dispatchers.IO) { tokenBlocking() }
 
-    private fun mediaUrl(id: String) =
-        "https://www.googleapis.com/drive/v3/files/${URLEncoder.encode(id, "UTF-8")}?alt=media"
+    private fun mediaUrl(id: String): String {
+        val safe = DriveSecurity.fileId(id) ?: error("drive")
+        return "https://www.googleapis.com/drive/v3/files/${URLEncoder.encode(safe, "UTF-8")}?alt=media"
+    }
 
     private fun online(): Boolean {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
@@ -354,8 +389,9 @@ class DriveClient(
     }
 
     private fun replaceBackupFile(id: String, body: String) {
+        val safe = DriveSecurity.fileId(id) ?: error("drive")
         sendBackup(
-            url = "https://www.googleapis.com/upload/drive/v3/files/$id?uploadType=media",
+            url = "https://www.googleapis.com/upload/drive/v3/files/${URLEncoder.encode(safe, "UTF-8")}?uploadType=media",
             method = "PATCH",
             contentType = "application/json",
             payload = body,
@@ -363,9 +399,11 @@ class DriveClient(
     }
 
     private fun sendBackup(url: String, method: String, contentType: String, payload: String) {
+        if (!DriveSecurity.allowed(url)) error("drive")
         var token = tokenBlocking()
         fun send(current: String): HttpURLConnection {
             val connection = URL(url).openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
             connection.requestMethod = method
             connection.doOutput = true
             connection.setRequestProperty("Authorization", "Bearer $current")
@@ -381,10 +419,8 @@ class DriveClient(
             connection = send(token)
         }
         val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val text = stream?.bufferedReader()?.readText().orEmpty()
         connection.disconnect()
-        if (code !in 200..299) error(text.ifBlank { "HTTP $code" })
+        if (code !in 200..299) error("drive")
     }
 
     private fun options(): GoogleSignInOptions {
@@ -415,5 +451,6 @@ class DriveClient(
         private const val SCOPE_FILE = "https://www.googleapis.com/auth/drive.file"
         private const val SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
         private const val BACKUP_NAME = "WeddingCue-backup.json"
+        private const val MAX_DOWNLOAD_BYTES = 512L * 1024 * 1024
     }
 }

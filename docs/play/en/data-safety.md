@@ -22,6 +22,6 @@ For every sharing question, the answer toward CloudMentor is that the data is no
 - Users can request deletion: yes. Disconnect in Settings, delete the backup file in Drive, clear the cache, or uninstall the app.
 - Processing is not ephemeral. A backup remains until the user deletes it.
 - The app does not create an account. An existing Google account is used only for Drive. A separate account-deletion URL is not required. The privacy notice describes how deletion works.
-- Android backup is enabled in the app (`allowBackup`). If the form asks about backup, answer yes.
+- Automatic Android backup is off. If the form asks about it, answer no. The backup the user starts in WeddingCue stays declared on the files row.
 - Audience: 18 and older. The Families program does not apply.
 - Ads: no.

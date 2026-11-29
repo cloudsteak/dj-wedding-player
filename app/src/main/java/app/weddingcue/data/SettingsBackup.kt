@@ -6,6 +6,7 @@ import app.weddingcue.audio.OutputRouter
 import app.weddingcue.engine.AudioEngine
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
+import app.weddingcue.security.BoundedRead
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -276,6 +277,7 @@ class SettingsBackup(
     }
 
     suspend fun restoreJson(raw: String) {
+        if (raw.toByteArray(Charsets.UTF_8).size > BoundedRead.MAX_TEXT_BYTES) error("too-large")
         val document = withContext(Dispatchers.IO) { BackupCodec.decode(raw) }
         withContext(Dispatchers.Main) { settings.replace(document.settings) }
         withContext(Dispatchers.IO) { writeLibrary(document) }
@@ -292,7 +294,7 @@ class SettingsBackup(
     }
 
     suspend fun readFromTablet(uri: Uri): String = withContext(Dispatchers.IO) {
-        context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: error("unreadable")
+        context.contentResolver.openInputStream(uri)?.use { BoundedRead.text(it) } ?: error("unreadable")
     }
 
     private suspend fun writeLibrary(document: BackupDocument) {
@@ -301,10 +303,12 @@ class SettingsBackup(
             if (folder.treeUri !in wanted) library.removeFolder(folder.treeUri)
         }
         for (folder in document.folders) {
+            val uri = Uri.parse(folder.treeUri)
+            if (uri.scheme != "content" || uri.authority.isNullOrBlank()) continue
             if (db.folders().all().none { it.treeUri == folder.treeUri }) {
                 runCatching {
                     context.contentResolver.takePersistableUriPermission(
-                        Uri.parse(folder.treeUri),
+                        uri,
                         android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
                     )
                 }

@@ -37,7 +37,7 @@ Az USB-hangkártya azonosítója azért tárolódik, hogy a kiválasztott hangki
 
 Az alkalmazás nem használ hirdetést, elemzést, hirdetésazonosítót és helyadatot. Nem hoz létre külön WeddingCue-felhasználót, és nem kér jelszót a CloudMentortől.
 
-A tablet saját Android-mentése, ha a készülék beállításaiban be van kapcsolva, másolatot készíthet az alkalmazás adatairól a te Google-fiókodba.
+Az alkalmazás nem adja át a zenét, a listákat és a beállításokat a tablet automatikus Android-mentésének. A WeddingCue saját mentését te indítod a Beállításokban.
 
 ## Meddig tartjuk
 

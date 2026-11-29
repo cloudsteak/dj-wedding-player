@@ -2,7 +2,9 @@ package app.weddingcue.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -14,6 +16,8 @@ import app.weddingcue.model.DeckId
 
 @Composable
 fun WeddingCueNav() {
+    val view = LocalView.current
+    SideEffect { view.filterTouchesWhenObscured = true }
     val nav = rememberNavController()
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
         NavHost(navController = nav, startDestination = "player") {

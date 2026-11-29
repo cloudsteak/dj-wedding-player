@@ -22,6 +22,6 @@ A megosztás kérdéseinél a CloudMentor felé a válasz: nem osztjuk meg. A Dr
 - A felhasználó kérheti a törlést: igen. Leválasztás a Beállításokban, a mentésfájl törlése a Drive-on, gyorsítótár törlése, az alkalmazás eltávolítása.
 - Az adatkezelés nem ideiglenes. A mentés megmarad, amíg a felhasználó törli.
 - Fiókot az alkalmazás nem hoz létre. A meglévő Google-fiók csak a Drive-hoz kell. Külön fióktörlő cím nem kell. A törlés módját az adatvédelmi tájékoztató írja le.
-- A tablet Android-mentése be van kapcsolva az alkalmazásban (`allowBackup`). Ha a kérdőív a biztonsági mentésre kérdez, a válasz igen.
+- Az automatikus Android-mentés ki van kapcsolva. Ha a kérdőív erre kérdez, a válasz nem. A felhasználó által indított WeddingCue-mentés továbbra is a fájlok sorában szerepel.
 - Célközönség: 18 éves és idősebb. A családoknak szóló program nem vonatkozik rá.
 - Hirdetés: nincs.
