@@ -8,6 +8,35 @@ The tablet it is made for is a Lenovo Tab M10 Plus (3rd generation), with 4 GB o
 
 This build is version 1.0.0. The version code is 1. Settings shows the same numbers.
 
+## Contents
+
+- [What you can do with it](#what-you-can-do-with-it)
+- [What it does not do](#what-it-does-not-do)
+- [Music rights](#music-rights)
+- [The five screens](#the-five-screens)
+- [How playback works](#how-playback-works)
+- [The mixer, cues, and sync](#the-mixer-cues-and-sync)
+- [Sound output and the controller](#sound-output-and-the-controller)
+- [Language, theme, and what is remembered](#language-theme-and-what-is-remembered)
+- [Google Drive](#google-drive)
+  - [What you need before you start](#what-you-need-before-you-start)
+  - [1. Create a Google Cloud project](#1-create-a-google-cloud-project)
+  - [2. Turn on the Google Drive API](#2-turn-on-the-google-drive-api)
+  - [3. Set up the permission screen](#3-set-up-the-permission-screen)
+  - [4. Find the SHA-1 fingerprint of this computer](#4-find-the-sha-1-fingerprint-of-this-computer)
+  - [5. Create the Android client](#5-create-the-android-client)
+  - [6. Create the web client and copy its id](#6-create-the-web-client-and-copy-its-id)
+  - [7. Put the client id on this computer](#7-put-the-client-id-on-this-computer)
+  - [8. Build again and install on the tablet](#8-build-again-and-install-on-the-tablet)
+  - [9. If connection fails](#9-if-connection-fails)
+  - [Disconnect, cache, and a missing file](#disconnect-cache-and-a-missing-file)
+  - [Backup and restore](#backup-and-restore)
+- [How to try it on Windows 11](#how-to-try-it-on-windows-11)
+- [How to try it on a MacBook](#how-to-try-it-on-a-macbook)
+- [How to try it on Linux Mint](#how-to-try-it-on-linux-mint)
+- [Automatic tests in this project](#automatic-tests-in-this-project)
+- [License](#license)
+
 ## What you can do with it
 
 You get two players side by side. The left one is deck A. The right one is deck B. Between them is a mixer, the same idea as a small DJ mixer.
@@ -329,8 +358,14 @@ Restore asks you to confirm, because it replaces the settings, playlists, queue,
 
 1. Open [Android Studio](https://developer.android.com/studio) and download the Windows version.
 2. Run the installer. Keep the suggested choices. This installs the tools the app needs. You do not need to install Java yourself.
-3. On the GitHub page for this project, choose **Code**, then **Download ZIP**. Unzip it. The folder is named `dj-wedding-player`.
-4. Open Android Studio. Choose **Open**, and select that folder. Wait until the bar at the bottom finishes. The first open can take several minutes. That is normal.
+3. Open PowerShell and clone this project. Git creates a folder named `dj-wedding-player`.
+
+   ```
+   git clone https://github.com/cloudsteak/dj-wedding-player.git
+   ```
+
+   Git has to be installed. If PowerShell says the command is not found, install Git from [git-scm.com](https://git-scm.com/) and run the command again.
+4. Open Android Studio. Choose **Open**, and select the `dj-wedding-player` folder. Wait until the bar at the bottom finishes. The first open can take several minutes. That is normal.
 5. On the tablet, open Settings, then About tablet, and tap **Build number** seven times. Go back, open **Developer options**, and turn on **USB debugging**.
 6. Plug the tablet into the PC with a data USB cable. On the tablet, tap **Allow**.
 7. In Android Studio, the tablet name appears in the device list at the top. Press the green **Run** triangle.
@@ -362,7 +397,13 @@ The steps are the same idea as on Windows 11.
 2. If you are not sure which Mac you have, open the Apple menu and choose **About This Mac**. If it says M1, M2, M3, or M4, choose the Apple silicon download. If it says Intel, choose the Intel download.
 3. Open the downloaded file and drag Android Studio to **Applications**.
 4. The first time you open it, the Mac may block it because it came from the internet. Open **System Settings**, then **Privacy & Security**, and choose **Open Anyway**.
-5. Download the project ZIP from GitHub, unzip it, and in Android Studio choose **Open** on the `dj-wedding-player` folder. Wait until the setup finishes.
+5. In Terminal, clone this project, then in Android Studio choose **Open** on the `dj-wedding-player` folder. Wait until the setup finishes.
+
+   ```
+   git clone https://github.com/cloudsteak/dj-wedding-player.git
+   ```
+
+   Git has to be installed. If Terminal says the command is not found, install Git and run the command again. On a Mac you can install it by running `xcode-select --install`.
 6. Turn on USB debugging on the tablet, the same way as in the Windows steps. Use a cable that carries data, not a charge-only cable.
 7. Plug the tablet in, tap **Allow** on the tablet, and press the green **Run** triangle.
 8. Walk through the same short check as on Windows.
@@ -373,7 +414,13 @@ The pretend tablet, from **Device Manager**, works on a MacBook too.
 
 1. Open [Android Studio](https://developer.android.com/studio) and download the Linux version.
 2. Unpack the downloaded file. Inside it, start `studio.sh`. You can also make a menu shortcut from Android Studio the first time it offers one.
-3. Download the project ZIP, unzip it, and open the `dj-wedding-player` folder. Wait until the setup finishes.
+3. In Terminal, clone this project, then open the `dj-wedding-player` folder. Wait until the setup finishes.
+
+   ```
+   git clone https://github.com/cloudsteak/dj-wedding-player.git
+   ```
+
+   Git has to be installed. If Terminal says the command is not found, install Git from the Software Manager and run the command again.
 4. Turn on USB debugging on the tablet and plug it in. If the tablet does not appear, unplug it, plug it in again, and tap **Allow** on the tablet.
 5. Press the green **Run** triangle, then walk through the same short check.
 
