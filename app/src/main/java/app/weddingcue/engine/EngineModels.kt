@@ -1,0 +1,52 @@
+package app.weddingcue.engine
+
+import app.weddingcue.model.DeckId
+import app.weddingcue.model.DeckView
+import app.weddingcue.model.MixerState
+import app.weddingcue.model.PlayMode
+import app.weddingcue.model.Waveform
+
+data class DeckUi(
+    val id: DeckId,
+    val empty: Boolean,
+    val title: String,
+    val artist: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val bpm: Float?,
+    val firstBeatMs: Long?,
+    val playing: Boolean,
+    val pendingStart: Boolean,
+    val cues: List<Long?>,
+    val waveform: Waveform?,
+    val syncEnabled: Boolean,
+)
+
+data class StatusInfo(
+    val mode: PlayMode,
+    val playlistName: String?,
+    val nextTitle: String?,
+    val overlapCountdownMs: Long?,
+    val needsPlaylist: Boolean,
+    val emptyCollection: Boolean,
+)
+
+data class EngineUi(
+    val deckA: DeckUi,
+    val deckB: DeckUi,
+    val mode: PlayMode,
+    val view: DeckView,
+    val playlistAutoMix: Boolean,
+    val queueAutoMix: Boolean,
+    val playlistOverlap: Int,
+    val queueOverlap: Int,
+    val autoSync: Boolean,
+    val mixer: MixerState,
+    val meterA: Float,
+    val meterB: Float,
+    val masterMeter: Float,
+    val displayedGainA: Float,
+    val displayedGainB: Float,
+    val status: StatusInfo,
+    val banner: String?,
+)

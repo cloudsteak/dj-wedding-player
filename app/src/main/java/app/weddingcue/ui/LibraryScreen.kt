@@ -1,0 +1,401 @@
+package app.weddingcue.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.weddingcue.LocalGraph
+import app.weddingcue.R
+import app.weddingcue.data.LibraryRepository
+import app.weddingcue.data.TrackEntity
+import app.weddingcue.drive.DriveEntry
+import app.weddingcue.model.DeckId
+import kotlinx.coroutines.launch
+
+private enum class LibraryTab { TABLET, DRIVE, DOWNLOADED }
+
+@Composable
+fun LibraryScreen(targetDeck: DeckId?, playlistId: String?, onBack: () -> Unit) {
+    val graph = LocalGraph.current
+    val scope = rememberCoroutineScope()
+    var tab by remember { mutableStateOf(LibraryTab.TABLET) }
+    var query by remember { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<TrackEntity?>(null) }
+    var folderToRemove by remember { mutableStateOf<String?>(null) }
+    var pickPlaylistFor by remember { mutableStateOf<TrackEntity?>(null) }
+    val folders by graph.library.folders().collectAsState(initial = emptyList())
+    val scanning by graph.library.scanning.collectAsState()
+    val playlists by graph.lists.summaries().collectAsState(initial = emptyList())
+    ScreenColumn(onOpenPlayer = onBack) {
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.library), style = MaterialTheme.typography.headlineSmall)
+            if (targetDeck != null) Text(stringResource(R.string.load_on_deck, targetDeck.name))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TabButton(stringResource(R.string.source_tablet), tab == LibraryTab.TABLET) { tab = LibraryTab.TABLET }
+                TabButton(stringResource(R.string.source_drive), tab == LibraryTab.DRIVE) { tab = LibraryTab.DRIVE }
+                TabButton(stringResource(R.string.source_downloaded), tab == LibraryTab.DOWNLOADED) { tab = LibraryTab.DOWNLOADED }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(stringResource(R.string.search)) },
+            )
+            when (tab) {
+                LibraryTab.TABLET -> TabletPane(
+                    folders = folders.map { it.treeUri to it.name },
+                    scanning = scanning,
+                    query = query,
+                    targetDeck = targetDeck,
+                    onAdd = { uri -> scope.launch { graph.library.addFolder(uri) } },
+                    onRemove = { folderToRemove = it },
+                    onLoad = { track, deck ->
+                        graph.engine.loadTrack(deck, track.id)
+                        if (targetDeck != null) onBack()
+                    },
+                    onQueue = { scope.launch { graph.lists.addToQueue(it) } },
+                    onPlaylist = { pickPlaylistFor = it },
+                )
+                LibraryTab.DRIVE -> DrivePane(
+                    query = query,
+                    targetDeck = targetDeck,
+                    onLoad = { id, deck ->
+                        graph.engine.loadTrack(deck, id)
+                        if (targetDeck != null) onBack()
+                    },
+                    onQueue = { entry ->
+                        scope.launch {
+                            val track = graph.library.ensureDriveTrack(entry.id, entry.name, entry.sizeBytes, null, entry.downloaded)
+                            graph.lists.addToQueue(track)
+                        }
+                    },
+                    onPlaylist = { entry ->
+                        scope.launch {
+                            pickPlaylistFor = graph.library.ensureDriveTrack(
+                                entry.id, entry.name, entry.sizeBytes, null, entry.downloaded,
+                            )
+                        }
+                    },
+                )
+                LibraryTab.DOWNLOADED -> DownloadedPane(
+                    query = query,
+                    targetDeck = targetDeck,
+                    onLoad = { track, deck ->
+                        graph.engine.loadTrack(deck, track.id)
+                        if (targetDeck != null) onBack()
+                    },
+                    onQueue = { scope.launch { graph.lists.addToQueue(it) } },
+                    onPlaylist = { pickPlaylistFor = it },
+                    onDelete = { pendingDelete = it },
+                )
+            }
+        }
+    }
+    pendingDelete?.let { track ->
+        ConfirmDialog(
+            body = stringResource(R.string.delete_file_body),
+            onConfirm = {
+                scope.launch { graph.library.deleteDownload(track.id) }
+                pendingDelete = null
+            },
+            onDismiss = { pendingDelete = null },
+        )
+    }
+    folderToRemove?.let { uri ->
+        ConfirmDialog(
+            body = stringResource(R.string.remove_folder_body),
+            onConfirm = {
+                scope.launch { graph.library.removeFolder(uri) }
+                folderToRemove = null
+            },
+            onDismiss = { folderToRemove = null },
+        )
+    }
+    pickPlaylistFor?.let { track ->
+        val rows = if (playlistId != null) playlists.filter { it.id == playlistId } else playlists
+        AlertDialog(
+            onDismissRequest = { pickPlaylistFor = null },
+            title = { Text(stringResource(R.string.pick_playlist)) },
+            text = {
+                Column {
+                    if (rows.isEmpty()) Text(stringResource(R.string.empty_playlists))
+                    rows.forEach { playlist ->
+                        TextButton(onClick = {
+                            scope.launch { graph.lists.addTrack(playlist.id, track) }
+                            pickPlaylistFor = null
+                        }) { Text(playlist.name) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pickPlaylistFor = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ColumnScope.TabletPane(
+    folders: List<Pair<String, String>>,
+    scanning: Boolean,
+    query: String,
+    targetDeck: DeckId?,
+    onAdd: (Uri) -> Unit,
+    onRemove: (String) -> Unit,
+    onLoad: (TrackEntity, DeckId) -> Unit,
+    onQueue: (TrackEntity) -> Unit,
+    onPlaylist: (TrackEntity) -> Unit,
+) {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            onAdd(uri)
+        }
+    }
+    Column(
+        Modifier.weight(1f).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { picker.launch(null) }) { Text(stringResource(R.string.add_folder)) }
+            if (scanning) Text(stringResource(R.string.scanning))
+        }
+        if (folders.isEmpty()) Text(stringResource(R.string.empty_library_tablet))
+        folders.forEach { (uri, name) ->
+            key(uri) {
+                FolderBlock(uri, name, query, targetDeck, { onRemove(uri) }, onLoad, onQueue, onPlaylist)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderBlock(
+    uri: String,
+    name: String,
+    query: String,
+    targetDeck: DeckId?,
+    onRemove: () -> Unit,
+    onLoad: (TrackEntity, DeckId) -> Unit,
+    onQueue: (TrackEntity) -> Unit,
+    onPlaylist: (TrackEntity) -> Unit,
+) {
+    val tracks by LocalGraph.current.library.tracksIn(uri).collectAsState(initial = emptyList())
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onRemove) { Text(stringResource(R.string.remove_folder)) }
+        }
+        tracks.filter { matches(it, query) }.forEach { track ->
+            TrackRow(
+                track = track,
+                targetDeck = targetDeck,
+                showLoad = track.readable,
+                onLoad = onLoad,
+                onQueue = onQueue,
+                onPlaylist = onPlaylist,
+                onDelete = null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.DownloadedPane(
+    query: String,
+    targetDeck: DeckId?,
+    onLoad: (TrackEntity, DeckId) -> Unit,
+    onQueue: (TrackEntity) -> Unit,
+    onPlaylist: (TrackEntity) -> Unit,
+    onDelete: (TrackEntity) -> Unit,
+) {
+    val graph = LocalGraph.current
+    val tracks by graph.library.downloaded().collectAsState(initial = emptyList())
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Text(stringResource(R.string.storage_line, formatBytes(graph.library.cacheBytes()), formatBytes(graph.library.freeBytes())))
+        tracks.filter { matches(it, query) }.forEach { track ->
+            TrackRow(
+                track = track,
+                targetDeck = targetDeck,
+                showLoad = track.readable && !track.playUri.isNullOrBlank(),
+                onLoad = onLoad,
+                onQueue = onQueue,
+                onPlaylist = onPlaylist,
+                onDelete = onDelete,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.DrivePane(
+    query: String,
+    targetDeck: DeckId?,
+    onLoad: (String, DeckId) -> Unit,
+    onQueue: (DriveEntry) -> Unit,
+    onPlaylist: (DriveEntry) -> Unit,
+) {
+    val graph = LocalGraph.current
+    val drive by graph.drive.state.collectAsState()
+    val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        graph.drive.onSignInResult(result.data)
+    }
+    LaunchedEffect(Unit) { graph.drive.refreshAccount() }
+    val auth = drive.authIntent
+    LaunchedEffect(auth) {
+        if (auth != null) {
+            graph.drive.consumeAuthIntent()
+            signIn.launch(auth)
+        }
+    }
+    Column(
+        Modifier.weight(1f).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!drive.online) {
+            Text(stringResource(R.string.drive_need_network))
+            return@Column
+        }
+        if (drive.email == null) {
+            Button(onClick = { signIn.launch(graph.drive.signInIntent()) }) {
+                Text(stringResource(R.string.drive_connect))
+            }
+            return@Column
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(drive.email ?: "", modifier = Modifier.weight(1f))
+            if (drive.canGoUp) TextButton(onClick = graph.drive::up) { Text("↑") }
+            TextButton(onClick = graph.drive::disconnect) { Text(stringResource(R.string.drive_disconnect)) }
+        }
+        Text(drive.folderName, style = MaterialTheme.typography.titleMedium)
+        drive.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (drive.loading) Text(stringResource(R.string.scanning))
+        drive.entries.filter { query.isBlank() || it.name.contains(query, true) }.forEach { entry ->
+            if (entry.folder) {
+                TextButton(onClick = { graph.drive.openFolder(entry.id, entry.name) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                DriveFileRow(entry, targetDeck, drive.downloads[entry.id], onLoad, onQueue, onPlaylist) {
+                    graph.drive.download(entry)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DriveFileRow(
+    entry: DriveEntry,
+    targetDeck: DeckId?,
+    download: app.weddingcue.drive.DownloadState?,
+    onLoad: (String, DeckId) -> Unit,
+    onQueue: (DriveEntry) -> Unit,
+    onPlaylist: (DriveEntry) -> Unit,
+    onDownload: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row {
+            if (entry.downloaded) {
+                LoadButtons(targetDeck) { onLoad(LibraryRepository.driveId(entry.id), it) }
+            } else {
+                Button(onClick = onDownload) { Text(stringResource(R.string.download)) }
+            }
+            TextButton(onClick = { onPlaylist(entry) }) { Text(stringResource(R.string.to_playlist)) }
+            TextButton(onClick = { onQueue(entry) }) { Text(stringResource(R.string.to_queue)) }
+        }
+        if (download?.error != null) {
+            Text(download.error, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = onDownload) { Text(stringResource(R.string.retry)) }
+        } else if (download != null) {
+            LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun TrackRow(
+    track: TrackEntity,
+    targetDeck: DeckId?,
+    showLoad: Boolean,
+    onLoad: (TrackEntity, DeckId) -> Unit,
+    onQueue: (TrackEntity) -> Unit,
+    onPlaylist: (TrackEntity) -> Unit,
+    onDelete: ((TrackEntity) -> Unit)?,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val meta = listOfNotNull(
+            track.artist.takeIf { it.isNotBlank() },
+            formatClock(track.durationMs),
+            track.bpm?.let { stringResource(R.string.bpm_value, it) },
+            if (!track.readable) stringResource(R.string.unreadable) else null,
+            if (!showLoad && track.readable) stringResource(R.string.unavailable) else null,
+        ).joinToString(" · ")
+        Text(meta, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row {
+            if (showLoad) LoadButtons(targetDeck) { onLoad(track, it) }
+            TextButton(onClick = { onPlaylist(track) }) { Text(stringResource(R.string.to_playlist)) }
+            TextButton(onClick = { onQueue(track) }) { Text(stringResource(R.string.to_queue)) }
+            if (onDelete != null) TextButton(onClick = { onDelete(track) }) { Text(stringResource(R.string.delete)) }
+        }
+    }
+}
+
+@Composable
+private fun LoadButtons(targetDeck: DeckId?, onLoad: (DeckId) -> Unit) {
+    if (targetDeck != null) {
+        Button(onClick = { onLoad(targetDeck) }) {
+            Text(if (targetDeck == DeckId.A) stringResource(R.string.to_a) else stringResource(R.string.to_b))
+        }
+    } else {
+        TextButton(onClick = { onLoad(DeckId.A) }) { Text(stringResource(R.string.to_a)) }
+        TextButton(onClick = { onLoad(DeckId.B) }) { Text(stringResource(R.string.to_b)) }
+    }
+}
+
+@Composable
+private fun TabButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (selected) Button(onClick = onClick) { Text(label) } else OutlinedButton(onClick = onClick) { Text(label) }
+}
+
+private fun matches(track: TrackEntity, query: String): Boolean {
+    if (query.isBlank()) return true
+    return track.title.contains(query, true) || track.artist.contains(query, true) || track.fileName.contains(query, true)
+}

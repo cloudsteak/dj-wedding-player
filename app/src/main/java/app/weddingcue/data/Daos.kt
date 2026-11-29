@@ -1,0 +1,161 @@
+package app.weddingcue.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface FolderDao {
+    @Query("SELECT * FROM folders ORDER BY name")
+    fun observe(): Flow<List<FolderEntity>>
+
+    @Query("SELECT * FROM folders")
+    suspend fun all(): List<FolderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(folder: FolderEntity)
+
+    @Query("DELETE FROM folders WHERE treeUri = :treeUri")
+    suspend fun delete(treeUri: String)
+}
+
+@Dao
+interface TrackDao {
+    @Query("SELECT * FROM tracks WHERE folderUri = :folder ORDER BY title COLLATE NOCASE")
+    fun observeFolder(folder: String): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE downloaded = 1 ORDER BY title COLLATE NOCASE")
+    fun observeDownloaded(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE downloaded = 1")
+    suspend fun downloaded(): List<TrackEntity>
+
+    @Query("SELECT * FROM tracks WHERE id = :id")
+    suspend fun get(id: String): TrackEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(track: TrackEntity)
+
+    @Query("SELECT id FROM tracks WHERE folderUri = :folder")
+    suspend fun idsInFolder(folder: String): List<String>
+
+    @Query("DELETE FROM tracks WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM tracks WHERE folderUri = :folder")
+    suspend fun deleteFolder(folder: String)
+
+    @Query(
+        """
+        UPDATE tracks
+        SET bpm = :bpm, firstBeatMs = :firstBeatMs, rms = :rms, analysisState = :state,
+            readable = :readable, durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateAnalysis(
+        id: String,
+        bpm: Float?,
+        firstBeatMs: Long?,
+        rms: Float?,
+        state: String,
+        readable: Boolean,
+        durationMs: Long,
+    )
+
+    @Query("UPDATE tracks SET downloaded = :downloaded, playUri = :playUri, readable = :readable, sizeBytes = :sizeBytes WHERE id = :id")
+    suspend fun updateDownload(
+        id: String,
+        downloaded: Boolean,
+        playUri: String?,
+        readable: Boolean,
+        sizeBytes: Long,
+    )
+}
+
+@Dao
+interface CueDao {
+    @Query("SELECT * FROM cues WHERE trackId = :trackId ORDER BY slot")
+    suspend fun forTrack(trackId: String): List<CueEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(cue: CueEntity)
+
+    @Query("DELETE FROM cues WHERE trackId = :trackId AND slot = :slot")
+    suspend fun delete(trackId: String, slot: Int)
+}
+
+@Dao
+interface PlaylistDao {
+    @Query(
+        """
+        SELECT p.id AS id, p.name AS name,
+               COUNT(e.entryId) AS count,
+               COALESCE(SUM(e.durationMs), 0) AS totalMs
+        FROM playlists p
+        LEFT JOIN playlist_entries e ON e.playlistId = p.id
+        GROUP BY p.id
+        ORDER BY p.createdAt
+        """,
+    )
+    fun observeSummaries(): Flow<List<PlaylistSummary>>
+
+    @Query("SELECT * FROM playlists WHERE id = :id")
+    suspend fun get(id: String): PlaylistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(playlist: PlaylistEntity)
+
+    @Query("UPDATE playlists SET name = :name WHERE id = :id")
+    suspend fun rename(id: String, name: String)
+
+    @Query("DELETE FROM playlists WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("SELECT * FROM playlist_entries WHERE playlistId = :playlistId ORDER BY position")
+    fun observeEntries(playlistId: String): Flow<List<PlaylistEntryEntity>>
+
+    @Query("SELECT * FROM playlist_entries WHERE playlistId = :playlistId ORDER BY position")
+    suspend fun entries(playlistId: String): List<PlaylistEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEntry(entry: PlaylistEntryEntity)
+
+    @Query("DELETE FROM playlist_entries WHERE entryId = :entryId")
+    suspend fun deleteEntry(entryId: String)
+
+    @Query("DELETE FROM playlist_entries WHERE playlistId = :playlistId")
+    suspend fun deleteEntries(playlistId: String)
+
+    @Query("UPDATE playlist_entries SET position = :position WHERE entryId = :entryId")
+    suspend fun updatePosition(entryId: String, position: Int)
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_entries WHERE playlistId = :playlistId")
+    suspend fun maxPosition(playlistId: String): Int
+}
+
+@Dao
+interface QueueDao {
+    @Query("SELECT * FROM queue_entries ORDER BY position")
+    fun observe(): Flow<List<QueueEntryEntity>>
+
+    @Query("SELECT * FROM queue_entries ORDER BY position")
+    suspend fun entries(): List<QueueEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: QueueEntryEntity)
+
+    @Query("DELETE FROM queue_entries WHERE entryId = :entryId")
+    suspend fun delete(entryId: String)
+
+    @Query("DELETE FROM queue_entries")
+    suspend fun clear()
+
+    @Query("UPDATE queue_entries SET position = :position WHERE entryId = :entryId")
+    suspend fun updatePosition(entryId: String, position: Int)
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM queue_entries")
+    suspend fun maxPosition(): Int
+}

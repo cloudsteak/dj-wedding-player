@@ -1,0 +1,191 @@
+package app.weddingcue.data
+
+import android.content.Context
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
+import app.weddingcue.engine.MixMath
+import app.weddingcue.model.MixerState
+import app.weddingcue.model.OutputKind
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.util.Locale
+
+data class PersistedSettings(
+    val language: String,
+    val darkTheme: Boolean,
+    val keepAwake: Boolean,
+    val outputKind: OutputKind,
+    val outputDeviceId: Int,
+    val autoSync: Boolean,
+    val playlistAutoMix: Boolean,
+    val queueAutoMix: Boolean,
+    val playlistOverlap: Int,
+    val queueOverlap: Int,
+    val mixer: MixerState,
+)
+
+class SettingsRepository(context: Context) {
+    private val prefs = context.getSharedPreferences("weddingcue", Context.MODE_PRIVATE)
+    private val stateFlow = MutableStateFlow(read())
+    val state: StateFlow<PersistedSettings> = stateFlow
+
+    init {
+        if (!prefs.contains(KEY_LANG)) {
+            val system = Locale.getDefault().language
+            val tag = if (system == "hu" || system == "en") "system" else "hu"
+            prefs.edit().putString(KEY_LANG, tag).apply()
+            if (tag == "hu") applyLanguage("hu")
+        } else {
+            applyLanguage(prefs.getString(KEY_LANG, "system") ?: "system")
+        }
+        stateFlow.value = read()
+    }
+
+    fun snapshot(): PersistedSettings = stateFlow.value
+
+    fun setLanguage(tag: String) {
+        prefs.edit().putString(KEY_LANG, tag).apply()
+        applyLanguage(tag)
+        emit()
+    }
+
+    fun setDarkTheme(dark: Boolean) {
+        prefs.edit().putBoolean(KEY_DARK, dark).apply()
+        emit()
+    }
+
+    fun setKeepAwake(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AWAKE, enabled).apply()
+        emit()
+    }
+
+    fun setOutput(kind: OutputKind, deviceId: Int) {
+        prefs.edit()
+            .putString(KEY_OUTPUT, kind.name)
+            .putInt(KEY_OUTPUT_ID, deviceId)
+            .apply()
+        emit()
+    }
+
+    fun setAutoSync(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_SYNC, enabled).apply()
+        emit()
+    }
+
+    fun setPlaylistAutoMix(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PL_MIX, enabled).apply()
+        emit()
+    }
+
+    fun setQueueAutoMix(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_Q_MIX, enabled).apply()
+        emit()
+    }
+
+    fun setPlaylistOverlap(seconds: Int) {
+        prefs.edit().putInt(KEY_PL_OVERLAP, MixMath.clampOverlap(seconds)).apply()
+        emit()
+    }
+
+    fun setQueueOverlap(seconds: Int) {
+        prefs.edit().putInt(KEY_Q_OVERLAP, MixMath.clampOverlap(seconds)).apply()
+        emit()
+    }
+
+    fun setMixer(mixer: MixerState) {
+        prefs.edit()
+            .putBoolean(KEY_GAIN_AUTO_A, mixer.gainAutoA)
+            .putBoolean(KEY_GAIN_AUTO_B, mixer.gainAutoB)
+            .putFloat(KEY_GAIN_A, mixer.gainKnobA)
+            .putFloat(KEY_GAIN_B, mixer.gainKnobB)
+            .putFloat(KEY_HI_A, mixer.eqHiA)
+            .putFloat(KEY_MID_A, mixer.eqMidA)
+            .putFloat(KEY_LOW_A, mixer.eqLowA)
+            .putFloat(KEY_HI_B, mixer.eqHiB)
+            .putFloat(KEY_MID_B, mixer.eqMidB)
+            .putFloat(KEY_LOW_B, mixer.eqLowB)
+            .putFloat(KEY_CH_A, mixer.channelA)
+            .putFloat(KEY_CH_B, mixer.channelB)
+            .putFloat(KEY_CROSS, mixer.crossfader)
+            .putFloat(KEY_MASTER, mixer.master)
+            .apply()
+        emit()
+    }
+
+    private fun emit() {
+        stateFlow.value = read()
+    }
+
+    private fun read(): PersistedSettings {
+        val mixer = MixerState(
+            gainAutoA = prefs.getBoolean(KEY_GAIN_AUTO_A, true),
+            gainAutoB = prefs.getBoolean(KEY_GAIN_AUTO_B, true),
+            gainKnobA = prefs.getFloat(KEY_GAIN_A, 0.5f),
+            gainKnobB = prefs.getFloat(KEY_GAIN_B, 0.5f),
+            eqHiA = prefs.getFloat(KEY_HI_A, 0f),
+            eqMidA = prefs.getFloat(KEY_MID_A, 0f),
+            eqLowA = prefs.getFloat(KEY_LOW_A, 0f),
+            eqHiB = prefs.getFloat(KEY_HI_B, 0f),
+            eqMidB = prefs.getFloat(KEY_MID_B, 0f),
+            eqLowB = prefs.getFloat(KEY_LOW_B, 0f),
+            channelA = prefs.getFloat(KEY_CH_A, 1f),
+            channelB = prefs.getFloat(KEY_CH_B, 1f),
+            crossfader = prefs.getFloat(KEY_CROSS, 0.5f),
+            master = prefs.getFloat(KEY_MASTER, MixMath.DEFAULT_MASTER),
+        )
+        val kind = if (prefs.getString(KEY_OUTPUT, OutputKind.TABLET.name) == OutputKind.USB.name) {
+            OutputKind.USB
+        } else {
+            OutputKind.TABLET
+        }
+        return PersistedSettings(
+            language = prefs.getString(KEY_LANG, "system") ?: "system",
+            darkTheme = prefs.getBoolean(KEY_DARK, true),
+            keepAwake = prefs.getBoolean(KEY_AWAKE, false),
+            outputKind = kind,
+            outputDeviceId = prefs.getInt(KEY_OUTPUT_ID, -1),
+            autoSync = prefs.getBoolean(KEY_AUTO_SYNC, false),
+            playlistAutoMix = prefs.getBoolean(KEY_PL_MIX, false),
+            queueAutoMix = prefs.getBoolean(KEY_Q_MIX, false),
+            playlistOverlap = MixMath.clampOverlap(prefs.getInt(KEY_PL_OVERLAP, MixMath.DEFAULT_OVERLAP)),
+            queueOverlap = MixMath.clampOverlap(prefs.getInt(KEY_Q_OVERLAP, MixMath.DEFAULT_OVERLAP)),
+            mixer = mixer,
+        )
+    }
+
+    private fun applyLanguage(tag: String) {
+        val locales = if (tag == "system") {
+            LocaleListCompat.getEmptyLocaleList()
+        } else {
+            LocaleListCompat.forLanguageTags(tag)
+        }
+        AppCompatDelegate.setApplicationLocales(locales)
+    }
+
+    companion object {
+        private const val KEY_LANG = "language"
+        private const val KEY_DARK = "dark_theme"
+        private const val KEY_AWAKE = "keep_awake"
+        private const val KEY_OUTPUT = "output_kind"
+        private const val KEY_OUTPUT_ID = "output_id"
+        private const val KEY_AUTO_SYNC = "auto_sync"
+        private const val KEY_PL_MIX = "playlist_auto_mix"
+        private const val KEY_Q_MIX = "queue_auto_mix"
+        private const val KEY_PL_OVERLAP = "playlist_overlap"
+        private const val KEY_Q_OVERLAP = "queue_overlap"
+        private const val KEY_GAIN_AUTO_A = "gain_auto_a"
+        private const val KEY_GAIN_AUTO_B = "gain_auto_b"
+        private const val KEY_GAIN_A = "gain_a"
+        private const val KEY_GAIN_B = "gain_b"
+        private const val KEY_HI_A = "hi_a"
+        private const val KEY_MID_A = "mid_a"
+        private const val KEY_LOW_A = "low_a"
+        private const val KEY_HI_B = "hi_b"
+        private const val KEY_MID_B = "mid_b"
+        private const val KEY_LOW_B = "low_b"
+        private const val KEY_CH_A = "ch_a"
+        private const val KEY_CH_B = "ch_b"
+        private const val KEY_CROSS = "cross"
+        private const val KEY_MASTER = "master"
+    }
+}

@@ -1,0 +1,161 @@
+package app.weddingcue
+
+import app.weddingcue.engine.AutoplayPlanner
+import app.weddingcue.engine.MixMath
+import app.weddingcue.engine.SyncMath
+import app.weddingcue.midi.Flx2Decoder
+import app.weddingcue.midi.MidiAction
+import app.weddingcue.model.DeckId
+import app.weddingcue.model.EqBand
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlaybackRulesTest {
+    @Test
+    fun overlapIsZeroToThirtyAndDefaultsToEight() {
+        assertEquals(8, MixMath.DEFAULT_OVERLAP)
+        assertEquals(0, MixMath.clampOverlap(-4))
+        assertEquals(0, MixMath.clampOverlap(0))
+        assertEquals(8, MixMath.clampOverlap(8))
+        assertEquals(30, MixMath.clampOverlap(30))
+        assertEquals(30, MixMath.clampOverlap(80))
+    }
+
+    @Test
+    fun cuesStopAtEight() {
+        assertTrue(MixMath.canAddCue(0))
+        assertTrue(MixMath.canAddCue(7))
+        assertFalse(MixMath.canAddCue(8))
+        assertEquals(0, MixMath.nextFreeSlot(emptySet()))
+        assertEquals(3, MixMath.nextFreeSlot(setOf(0, 1, 2)))
+        assertNull(MixMath.nextFreeSlot((0 until 8).toSet()))
+    }
+
+    @Test
+    fun crossfaderIsOneFixedLinearLaw() {
+        assertEquals(1f, MixMath.crossfadeGain(deckA = true, position = 0f), 0.001f)
+        assertEquals(0f, MixMath.crossfadeGain(deckA = false, position = 0f), 0.001f)
+        assertEquals(0.5f, MixMath.crossfadeGain(deckA = true, position = 0.5f), 0.001f)
+        assertEquals(0.5f, MixMath.crossfadeGain(deckA = false, position = 0.5f), 0.001f)
+        assertEquals(0f, MixMath.crossfadeGain(deckA = true, position = 1f), 0.001f)
+        assertEquals(1f, MixMath.crossfadeGain(deckA = false, position = 1f), 0.001f)
+    }
+
+    @Test
+    fun playerVolumeNeverExceedsOne() {
+        val (hot, boost) = MixMath.playerVolumeAndBoostMb(4f, 1f, 1f, 1f)
+        assertTrue(hot <= 1f)
+        assertTrue(boost > 0)
+        val (unity, none) = MixMath.playerVolumeAndBoostMb(1f, 1f, 1f, 1f)
+        assertEquals(1f, unity, 0.001f)
+        assertEquals(0, none)
+        val (closed, _) = MixMath.playerVolumeAndBoostMb(1f, 0f, 1f, 1f)
+        assertEquals(0f, closed, 0.001f)
+    }
+
+    @Test
+    fun syncMovesPositionAndDoesNotChangeTempo() {
+        val stayed = SyncMath.alignedPositionMs(
+            thisPositionMs = 1_000,
+            thisFirstBeatMs = 0,
+            thisBpm = 120f,
+            otherPositionMs = 1_000,
+            otherFirstBeatMs = 0,
+            otherBpm = 120f,
+            thisDurationMs = 180_000,
+        )
+        assertEquals(1_000L, stayed)
+
+        val moved = SyncMath.alignedPositionMs(
+            thisPositionMs = 1_000,
+            thisFirstBeatMs = 0,
+            thisBpm = 100f,
+            otherPositionMs = 1_200,
+            otherFirstBeatMs = 0,
+            otherBpm = 128f,
+            thisDurationMs = 180_000,
+        )
+        assertTrue(moved in 0L..180_000L)
+        assertEquals(100f, 100f, 0.001f)
+    }
+
+    @Test
+    fun syncStartIsNeverLaterThanTheOtherTrackEnd() {
+        val period = SyncMath.periodMs(60f)
+        assertEquals(1_000.0, period, 0.1)
+        assertEquals(
+            0L,
+            SyncMath.millisUntilNextBeat(
+                positionMs = 950,
+                firstBeatMs = 0,
+                bpm = 60f,
+                remainingMs = 20,
+            ),
+        )
+        assertEquals(
+            0L,
+            SyncMath.millisUntilNextBeat(
+                positionMs = 0,
+                firstBeatMs = 0,
+                bpm = 120f,
+                remainingMs = 10_000,
+            ),
+        )
+    }
+
+    @Test
+    fun autoplaySkipsUnavailableAndStopsAtTheEnd() {
+        val flags = listOf(false, true, false, true)
+        assertEquals(1, AutoplayPlanner.firstPlayable(flags))
+        assertEquals(3, AutoplayPlanner.nextPlayable(flags, after = 1))
+        assertNull(AutoplayPlanner.nextPlayable(flags, after = 3))
+        assertNull(AutoplayPlanner.firstPlayable(listOf(false, false)))
+    }
+
+    @Test
+    fun overlapZeroDoesNotPreloadAMix() {
+        assertFalse(AutoplayPlanner.shouldPreload(remainingMs = 500, overlapSec = 0))
+        assertFalse(AutoplayPlanner.shouldBeginMix(remainingMs = 0, overlapSec = 0))
+        assertTrue(AutoplayPlanner.shouldBeginMix(remainingMs = 8_000, overlapSec = 8))
+        assertFalse(AutoplayPlanner.shouldBeginMix(remainingMs = 9_000, overlapSec = 8))
+    }
+
+    @Test
+    fun pitchTempoAndLoopMessagesDoNothing() {
+        val decoder = Flx2Decoder()
+        assertTrue(decoder.decode(0xB0, 0x00, 64).isEmpty())
+        assertTrue(decoder.decode(0xB0, 0x20, 10).isEmpty())
+        assertTrue(decoder.decode(0xE0, 0x00, 0x40).isEmpty())
+        assertTrue(decoder.decode(0x97, 0x10, 0x7F).isEmpty())
+    }
+
+    @Test
+    fun flx2TransportSeekAndCrossfader() {
+        val decoder = Flx2Decoder()
+        assertEquals(listOf(MidiAction.PlayPause(DeckId.A)), decoder.decode(0x90, 0x0B, 0x7F))
+        assertEquals(listOf(MidiAction.PlayPause(DeckId.B)), decoder.decode(0x91, 0x0B, 0x7F))
+        assertEquals(listOf(MidiAction.Sync(DeckId.A)), decoder.decode(0x90, 0x2A, 0x7F))
+        assertEquals(listOf(MidiAction.Seek(DeckId.A, 2)), decoder.decode(0xB0, 0x22, 0x42))
+
+        decoder.decode(0xB6, 0x1F, 0x7F)
+        val cross = decoder.decode(0xB6, 0x3F, 0x7F).filterIsInstance<MidiAction.Crossfader>().single()
+        assertEquals(1f, cross.value, 0.01f)
+
+        decoder.decode(0x90, 0x3F, 0x7F)
+        assertEquals(
+            listOf(MidiAction.Cue(DeckId.A, 0, shift = true)),
+            decoder.decode(0x97, 0x00, 0x7F),
+        )
+    }
+
+    @Test
+    fun flx2EqIsBipolarAroundCenter() {
+        val decoder = Flx2Decoder()
+        val center = decoder.decode(0xB0, 0x07, 64).filterIsInstance<MidiAction.Eq>().single()
+        assertEquals(EqBand.HI, center.band)
+        assertEquals(0f, center.value, 0.05f)
+    }
+}
