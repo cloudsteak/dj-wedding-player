@@ -127,6 +127,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             Text(stringResource(R.string.free_space) + ": " + formatBytes(freeBytes))
             OutlinedButton(onClick = { clearing = true }) { Text(stringResource(R.string.clear_cache)) }
             Text(stringResource(R.string.google_account), style = MaterialTheme.typography.titleMedium)
+            DriveSetupButton()
             if (drive.email == null) {
                 Text(stringResource(R.string.not_connected))
                 Button(onClick = { signIn.launch(graph.drive.signInIntent()) }) { Text(stringResource(R.string.drive_connect)) }

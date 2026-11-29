@@ -287,6 +287,7 @@ private fun ColumnScope.DrivePane(
         Modifier.weight(1f).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        DriveSetupButton()
         if (!drive.online) {
             Text(stringResource(R.string.drive_need_network))
             return@Column

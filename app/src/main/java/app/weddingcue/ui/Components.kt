@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,9 +30,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +50,30 @@ import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.engine.DeckUi
 import app.weddingcue.model.Waveform
+
+@Composable
+fun DriveSetupButton() {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }) { Text(stringResource(R.string.drive_setup_button)) }
+    if (!open) return
+    Dialog(onDismissRequest = { open = false }) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f),
+        ) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.drive_setup_title), style = MaterialTheme.typography.headlineSmall)
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.drive_setup_intro))
+                    Text(stringResource(R.string.drive_setup_steps), modifier = Modifier.padding(top = 12.dp))
+                }
+                TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
+                    Text(stringResource(R.string.drive_setup_close))
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun ConfirmDialog(body: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
