@@ -29,6 +29,7 @@ fun WeddingCueNav() {
                     onPlaylists = { nav.navigate("playlists") },
                     onQueue = { nav.navigate("queue") },
                     onSettings = { nav.navigate("settings") },
+                    onHelp = { nav.navigate("help") },
                 )
             }
             composable("library/{deck}/{playlist}") { entry ->
@@ -50,6 +51,9 @@ fun WeddingCueNav() {
             }
             composable("settings") {
                 SettingsScreen(onBack = { nav.popBackStack() })
+            }
+            composable("help") {
+                HelpScreen(onBack = { nav.popBackStack() })
             }
         }
     }

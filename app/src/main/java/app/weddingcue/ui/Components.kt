@@ -3,6 +3,8 @@ package app.weddingcue.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -53,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -201,9 +204,11 @@ fun RotaryKnob(
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onReset: (() -> Unit)? = null,
 ) {
     val callback = rememberUpdatedState(onChange)
     val latest = rememberUpdatedState(value)
+    val reset = rememberUpdatedState(onReset)
     val rangeStart = valueRange.start
     val rangeEnd = valueRange.endInclusive
     val primary = MaterialTheme.colorScheme.primary
@@ -211,17 +216,56 @@ fun RotaryKnob(
     val face = MaterialTheme.colorScheme.surfaceVariant
     val ink = MaterialTheme.colorScheme.onSurface
     Canvas(
-        modifier.pointerInput(rangeStart, rangeEnd) {
-            var writing = latest.value
+        modifier.pointerInput(rangeStart, rangeEnd, onReset != null) {
             val travel = 130.dp.toPx().coerceAtLeast(1f)
             val span = (rangeEnd - rangeStart).coerceAtLeast(0.0001f)
-            detectVerticalDragGestures(
-                onDragStart = { writing = latest.value },
-                onVerticalDrag = { _, dragAmount ->
-                    writing = (writing - dragAmount / travel * span).coerceIn(rangeStart, rangeEnd)
-                    callback.value(writing)
-                },
-            )
+            if (onReset == null) {
+                var writing = latest.value
+                detectVerticalDragGestures(
+                    onDragStart = { writing = latest.value },
+                    onVerticalDrag = { _, dragAmount ->
+                        writing = (writing - dragAmount / travel * span).coerceIn(rangeStart, rangeEnd)
+                        callback.value(writing)
+                    },
+                )
+            } else {
+                var lastTap = 0L
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startY = down.position.y
+                    var writing = latest.value
+                    var dragged = false
+                    var previous = down
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val next = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (next.changedToUp()) {
+                            if (!dragged) {
+                                val now = next.uptimeMillis
+                                if (now - lastTap <= viewConfiguration.doubleTapTimeoutMillis) {
+                                    reset.value?.invoke()
+                                    lastTap = 0L
+                                } else {
+                                    lastTap = now
+                                }
+                            } else {
+                                lastTap = 0L
+                            }
+                            break
+                        }
+                        if (!dragged && kotlin.math.abs(next.position.y - startY) > viewConfiguration.touchSlop) {
+                            dragged = true
+                        }
+                        if (dragged) {
+                            next.consume()
+                            val dragAmount = next.position.y - previous.position.y
+                            writing = (writing - dragAmount / travel * span).coerceIn(rangeStart, rangeEnd)
+                            callback.value(writing)
+                        }
+                        previous = next
+                    }
+                }
+            }
         },
     ) {
         val span = (rangeEnd - rangeStart).coerceAtLeast(0.0001f)

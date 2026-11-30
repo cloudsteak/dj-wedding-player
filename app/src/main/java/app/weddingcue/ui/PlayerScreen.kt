@@ -1,14 +1,21 @@
 package app.weddingcue.ui
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.BatteryManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,16 +27,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothAudio
+import androidx.compose.material.icons.filled.Cable
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Queue
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
@@ -44,11 +59,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -64,15 +86,16 @@ import app.weddingcue.midi.MidiLink
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.DeckView
 import app.weddingcue.model.EqBand
+import app.weddingcue.model.OutputKind
 import app.weddingcue.model.PlayMode
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(
     onLibrary: (DeckId?) -> Unit,
     onPlaylists: () -> Unit,
     onQueue: () -> Unit,
     onSettings: () -> Unit,
+    onHelp: () -> Unit,
 ) {
     val graph = LocalGraph.current
     val ui by graph.engine.ui.collectAsState()
@@ -87,51 +110,67 @@ fun PlayerScreen(
         if (!granted) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-        FlowRow(
-            Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium, modifier = Modifier.align(Alignment.CenterVertically))
-            IconTool(Icons.Filled.TouchApp, stringResource(R.string.mode_manual), ui.mode == PlayMode.MANUAL) {
-                graph.engine.setMode(PlayMode.MANUAL)
-            }
-            IconTool(Icons.AutoMirrored.Filled.PlaylistPlay, stringResource(R.string.mode_playlist), ui.mode == PlayMode.PLAYLIST) {
-                graph.engine.setMode(PlayMode.PLAYLIST)
-            }
-            IconTool(Icons.Filled.Queue, stringResource(R.string.mode_queue), ui.mode == PlayMode.QUEUE) {
-                graph.engine.setMode(PlayMode.QUEUE)
-            }
-            if (ui.mode != PlayMode.MANUAL) {
-                val autoMixOn = if (ui.mode == PlayMode.QUEUE) ui.queueAutoMix else ui.playlistAutoMix
-                IconTool(Icons.Filled.SwapHoriz, stringResource(R.string.auto_mix), autoMixOn) {
-                    if (ui.mode == PlayMode.QUEUE) graph.engine.setQueueAutoMix(!autoMixOn) else graph.engine.setPlaylistAutoMix(!autoMixOn)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                ToolSection(stringResource(R.string.section_mode)) {
+                    IconTool(Icons.Filled.TouchApp, stringResource(R.string.mode_manual), ui.mode == PlayMode.MANUAL) {
+                        graph.engine.setMode(PlayMode.MANUAL)
+                    }
+                    IconTool(Icons.AutoMirrored.Filled.PlaylistPlay, stringResource(R.string.mode_playlist), ui.mode == PlayMode.PLAYLIST) {
+                        graph.engine.setMode(PlayMode.PLAYLIST)
+                    }
+                    IconTool(Icons.Filled.Queue, stringResource(R.string.mode_queue), ui.mode == PlayMode.QUEUE) {
+                        graph.engine.setMode(PlayMode.QUEUE)
+                    }
                 }
-                OverlapStepper(
-                    seconds = if (ui.mode == PlayMode.QUEUE) ui.queueOverlap else ui.playlistOverlap,
-                    onChange = { graph.engine.nudgeOverlap(it) },
-                )
+                SectionDivider()
+                ToolSection(stringResource(R.string.section_mix)) {
+                    val manual = ui.mode == PlayMode.MANUAL
+                    val autoMixOn = if (ui.mode == PlayMode.QUEUE) ui.queueAutoMix else ui.playlistAutoMix
+                    IconTool(Icons.Filled.SwapHoriz, stringResource(R.string.auto_mix), !manual && autoMixOn, enabled = !manual) {
+                        if (ui.mode == PlayMode.QUEUE) graph.engine.setQueueAutoMix(!autoMixOn) else graph.engine.setPlaylistAutoMix(!autoMixOn)
+                    }
+                    IconTool(Icons.Filled.Sync, stringResource(R.string.auto_sync), ui.autoSync) {
+                        graph.engine.setAutoSync(!ui.autoSync)
+                    }
+                }
+                SectionDivider()
+                ToolSection(stringResource(R.string.section_view)) {
+                    IconTool(Icons.Filled.GraphicEq, stringResource(R.string.view_waveform), ui.view == DeckView.WAVEFORM) {
+                        graph.engine.setView(DeckView.WAVEFORM)
+                    }
+                    IconTool(Icons.Filled.Album, stringResource(R.string.view_deck), ui.view == DeckView.DECK) {
+                        graph.engine.setView(DeckView.DECK)
+                    }
+                }
+                SectionDivider()
+                ToolSection(stringResource(R.string.section_music)) {
+                    IconTool(Icons.Filled.LibraryMusic, stringResource(R.string.library)) { onLibrary(null) }
+                    IconTool(Icons.AutoMirrored.Filled.FormatListBulleted, stringResource(R.string.playlists)) { onPlaylists() }
+                    IconTool(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.mode_queue)) { onQueue() }
+                }
+                SectionDivider()
+                ToolSection(stringResource(R.string.section_settings)) {
+                    IconTool(Icons.Filled.Settings, stringResource(R.string.settings)) { onSettings() }
+                }
+                SectionDivider()
+                ToolSection(stringResource(R.string.section_info)) {
+                    StatusIcon(outputIcon(output.kind), output.label.ifBlank { stringResource(R.string.output_tablet) })
+                    ControllerStatus(midi.link, midiLabel(midi.link, midi.activeName))
+                    StatusIcon(
+                        Icons.Filled.LightMode,
+                        if (settings.keepAwake) stringResource(R.string.awake_short) else stringResource(R.string.keep_awake),
+                        settings.keepAwake,
+                    )
+                    BatteryPercent()
+                    IconTool(Icons.Filled.HelpOutline, stringResource(R.string.help)) { onHelp() }
+                }
             }
-            IconTool(Icons.Filled.Sync, stringResource(R.string.auto_sync), ui.autoSync) {
-                graph.engine.setAutoSync(!ui.autoSync)
-            }
-            IconTool(Icons.Filled.GraphicEq, stringResource(R.string.view_waveform), ui.view == DeckView.WAVEFORM) {
-                graph.engine.setView(DeckView.WAVEFORM)
-            }
-            IconTool(Icons.Filled.Album, stringResource(R.string.view_deck), ui.view == DeckView.DECK) {
-                graph.engine.setView(DeckView.DECK)
-            }
-            Text(output.label.ifBlank { stringResource(R.string.output_tablet) }, style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.CenterVertically))
-            Text(midiLabel(midi.link, midi.activeName), style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.CenterVertically))
-            if (settings.keepAwake) {
-                Text(stringResource(R.string.awake_short), style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.CenterVertically))
-            }
-            IconTool(Icons.Filled.LibraryMusic, stringResource(R.string.library)) { onLibrary(null) }
-            IconTool(Icons.AutoMirrored.Filled.FormatListBulleted, stringResource(R.string.playlists)) { onPlaylists() }
-            IconTool(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.mode_queue)) { onQueue() }
-            IconTool(Icons.Filled.Settings, stringResource(R.string.settings)) { onSettings() }
-        }
             MasterControl(ui.mixer.master, ui.masterMeter, graph.engine::setMaster)
         }
         val banner = ui.banner ?: output.message
@@ -179,13 +218,135 @@ private fun IconTool(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OverlapStepper(seconds: Int, onChange: (Int) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconTool(Icons.Filled.Remove, stringResource(R.string.overlap_less), enabled = seconds > 0) { onChange(-1) }
-        Text(stringResource(R.string.overlap_seconds, seconds), style = MaterialTheme.typography.labelLarge)
-        IconTool(Icons.Filled.Add, stringResource(R.string.overlap_more), enabled = seconds < 30) { onChange(1) }
+private fun StatusIcon(icon: ImageVector, tooltip: String, active: Boolean = true) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(tooltip) } },
+        state = rememberTooltipState(),
+    ) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                icon,
+                contentDescription = tooltip,
+                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ControllerStatus(link: MidiLink, detail: String) {
+    val connected = link != MidiLink.NONE
+    val method = when (link) {
+        MidiLink.WIRED -> Icons.Filled.Cable
+        MidiLink.BLUETOOTH -> Icons.Filled.Bluetooth
+        MidiLink.NONE -> Icons.Filled.LinkOff
+    }
+    val methodTip = when (link) {
+        MidiLink.WIRED -> stringResource(R.string.midi_wired)
+        MidiLink.BLUETOOTH -> stringResource(R.string.midi_bluetooth)
+        MidiLink.NONE -> stringResource(R.string.midi_none)
+    }
+    MarkedIcon(Icons.Filled.SportsEsports, detail, connected, slash = !connected)
+    MarkedIcon(method, methodTip, connected, slash = false)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MarkedIcon(icon: ImageVector, tooltip: String, connected: Boolean, slash: Boolean) {
+    val tint = if (connected) Color(0xFF3DDC84) else Color(0xFFE35D5D)
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(tooltip) } },
+        state = rememberTooltipState(),
+    ) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = tooltip, tint = tint)
+            if (slash) {
+                Canvas(Modifier.size(26.dp)) {
+                    drawLine(
+                        color = Color(0xFFE35D5D),
+                        start = Offset(size.width * 0.08f, size.height * 0.92f),
+                        end = Offset(size.width * 0.92f, size.height * 0.08f),
+                        strokeWidth = 2.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun outputIcon(kind: OutputKind): ImageVector = when (kind) {
+    OutputKind.TABLET -> Icons.Filled.Speaker
+    OutputKind.JACK -> Icons.Filled.Headphones
+    OutputKind.BLUETOOTH -> Icons.Filled.BluetoothAudio
+    OutputKind.USB -> Icons.Filled.Usb
+    OutputKind.USB_C -> Icons.Filled.Cable
+}
+
+@Composable
+private fun BatteryPercent() {
+    val context = LocalContext.current
+    var percent by remember { mutableStateOf(readBatteryPercent(context)) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                percent = readBatteryPercent(context, intent)
+            }
+        }
+        context.registerReceiver(
+            receiver,
+            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            Context.RECEIVER_NOT_EXPORTED,
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    Box(Modifier.width(56.dp).height(48.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text = percent?.let { stringResource(R.string.battery_percent, it) }
+                ?: stringResource(R.string.battery_unknown),
+            style = MaterialTheme.typography.titleMedium,
+        )
+    }
+}
+
+private fun readBatteryPercent(context: Context, intent: Intent? = null): Int? {
+    if (intent != null) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level >= 0 && scale > 0) return (level * 100 + scale / 2) / scale
+    }
+    val capacity = context.getSystemService(BatteryManager::class.java)
+        .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    return capacity.takeIf { it in 0..100 }
+}
+
+@Composable
+private fun ToolSection(title: String, content: @Composable RowScope.() -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            title,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, content = content)
+    }
+}
+
+@Composable
+private fun SectionDivider() {
+    Box(
+        Modifier
+            .padding(start = 8.dp, end = 8.dp, bottom = 10.dp)
+            .width(1.dp)
+            .height(28.dp)
+            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+    )
 }
 
 @Composable
@@ -333,10 +494,10 @@ private fun ChannelStrip(
         TextButton(onClick = { onAuto(!auto) }) {
             Text(if (auto) stringResource(R.string.gain_auto) else stringResource(R.string.mode_manual))
         }
-        StackedKnob(stringResource(R.string.gain), gain, 0f..1f, onGain)
-        StackedKnob(stringResource(R.string.eq_hi), hi, -1f..1f) { onEq(EqBand.HI, it) }
-        StackedKnob(stringResource(R.string.eq_mid), mid, -1f..1f) { onEq(EqBand.MID, it) }
-        StackedKnob(stringResource(R.string.eq_low), low, -1f..1f) { onEq(EqBand.LOW, it) }
+        StackedKnob(stringResource(R.string.gain), gain, 0f..1f, onChange = onGain)
+        StackedKnob(stringResource(R.string.eq_hi), hi, -1f..1f, onReset = { onEq(EqBand.HI, 0f) }) { onEq(EqBand.HI, it) }
+        StackedKnob(stringResource(R.string.eq_mid), mid, -1f..1f, onReset = { onEq(EqBand.MID, 0f) }) { onEq(EqBand.MID, it) }
+        StackedKnob(stringResource(R.string.eq_low), low, -1f..1f, onReset = { onEq(EqBand.LOW, 0f) }) { onEq(EqBand.LOW, it) }
         Text(label, style = MaterialTheme.typography.titleMedium)
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
             VerticalFader(channel, onChannel, Modifier.width(36.dp).fillMaxHeight())
@@ -350,6 +511,7 @@ private fun StackedKnob(
     label: String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
+    onReset: (() -> Unit)? = null,
     onChange: (Float) -> Unit,
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -357,6 +519,7 @@ private fun StackedKnob(
             value = value,
             onChange = onChange,
             valueRange = valueRange,
+            onReset = onReset,
             modifier = Modifier.size(40.dp),
         )
         Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
