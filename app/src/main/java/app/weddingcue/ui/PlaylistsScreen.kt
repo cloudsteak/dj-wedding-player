@@ -51,7 +51,7 @@ private fun PlaylistIndex(onOpen: (String) -> Unit, onBack: () -> Unit) {
     var deleting by remember { mutableStateOf<PlaylistSummary?>(null) }
     ScreenColumn(onBack) {
         Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.playlists_title), style = MaterialTheme.typography.headlineSmall)
+            BackTitle(stringResource(R.string.playlists_title), onBack)
             MixControls(queue = false)
             Button(onClick = { creating = true }) { Text(stringResource(R.string.new_playlist)) }
             if (lists.isEmpty()) Text(stringResource(R.string.empty_playlists))
@@ -118,7 +118,7 @@ private fun PlaylistDetail(id: String, onAddTracks: () -> Unit, onBack: () -> Un
     ScreenColumn(onLeave) {
         Column(Modifier.fillMaxSize().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("←") }
+                BackButton(onBack)
                 Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             }
             MixControls(queue = false)

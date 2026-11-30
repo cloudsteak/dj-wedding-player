@@ -14,14 +14,37 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Queue
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,45 +87,52 @@ fun PlayerScreen(
         if (!granted) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+        FlowRow(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium, modifier = Modifier.align(Alignment.CenterVertically))
-            ModeButton(stringResource(R.string.mode_manual), ui.mode == PlayMode.MANUAL) { graph.engine.setMode(PlayMode.MANUAL) }
-            ModeButton(stringResource(R.string.mode_playlist), ui.mode == PlayMode.PLAYLIST) { graph.engine.setMode(PlayMode.PLAYLIST) }
-            ModeButton(stringResource(R.string.mode_queue), ui.mode == PlayMode.QUEUE) { graph.engine.setMode(PlayMode.QUEUE) }
+            IconTool(Icons.Filled.TouchApp, stringResource(R.string.mode_manual), ui.mode == PlayMode.MANUAL) {
+                graph.engine.setMode(PlayMode.MANUAL)
+            }
+            IconTool(Icons.AutoMirrored.Filled.PlaylistPlay, stringResource(R.string.mode_playlist), ui.mode == PlayMode.PLAYLIST) {
+                graph.engine.setMode(PlayMode.PLAYLIST)
+            }
+            IconTool(Icons.Filled.Queue, stringResource(R.string.mode_queue), ui.mode == PlayMode.QUEUE) {
+                graph.engine.setMode(PlayMode.QUEUE)
+            }
             if (ui.mode != PlayMode.MANUAL) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.auto_mix), style = MaterialTheme.typography.labelMedium)
-                    Switch(
-                        checked = if (ui.mode == PlayMode.QUEUE) ui.queueAutoMix else ui.playlistAutoMix,
-                        onCheckedChange = {
-                            if (ui.mode == PlayMode.QUEUE) graph.engine.setQueueAutoMix(it) else graph.engine.setPlaylistAutoMix(it)
-                        },
-                    )
+                val autoMixOn = if (ui.mode == PlayMode.QUEUE) ui.queueAutoMix else ui.playlistAutoMix
+                IconTool(Icons.Filled.SwapHoriz, stringResource(R.string.auto_mix), autoMixOn) {
+                    if (ui.mode == PlayMode.QUEUE) graph.engine.setQueueAutoMix(!autoMixOn) else graph.engine.setPlaylistAutoMix(!autoMixOn)
                 }
                 OverlapStepper(
                     seconds = if (ui.mode == PlayMode.QUEUE) ui.queueOverlap else ui.playlistOverlap,
                     onChange = { graph.engine.nudgeOverlap(it) },
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.auto_sync), style = MaterialTheme.typography.labelMedium)
-                Switch(checked = ui.autoSync, onCheckedChange = graph.engine::setAutoSync)
+            IconTool(Icons.Filled.Sync, stringResource(R.string.auto_sync), ui.autoSync) {
+                graph.engine.setAutoSync(!ui.autoSync)
             }
-            ModeButton(
-                if (ui.view == DeckView.WAVEFORM) stringResource(R.string.view_waveform) else stringResource(R.string.view_deck),
-                selected = true,
-            ) {
-                graph.engine.setView(if (ui.view == DeckView.WAVEFORM) DeckView.DECK else DeckView.WAVEFORM)
+            IconTool(Icons.Filled.GraphicEq, stringResource(R.string.view_waveform), ui.view == DeckView.WAVEFORM) {
+                graph.engine.setView(DeckView.WAVEFORM)
+            }
+            IconTool(Icons.Filled.Album, stringResource(R.string.view_deck), ui.view == DeckView.DECK) {
+                graph.engine.setView(DeckView.DECK)
             }
             Text(output.label.ifBlank { stringResource(R.string.output_tablet) }, style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.CenterVertically))
             Text(midiLabel(midi.link, midi.activeName), style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.CenterVertically))
             if (settings.keepAwake) {
                 Text(stringResource(R.string.awake_short), style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.CenterVertically))
             }
-            TextButton(onClick = { onLibrary(null) }) { Text(stringResource(R.string.library)) }
-            TextButton(onClick = onPlaylists) { Text(stringResource(R.string.playlists)) }
-            TextButton(onClick = onQueue) { Text(stringResource(R.string.mode_queue)) }
-            TextButton(onClick = onSettings) { Text(stringResource(R.string.settings)) }
+            IconTool(Icons.Filled.LibraryMusic, stringResource(R.string.library)) { onLibrary(null) }
+            IconTool(Icons.AutoMirrored.Filled.FormatListBulleted, stringResource(R.string.playlists)) { onPlaylists() }
+            IconTool(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.mode_queue)) { onQueue() }
+            IconTool(Icons.Filled.Settings, stringResource(R.string.settings)) { onSettings() }
+        }
+            MasterControl(ui.mixer.master, ui.masterMeter, graph.engine::setMaster)
         }
         val banner = ui.banner ?: output.message
         if (banner != null) {
@@ -116,25 +146,45 @@ fun PlayerScreen(
         }
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DeckPane(ui.deckA, ui, Modifier.weight(1f), onLoad = { onLibrary(DeckId.A) })
-            MixerPane(ui, Modifier.width(230.dp).fillMaxHeight())
+            MixerPane(ui, Modifier.width(280.dp).fillMaxHeight())
             DeckPane(ui.deckB, ui, Modifier.weight(1f), onLoad = { onLibrary(DeckId.B) })
         }
         Text(statusText(ui), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModeButton(label: String, selected: Boolean, onClick: () -> Unit) {
-    if (selected) Button(onClick = onClick) { Text(label) } else OutlinedButton(onClick = onClick) { Text(label) }
+private fun IconTool(
+    icon: ImageVector,
+    tooltip: String,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(tooltip) } },
+        state = rememberTooltipState(),
+    ) {
+        if (selected) {
+            FilledTonalIconButton(onClick = onClick, enabled = enabled) {
+                Icon(icon, contentDescription = tooltip)
+            }
+        } else {
+            IconButton(onClick = onClick, enabled = enabled) {
+                Icon(icon, contentDescription = tooltip)
+            }
+        }
+    }
 }
 
 @Composable
 private fun OverlapStepper(seconds: Int, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.overlap), style = MaterialTheme.typography.labelMedium)
-        TextButton(onClick = { onChange(-1) }, enabled = seconds > 0) { Text("−") }
-        Text(stringResource(R.string.overlap_seconds, seconds))
-        TextButton(onClick = { onChange(1) }, enabled = seconds < 30) { Text("+") }
+        IconTool(Icons.Filled.Remove, stringResource(R.string.overlap_less), enabled = seconds > 0) { onChange(-1) }
+        Text(stringResource(R.string.overlap_seconds, seconds), style = MaterialTheme.typography.labelLarge)
+        IconTool(Icons.Filled.Add, stringResource(R.string.overlap_more), enabled = seconds < 30) { onChange(1) }
     }
 }
 
@@ -222,7 +272,6 @@ private fun MixerPane(ui: EngineUi, modifier: Modifier) {
                 onAuto = { engine.setGainAuto(DeckId.A, it) },
                 onGain = { engine.setGainKnob(DeckId.A, it) },
                 onEq = { band, value -> engine.setEq(DeckId.A, band, value) },
-                onFlat = { engine.flat(DeckId.A) },
                 onChannel = { engine.setChannel(DeckId.A, it, fromUser = true) },
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             )
@@ -238,24 +287,28 @@ private fun MixerPane(ui: EngineUi, modifier: Modifier) {
                 onAuto = { engine.setGainAuto(DeckId.B, it) },
                 onGain = { engine.setGainKnob(DeckId.B, it) },
                 onEq = { band, value -> engine.setEq(DeckId.B, band, value) },
-                onFlat = { engine.flat(DeckId.B) },
                 onChannel = { engine.setChannel(DeckId.B, it, fromUser = true) },
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }
-        Text(stringResource(R.string.crossfader), style = MaterialTheme.typography.labelMedium)
         Slider(
             value = ui.mixer.crossfader,
             onValueChange = { engine.setCrossfader(it, fromUser = true) },
         )
+    }
+}
+
+@Composable
+private fun MasterControl(value: Float, meter: Float, onChange: (Float) -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(stringResource(R.string.master), style = MaterialTheme.typography.labelMedium)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Slider(
-                value = ui.mixer.master,
-                onValueChange = engine::setMaster,
-                modifier = Modifier.weight(1f),
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            RotaryKnob(
+                value = value,
+                onChange = onChange,
+                modifier = Modifier.size(64.dp),
             )
-            LevelMeter(ui.masterMeter, Modifier.height(28.dp))
+            StereoMeter(meter, Modifier.height(64.dp))
         }
     }
 }
@@ -273,32 +326,40 @@ private fun ChannelStrip(
     onAuto: (Boolean) -> Unit,
     onGain: (Float) -> Unit,
     onEq: (EqBand, Float) -> Unit,
-    onFlat: () -> Unit,
     onChannel: (Float) -> Unit,
     modifier: Modifier,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, style = MaterialTheme.typography.titleSmall)
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         TextButton(onClick = { onAuto(!auto) }) {
             Text(if (auto) stringResource(R.string.gain_auto) else stringResource(R.string.mode_manual))
         }
-        Slider(value = gain, onValueChange = onGain)
-        EqSlider(stringResource(R.string.eq_hi), hi) { onEq(EqBand.HI, it) }
-        EqSlider(stringResource(R.string.eq_mid), mid) { onEq(EqBand.MID, it) }
-        EqSlider(stringResource(R.string.eq_low), low) { onEq(EqBand.LOW, it) }
-        TextButton(onClick = onFlat) { Text(stringResource(R.string.eq_flat)) }
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            VerticalFader(channel, onChannel, Modifier.weight(1f).fillMaxHeight())
-            LevelMeter(meter, Modifier.fillMaxHeight())
+        StackedKnob(stringResource(R.string.gain), gain, 0f..1f, onGain)
+        StackedKnob(stringResource(R.string.eq_hi), hi, -1f..1f) { onEq(EqBand.HI, it) }
+        StackedKnob(stringResource(R.string.eq_mid), mid, -1f..1f) { onEq(EqBand.MID, it) }
+        StackedKnob(stringResource(R.string.eq_low), low, -1f..1f) { onEq(EqBand.LOW, it) }
+        Text(label, style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+            VerticalFader(channel, onChannel, Modifier.width(36.dp).fillMaxHeight())
+            LevelMeter(meter, Modifier.width(12.dp).fillMaxHeight())
         }
     }
 }
 
 @Composable
-private fun EqSlider(label: String, value: Float, onChange: (Float) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, modifier = Modifier.width(32.dp), style = MaterialTheme.typography.labelSmall)
-        Slider(value = value, onValueChange = onChange, valueRange = -1f..1f, modifier = Modifier.weight(1f))
+private fun StackedKnob(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        RotaryKnob(
+            value = value,
+            onChange = onChange,
+            valueRange = valueRange,
+            modifier = Modifier.size(40.dp),
+        )
+        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 

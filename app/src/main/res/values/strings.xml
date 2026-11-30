@@ -6,6 +6,8 @@
     <string name="mode_queue">Várólista</string>
     <string name="auto_mix">Automatikus keverés</string>
     <string name="overlap">Átfedés</string>
+    <string name="overlap_less">Kevesebb átfedés</string>
+    <string name="overlap_more">Több átfedés</string>
     <string name="auto_sync">Automatikus szinkron</string>
     <string name="sync">Szinkron</string>
     <string name="view_waveform">Hullámforma</string>
@@ -17,6 +19,7 @@
     <string name="playlists">Listák</string>
     <string name="playlists_title">Lejátszási listák</string>
     <string name="settings">Beállítások</string>
+    <string name="back">Vissza</string>
     <string name="source_tablet">Tableten</string>
     <string name="source_drive">Google Drive</string>
     <string name="source_downloaded">Letöltött</string>

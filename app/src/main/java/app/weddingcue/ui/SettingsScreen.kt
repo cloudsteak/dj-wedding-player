@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -128,13 +129,15 @@ fun SettingsScreen(onBack: () -> Unit) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(stringResource(R.string.settings), style = MaterialTheme.typography.headlineSmall)
+            BackTitle(stringResource(R.string.settings), onBack)
             Text(stringResource(R.string.language), style = MaterialTheme.typography.titleMedium)
-            RowChoice(
-                stringResource(R.string.lang_hu),
-                settings.language == "hu",
-            ) { graph.settings.setLanguage("hu") }
-            RowChoice(stringResource(R.string.lang_en), settings.language == "en") { graph.settings.setLanguage("en") }
+            val language = when (settings.language) {
+                "en" -> "en"
+                "hu" -> "hu"
+                else -> if (java.util.Locale.getDefault().language == "en") "en" else "hu"
+            }
+            RowChoice(stringResource(R.string.lang_hu), language == "hu") { graph.settings.setLanguage("hu") }
+            RowChoice(stringResource(R.string.lang_en), language == "en") { graph.settings.setLanguage("en") }
             Text(stringResource(R.string.theme), style = MaterialTheme.typography.titleMedium)
             RowChoice(stringResource(R.string.theme_dark), settings.darkTheme) { graph.settings.setDarkTheme(true) }
             RowChoice(stringResource(R.string.theme_light), !settings.darkTheme) { graph.settings.setDarkTheme(false) }
@@ -270,7 +273,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 private fun RowChoice(label: String, selected: Boolean, onClick: () -> Unit) {
     androidx.compose.foundation.layout.Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
         RadioButton(selected = selected, onClick = onClick)
         Text(label)

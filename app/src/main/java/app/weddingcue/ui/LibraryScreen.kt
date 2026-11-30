@@ -60,7 +60,7 @@ fun LibraryScreen(targetDeck: DeckId?, playlistId: String?, onBack: () -> Unit) 
     val playlists by graph.lists.summaries().collectAsState(initial = emptyList())
     ScreenColumn(onOpenPlayer = onBack) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.library), style = MaterialTheme.typography.headlineSmall)
+            BackTitle(stringResource(R.string.library), onBack)
             if (targetDeck != null) Text(stringResource(R.string.load_on_deck, targetDeck.name))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TabButton(stringResource(R.string.source_tablet), tab == LibraryTab.TABLET) { tab = LibraryTab.TABLET }

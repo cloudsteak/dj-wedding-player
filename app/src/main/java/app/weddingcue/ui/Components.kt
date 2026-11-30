@@ -20,12 +20,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -42,6 +51,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +61,9 @@ import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.engine.DeckUi
 import app.weddingcue.model.Waveform
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun DriveSetupButton() {
@@ -168,24 +182,167 @@ fun VerticalFader(value: Float, onChange: (Float) -> Unit, modifier: Modifier = 
         drawRoundRect(track, Offset(left, 0f), Size(width, size.height), cornerRadius = CornerRadius(4.dp.toPx()))
         val top = (1f - value.coerceIn(0f, 1f)) * size.height
         drawRoundRect(primary, Offset(left, top), Size(width, size.height - top), cornerRadius = CornerRadius(4.dp.toPx()))
-        drawCircle(primary, radius = 11.dp.toPx(), center = Offset(size.width / 2f, top.coerceIn(11.dp.toPx(), size.height - 11.dp.toPx())))
+        val gripHalf = 2.dp.toPx()
+        val y = top.coerceIn(gripHalf, size.height - gripHalf)
+        val gripWidth = 22.dp.toPx()
+        drawLine(
+            color = primary,
+            start = Offset(size.width / 2f - gripWidth / 2f, y),
+            end = Offset(size.width / 2f + gripWidth / 2f, y),
+            strokeWidth = 4.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
+fun RotaryKnob(
+    value: Float,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+) {
+    val callback = rememberUpdatedState(onChange)
+    val latest = rememberUpdatedState(value)
+    val rangeStart = valueRange.start
+    val rangeEnd = valueRange.endInclusive
+    val primary = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    val face = MaterialTheme.colorScheme.surfaceVariant
+    val ink = MaterialTheme.colorScheme.onSurface
+    Canvas(
+        modifier.pointerInput(rangeStart, rangeEnd) {
+            var writing = latest.value
+            val travel = 130.dp.toPx().coerceAtLeast(1f)
+            val span = (rangeEnd - rangeStart).coerceAtLeast(0.0001f)
+            detectVerticalDragGestures(
+                onDragStart = { writing = latest.value },
+                onVerticalDrag = { _, dragAmount ->
+                    writing = (writing - dragAmount / travel * span).coerceIn(rangeStart, rangeEnd)
+                    callback.value(writing)
+                },
+            )
+        },
+    ) {
+        val span = (rangeEnd - rangeStart).coerceAtLeast(0.0001f)
+        val fraction = ((value.coerceIn(rangeStart, rangeEnd) - rangeStart) / span).coerceIn(0f, 1f)
+        val start = 140f
+        val sweep = 260f
+        val stroke = 3.5.dp.toPx()
+        val inset = stroke + 1.dp.toPx()
+        val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+        val arcTop = Offset(inset, inset)
+        drawArc(
+            color = track,
+            startAngle = start,
+            sweepAngle = sweep,
+            useCenter = false,
+            topLeft = arcTop,
+            size = arcSize,
+            style = Stroke(stroke, cap = StrokeCap.Round),
+        )
+        val bipolar = rangeStart < 0f && rangeEnd > 0f
+        val activeSweep = if (bipolar) {
+            val zero = ((0f - rangeStart) / span).coerceIn(0f, 1f)
+            sweep * (fraction - zero)
+        } else {
+            sweep * fraction
+        }
+        val activeStart = if (bipolar) {
+            val zero = ((0f - rangeStart) / span).coerceIn(0f, 1f)
+            if (activeSweep >= 0f) start + sweep * zero else start + sweep * fraction
+        } else {
+            start
+        }
+        if (kotlin.math.abs(activeSweep) > 0.4f) {
+            drawArc(
+                color = primary,
+                startAngle = activeStart,
+                sweepAngle = kotlin.math.abs(activeSweep),
+                useCenter = false,
+                topLeft = arcTop,
+                size = arcSize,
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+        }
+        val radius = size.minDimension / 2f - 11.dp.toPx()
+        drawCircle(face, radius = radius, center = center)
+        drawCircle(ink.copy(alpha = 0.2f), radius = radius, center = center, style = Stroke(1.dp.toPx()))
+        val pointer = (start + sweep * fraction) * (PI.toFloat() / 180f)
+        val gripStart = radius * 0.22f
+        val gripEnd = radius * 0.92f
+        drawLine(
+            color = primary,
+            start = Offset(center.x + cos(pointer) * gripStart, center.y + sin(pointer) * gripStart),
+            end = Offset(center.x + cos(pointer) * gripEnd, center.y + sin(pointer) * gripEnd),
+            strokeWidth = 4.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
     }
 }
 
 @Composable
 fun LevelMeter(level: Float, modifier: Modifier = Modifier) {
-    val color = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.surfaceVariant
-    Canvas(modifier.width(8.dp).fillMaxHeight()) {
-        drawRoundRect(track, cornerRadius = CornerRadius(3.dp.toPx()))
-        val amount = level.coerceIn(0f, 1f)
-        val top = size.height * (1f - amount)
-        drawRoundRect(
-            color,
-            topLeft = Offset(0f, top),
-            size = Size(size.width, size.height - top),
-            cornerRadius = CornerRadius(3.dp.toPx()),
-        )
+    val amount = level.coerceIn(0f, 1f)
+    Canvas(modifier) {
+        val segments = 16
+        val gap = 1.5.dp.toPx()
+        val segH = ((size.height - gap * (segments - 1)) / segments).coerceAtLeast(1f)
+        for (index in 0 until segments) {
+            val start = index.toFloat() / segments
+            val y = size.height - (index + 1) * segH - index * gap
+            val lit = amount > start
+            val color = if (!lit) {
+                track
+            } else if (start >= 0.9f) {
+                Color(0xFFE35D5D)
+            } else if (start >= 0.72f) {
+                Color(0xFFE6C15A)
+            } else {
+                Color(0xFF3DDC84)
+            }
+            drawRoundRect(color, Offset(0f, y), Size(size.width, segH), CornerRadius(1.dp.toPx()))
+        }
+    }
+}
+
+@Composable
+fun StereoMeter(level: Float, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        MeterLane("L", level, Modifier.fillMaxHeight())
+        MeterLane("R", level, Modifier.fillMaxHeight())
+    }
+}
+
+@Composable
+private fun MeterLane(label: String, level: Float, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        LevelMeter(level, Modifier.width(8.dp).weight(1f))
+        Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BackButton(onBack: () -> Unit) {
+    val tooltip = stringResource(R.string.back)
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(tooltip) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tooltip)
+        }
+    }
+}
+
+@Composable
+fun BackTitle(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        BackButton(onBack)
+        Text(title, style = MaterialTheme.typography.headlineSmall)
     }
 }
 

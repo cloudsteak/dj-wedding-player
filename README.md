@@ -34,6 +34,7 @@ This build is version 1.0.0. The version code is 1. Settings shows the same numb
 - [How to try it on Windows 11](#how-to-try-it-on-windows-11)
 - [How to try it on a MacBook](#how-to-try-it-on-a-macbook)
 - [How to try it on Linux Mint](#how-to-try-it-on-linux-mint)
+- [How to put it on the real tablet](#how-to-put-it-on-the-real-tablet)
 - [Automatic tests in this project](#automatic-tests-in-this-project)
 - [License](#license)
 
@@ -366,20 +367,16 @@ Restore asks you to confirm, because it replaces the settings, playlists, queue,
 
    Git has to be installed. If PowerShell says the command is not found, install Git from [git-scm.com](https://git-scm.com/) and run the command again.
 4. Open Android Studio. Choose **Open**, and select the `dj-wedding-player` folder. Wait until the bar at the bottom finishes. The first open can take several minutes. That is normal.
-5. On the tablet, open Settings, then About tablet, and tap **Build number** seven times. Go back, open **Developer options**, and turn on **USB debugging**.
-6. Plug the tablet into the PC with a data USB cable. On the tablet, tap **Allow**.
-7. In Android Studio, the tablet name appears in the device list at the top. Press the green **Run** triangle.
-8. WeddingCue opens on the tablet, sideways. The first screen is the player, in Manual mode, with both decks empty. That is correct.
+5. In Android Studio, open **Device Manager**.
+6. Choose **Create Virtual Device**.
+7. Pick a tablet. Download a system image that says **API 33** or higher. Finish.
+8. In that device list, press the triangle on the same row as the tablet you just made. This only turns the pretend tablet on. A separate window opens. Wait until it shows the Android home screen. WeddingCue is not on it yet.
+9. Go back to the project window. The green triangle may be named **Run 'All tests'**. Above that name, open the dropdown and choose **App**.
+10. In that same top bar, the device list should name the pretend tablet. If it does not, open it and choose that tablet.
+11. Press the green triangle. It builds WeddingCue and opens it on the pretend tablet. If the name is still **Run 'All tests'**, **App** is not chosen yet, and the triangle only runs the checks. The first start can take a few minutes.
+12. WeddingCue opens sideways. The first screen is the player, in Manual mode, with both decks empty. That is correct. The sound comes out of the computer speakers. The pretend tablet is slower than a real one.
 
-If you do not have the tablet yet:
-
-1. In Android Studio, open **Device Manager**.
-2. Choose **Create Virtual Device**.
-3. Pick a tablet. Download a system image that says **API 33** or higher. Finish.
-4. Press the play button next to that device, then press **Run** for WeddingCue.
-5. The pretend tablet is slower than the real one, and the sound comes out of the computer speakers.
-
-A short check on the device:
+A short check on the pretend tablet:
 
 1. Open **Settings**. Switch the language to English, then back to Hungarian. Switch the theme to light, then back to dark. Each change should happen straight away.
 2. Open **Library**, then **On tablet**, and add a folder that contains an mp3 or a wav. Load it on deck A and press play. You should hear it.
@@ -387,7 +384,7 @@ A short check on the device:
 4. Tap an empty cue pad, then tap it again. The song should jump back to that place.
 5. Open **Playlists**, create a list, add two songs, and start it. Turn **Auto mix** on and set **Overlap** to 8. Near the end of the first song, the next song should start on the other deck.
 6. Open **Queue**, add a song, and start the queue. Its overlap is separate from the playlist overlap.
-7. In **Settings**, under **Audio output**, the tablet speaker is always listed. A 3.5 mm jack, a Bluetooth speaker, a USB device such as the FLX-2, or a USB-C jack/RCA converter appears only after it is connected. Choose one. The music should move to it without stopping. Unplug it. The music should return to the tablet, and a message should say so.
+7. In **Settings**, under **Audio output**, the tablet speaker is listed. Choose it if it is not already selected. On the pretend tablet the music plays through the computer speakers.
 
 ## How to try it on a MacBook
 
@@ -404,11 +401,8 @@ The steps are the same idea as on Windows 11.
    ```
 
    Git has to be installed. If Terminal says the command is not found, install Git and run the command again. On a Mac you can install it by running `xcode-select --install`.
-6. Turn on USB debugging on the tablet, the same way as in the Windows steps. Use a cable that carries data, not a charge-only cable.
-7. Plug the tablet in, tap **Allow** on the tablet, and press the green **Run** triangle.
-8. Walk through the same short check as on Windows.
-
-The pretend tablet, from **Device Manager**, works on a MacBook too.
+6. Create the pretend tablet in **Device Manager**, the same way as on Windows. Turn it on, then build and open WeddingCue, the same way as in steps 8 to 11 there.
+7. Walk through the same short check as on Windows.
 
 ## How to try it on Linux Mint
 
@@ -421,10 +415,18 @@ The pretend tablet, from **Device Manager**, works on a MacBook too.
    ```
 
    Git has to be installed. If Terminal says the command is not found, install Git from the Software Manager and run the command again.
-4. Turn on USB debugging on the tablet and plug it in. If the tablet does not appear, unplug it, plug it in again, and tap **Allow** on the tablet.
-5. Press the green **Run** triangle, then walk through the same short check.
+4. Create the pretend tablet in **Device Manager**, the same way as on Windows. Turn it on, then build and open WeddingCue, the same way as in steps 8 to 11 there.
+5. Walk through the same short check.
 
-The pretend tablet from **Device Manager** works here too.
+## How to put it on the real tablet
+
+Trying the app does not need the Lenovo. Do this only when that tablet is in front of you.
+
+1. On the tablet, open Settings, then About tablet, and tap **Build number** seven times. That unlocks a hidden menu. Go back, open **Developer options**, and turn on **USB debugging**. This lets the computer install WeddingCue over the cable.
+2. Plug the tablet into the computer with a data USB cable. On the tablet, tap **Allow**.
+3. In Android Studio, the green triangle may be named **Run 'All tests'**. Above that name, open the dropdown and choose **App**. The device list in that same top bar should name the real tablet. Press the green triangle.
+4. WeddingCue opens on the tablet, sideways.
+5. In **Settings**, under **Audio output**, the tablet speaker is always listed. A 3.5 mm jack, a Bluetooth speaker, a USB device such as the FLX-2, or a USB-C jack/RCA converter appears only after it is connected. Choose one. The music should move to it without stopping. Unplug it. The music should return to the tablet, and a message should say so.
 
 ## Automatic tests in this project
 
