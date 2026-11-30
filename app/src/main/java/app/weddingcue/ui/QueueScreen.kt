@@ -35,7 +35,7 @@ fun QueueScreen(onAdd: () -> Unit, onBack: () -> Unit) {
     val playable = entries.any { it.available }
     ScreenColumn(onBack) {
         Column(Modifier.fillMaxSize().padding(12.dp)) {
-            Text(stringResource(R.string.mode_queue), style = MaterialTheme.typography.headlineSmall)
+            BackTitle(stringResource(R.string.mode_queue), onBack)
             MixControls(queue = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(onClick = { graph.engine.startQueue() }, enabled = playable) {
