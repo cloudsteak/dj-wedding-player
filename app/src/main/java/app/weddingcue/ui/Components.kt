@@ -400,53 +400,92 @@ fun WaveformView(
     bpm: Float?,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    vertical: Boolean = false,
 ) {
     val callback = rememberUpdatedState(onSeek)
     val primary = MaterialTheme.colorScheme.primary
     val wave = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
     val beat = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    fun fraction(offset: androidx.compose.ui.geometry.Offset, width: Float, height: Float): Float {
+        return if (vertical) {
+            if (height <= 0f) 0f else (1f - offset.y / height).coerceIn(0f, 1f)
+        } else if (width <= 0f) {
+            0f
+        } else {
+            (offset.x / width).coerceIn(0f, 1f)
+        }
+    }
     Box(
-        modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).pointerInput(durationMs) {
+        modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).pointerInput(durationMs, vertical) {
             detectTapGestures { offset ->
-                if (size.width > 0) callback.value(offset.x / size.width)
+                callback.value(fraction(offset, size.width.toFloat(), size.height.toFloat()))
             }
-        }.pointerInput(durationMs) {
+        }.pointerInput(durationMs, vertical) {
             detectDragGestures { change, _ ->
-                if (size.width > 0) callback.value((change.position.x / size.width).coerceIn(0f, 1f))
+                callback.value(fraction(change.position, size.width.toFloat(), size.height.toFloat()))
             }
         },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val mid = size.height / 2f
+            val along = if (vertical) size.height else size.width
+            val across = if (vertical) size.width else size.height
+            val mid = across / 2f
             if (waveform == null || waveform.peaks.isEmpty() || durationMs <= 0L) {
-                drawLine(wave, Offset(0f, mid), Offset(size.width, mid), strokeWidth = 2f)
+                if (vertical) {
+                    drawLine(wave, Offset(mid, 0f), Offset(mid, size.height), strokeWidth = 2f)
+                } else {
+                    drawLine(wave, Offset(0f, mid), Offset(size.width, mid), strokeWidth = 2f)
+                }
             } else {
                 val peaks = waveform.peaks
-                val step = size.width / peaks.size
+                val step = along / peaks.size
                 for (index in peaks.indices) {
                     val amp = (peaks[index].toInt() and 0xFF) / 255f
-                    val h = amp * (size.height * 0.46f)
-                    drawRect(wave, Offset(index * step, mid - h), Size(step.coerceAtLeast(1f), h * 2f))
+                    val thickness = amp * (across * 0.46f)
+                    if (vertical) {
+                        val y = size.height - (index + 1) * step
+                        drawRect(wave, Offset(mid - thickness, y), Size(thickness * 2f, step.coerceAtLeast(1f)))
+                    } else {
+                        drawRect(wave, Offset(index * step, mid - thickness), Size(step.coerceAtLeast(1f), thickness * 2f))
+                    }
                 }
                 if (bpm != null && bpm > 0f && firstBeatMs != null) {
                     val period = 60_000f / bpm
                     var beatAt = firstBeatMs.toFloat()
                     var drawn = 0
                     while (beatAt < durationMs && drawn < 800) {
-                        val x = (beatAt / durationMs) * size.width
-                        drawLine(beat, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                        val at = beatAt / durationMs
+                        if (vertical) {
+                            val y = size.height * (1f - at)
+                            drawLine(beat, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                        } else {
+                            val x = at * size.width
+                            drawLine(beat, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                        }
                         beatAt += period
                         drawn++
                     }
                 }
                 cues.forEachIndexed { index, cue ->
                     if (cue != null) {
-                        val x = (cue.toFloat() / durationMs) * size.width
-                        drawLine(CueColors[index], Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
+                        val at = cue.toFloat() / durationMs
+                        if (vertical) {
+                            val y = size.height * (1f - at)
+                            drawLine(CueColors[index], Offset(0f, y), Offset(size.width, y), strokeWidth = 3f)
+                        } else {
+                            val x = at * size.width
+                            drawLine(CueColors[index], Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
+                        }
                     }
                 }
-                val playhead = (positionMs.toFloat() / durationMs) * size.width
-                drawLine(primary, Offset(playhead, 0f), Offset(playhead, size.height), strokeWidth = 3f)
+                val at = positionMs.toFloat() / durationMs
+                if (vertical) {
+                    val y = size.height * (1f - at)
+                    drawLine(primary, Offset(0f, y), Offset(size.width, y), strokeWidth = 3f)
+                } else {
+                    val x = at * size.width
+                    drawLine(primary, Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
+                }
             }
         }
     }

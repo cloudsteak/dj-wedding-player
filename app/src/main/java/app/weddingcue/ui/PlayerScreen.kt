@@ -34,9 +34,12 @@ import androidx.compose.material.icons.filled.Cable
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speaker
@@ -184,9 +187,49 @@ fun PlayerScreen(
             }
         }
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DeckPane(ui.deckA, ui, Modifier.weight(1f), onLoad = { onLibrary(DeckId.A) })
-            MixerPane(ui, Modifier.width(280.dp).fillMaxHeight())
-            DeckPane(ui.deckB, ui, Modifier.weight(1f), onLoad = { onLibrary(DeckId.B) })
+            ChannelStrip(
+                label = "A",
+                auto = ui.mixer.gainAutoA,
+                gain = ui.displayedGainA,
+                hi = ui.mixer.eqHiA,
+                mid = ui.mixer.eqMidA,
+                low = ui.mixer.eqLowA,
+                channel = ui.mixer.channelA,
+                meter = ui.meterA,
+                onAuto = { graph.engine.setGainAuto(DeckId.A, it) },
+                onGain = { graph.engine.setGainKnob(DeckId.A, it) },
+                onEq = { band, value -> graph.engine.setEq(DeckId.A, band, value) },
+                onChannel = { graph.engine.setChannel(DeckId.A, it, fromUser = true) },
+                modifier = Modifier.width(148.dp).fillMaxHeight(),
+            )
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DeckPane(ui.deckA, ui, Modifier.weight(1f), onLoad = { onLibrary(DeckId.A) })
+                    DeckPane(ui.deckB, ui, Modifier.weight(1f), onLoad = { onLibrary(DeckId.B) })
+                }
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = ui.mixer.crossfader,
+                        onValueChange = { graph.engine.setCrossfader(it, fromUser = true) },
+                        modifier = Modifier.width(520.dp),
+                    )
+                }
+            }
+            ChannelStrip(
+                label = "B",
+                auto = ui.mixer.gainAutoB,
+                gain = ui.displayedGainB,
+                hi = ui.mixer.eqHiB,
+                mid = ui.mixer.eqMidB,
+                low = ui.mixer.eqLowB,
+                channel = ui.mixer.channelB,
+                meter = ui.meterB,
+                onAuto = { graph.engine.setGainAuto(DeckId.B, it) },
+                onGain = { graph.engine.setGainKnob(DeckId.B, it) },
+                onEq = { band, value -> graph.engine.setEq(DeckId.B, band, value) },
+                onChannel = { graph.engine.setChannel(DeckId.B, it, fromUser = true) },
+                modifier = Modifier.width(148.dp).fillMaxHeight(),
+            )
         }
         Text(statusText(ui), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -356,13 +399,16 @@ private fun DeckPane(deck: DeckUi, ui: EngineUi, modifier: Modifier, onLoad: () 
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(deck.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val playing = deck.playing || deck.pendingStart
+        val playLabel = stringResource(if (playing) R.string.pause else R.string.play)
+        val playIcon = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow
         if (ui.view == DeckView.DECK) {
             Text(
                 formatClock((deck.durationMs - deck.positionMs).coerceAtLeast(0L)),
                 style = MaterialTheme.typography.displaySmall,
             )
-            Button(onClick = { engine.toggle(deck.id) }, enabled = !deck.empty, modifier = Modifier.fillMaxWidth()) {
-                Text(if (deck.playing || deck.pendingStart) stringResource(R.string.pause) else stringResource(R.string.play))
+            DeckAction(playIcon, playLabel, filled = true, enabled = !deck.empty, wide = true, modifier = Modifier.fillMaxWidth()) {
+                engine.toggle(deck.id)
             }
         }
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -370,14 +416,23 @@ private fun DeckPane(deck: DeckUi, ui: EngineUi, modifier: Modifier, onLoad: () 
             Text(deck.bpm?.let { stringResource(R.string.bpm_value, it) } ?: "", style = MaterialTheme.typography.labelMedium)
             Text("−${formatClock((deck.durationMs - deck.positionMs).coerceAtLeast(0L))}", style = MaterialTheme.typography.labelMedium)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (ui.view == DeckView.WAVEFORM) {
-                Button(onClick = { engine.toggle(deck.id) }, enabled = !deck.empty) {
-                    Text(if (deck.playing || deck.pendingStart) stringResource(R.string.pause) else stringResource(R.string.play))
+                Box(Modifier.weight(1f)) {
+                    DeckAction(
+                        playIcon,
+                        playLabel,
+                        filled = true,
+                        enabled = !deck.empty,
+                        wide = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { engine.toggle(deck.id) }
                 }
             }
-            OutlinedButton(onClick = onLoad) { Text(stringResource(R.string.load)) }
-            OutlinedButton(onClick = { engine.sync(deck.id) }, enabled = deck.syncEnabled) { Text(stringResource(R.string.sync)) }
+            DeckAction(Icons.Filled.FolderOpen, stringResource(R.string.load), filled = false, enabled = true, onClick = onLoad)
+            DeckAction(Icons.Filled.Sync, stringResource(R.string.sync), filled = false, enabled = deck.syncEnabled) {
+                engine.sync(deck.id)
+            }
         }
         CuePads(
             cues = deck.cues,
@@ -410,52 +465,40 @@ private fun DeckPane(deck: DeckUi, ui: EngineUi, modifier: Modifier, onLoad: () 
                 firstBeatMs = deck.firstBeatMs,
                 bpm = deck.bpm,
                 onSeek = { engine.seekFraction(deck.id, it) },
+                vertical = true,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MixerPane(ui: EngineUi, modifier: Modifier) {
-    val engine = LocalGraph.current.engine
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ChannelStrip(
-                label = "A",
-                auto = ui.mixer.gainAutoA,
-                gain = ui.displayedGainA,
-                hi = ui.mixer.eqHiA,
-                mid = ui.mixer.eqMidA,
-                low = ui.mixer.eqLowA,
-                channel = ui.mixer.channelA,
-                meter = ui.meterA,
-                onAuto = { engine.setGainAuto(DeckId.A, it) },
-                onGain = { engine.setGainKnob(DeckId.A, it) },
-                onEq = { band, value -> engine.setEq(DeckId.A, band, value) },
-                onChannel = { engine.setChannel(DeckId.A, it, fromUser = true) },
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
-            ChannelStrip(
-                label = "B",
-                auto = ui.mixer.gainAutoB,
-                gain = ui.displayedGainB,
-                hi = ui.mixer.eqHiB,
-                mid = ui.mixer.eqMidB,
-                low = ui.mixer.eqLowB,
-                channel = ui.mixer.channelB,
-                meter = ui.meterB,
-                onAuto = { engine.setGainAuto(DeckId.B, it) },
-                onGain = { engine.setGainKnob(DeckId.B, it) },
-                onEq = { band, value -> engine.setEq(DeckId.B, band, value) },
-                onChannel = { engine.setChannel(DeckId.B, it, fromUser = true) },
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
+private fun DeckAction(
+    icon: ImageVector,
+    label: String,
+    filled: Boolean,
+    enabled: Boolean,
+    wide: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val buttonModifier = if (wide) Modifier.fillMaxWidth() else Modifier
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+        modifier = modifier,
+    ) {
+        if (filled) {
+            Button(onClick = onClick, enabled = enabled, modifier = buttonModifier) {
+                Icon(icon, contentDescription = label)
+            }
+        } else {
+            OutlinedButton(onClick = onClick, enabled = enabled, modifier = buttonModifier) {
+                Icon(icon, contentDescription = label)
+            }
         }
-        Slider(
-            value = ui.mixer.crossfader,
-            onValueChange = { engine.setCrossfader(it, fromUser = true) },
-        )
     }
 }
 
