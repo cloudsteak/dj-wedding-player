@@ -18,6 +18,7 @@ data class DeckUi(
     val playing: Boolean,
     val pendingStart: Boolean,
     val cues: List<Long?>,
+    val cueMs: Long,
     val waveform: Waveform?,
     val syncEnabled: Boolean,
 )

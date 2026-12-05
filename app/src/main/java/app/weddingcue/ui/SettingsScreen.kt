@@ -160,6 +160,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                     SettingCard(stringResource(R.string.auto_gain_level)) {
                         AutoGainSetting(settings.autoGainDb, graph.engine::setAutoGainDb)
                     }
+                    SettingCard(stringResource(R.string.smart_cue)) {
+                        Text(stringResource(R.string.smart_cue_body))
+                        SwitchRow(stringResource(R.string.smart_cue), settings.smartCue, graph.settings::setSmartCue)
+                    }
+                    SettingCard(stringResource(R.string.gate_cue)) {
+                        Text(stringResource(R.string.gate_cue_body))
+                        SwitchRow(stringResource(R.string.gate_cue), settings.gateCue, graph.settings::setGateCue)
+                    }
                     SettingCard(stringResource(R.string.storage)) {
                         Text(stringResource(R.string.cache_size) + ": " + formatBytes(cacheBytes))
                         Text(stringResource(R.string.free_space) + ": " + formatBytes(freeBytes))

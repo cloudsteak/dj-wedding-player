@@ -129,6 +129,8 @@ object BackupCodec {
             .put("playlistOverlap", settings.playlistOverlap)
             .put("queueOverlap", settings.queueOverlap)
             .put("autoGainDb", settings.autoGainDb)
+            .put("smartCue", settings.smartCue)
+            .put("gateCue", settings.gateCue)
             .put(
                 "mixer",
                 JSONObject()
@@ -163,6 +165,8 @@ object BackupCodec {
             playlistOverlap = json.optInt("playlistOverlap", 8),
             queueOverlap = json.optInt("queueOverlap", 8),
             autoGainDb = MixMath.clampAutoGainDb(json.optInt("autoGainDb", MixMath.DEFAULT_AUTO_GAIN_DB)),
+            smartCue = json.optBoolean("smartCue", false),
+            gateCue = json.optBoolean("gateCue", false),
             mixer = MixerState(
                 gainAutoA = mixer.optBoolean("gainAutoA", true),
                 gainAutoB = mixer.optBoolean("gainAutoB", true),

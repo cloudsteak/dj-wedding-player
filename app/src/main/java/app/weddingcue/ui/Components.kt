@@ -400,6 +400,7 @@ fun WaveformView(
     positionMs: Long,
     durationMs: Long,
     cues: List<Long?>,
+    cueMs: Long?,
     firstBeatMs: Long?,
     bpm: Float?,
     onSeek: (Float) -> Unit,
@@ -526,6 +527,12 @@ fun WaveformView(
                         }
                     }
                 }
+                if (cueMs != null && cueMs.toFloat() in visibleStart..visibleEnd) {
+                    val y = yAt(cueMs.toFloat())
+                    if (y in 0f..size.height) {
+                        drawLine(WAVEFORM_CUE, Offset(0f, y), Offset(size.width, y), strokeWidth = 3f)
+                    }
+                }
                 val y = size.height / 2f
                 drawLine(WAVEFORM_PLAYHEAD, Offset(0f, y), Offset(size.width, y), strokeWidth = 4f)
             } else {
@@ -552,6 +559,10 @@ fun WaveformView(
                         val x = cue.toFloat() / durationMs * size.width
                         drawLine(CueColors[index], Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
                     }
+                }
+                if (cueMs != null) {
+                    val x = cueMs.toFloat() / durationMs * size.width
+                    drawLine(WAVEFORM_CUE, Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
                 }
                 val x = positionMs.toFloat() / durationMs * size.width
                 drawLine(WAVEFORM_PLAYHEAD, Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
@@ -583,6 +594,7 @@ private val WAVEFORM_BACK = Color(0xFF12141A)
 private val WAVEFORM_INK = Color.White.copy(alpha = 0.9f)
 private val WAVEFORM_BEAT = Color.White.copy(alpha = 0.28f)
 private val WAVEFORM_PLAYHEAD = Color.White
+private val WAVEFORM_CUE = Color(0xFFFFE08A)
 
 private fun Waveform.bandColor(index: Int, fallback: Color): Color {
     val bands = bands ?: return fallback

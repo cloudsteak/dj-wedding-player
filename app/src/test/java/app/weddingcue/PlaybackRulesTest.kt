@@ -1,6 +1,7 @@
 package app.weddingcue
 
 import app.weddingcue.engine.AutoplayPlanner
+import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.MixMath
 import app.weddingcue.engine.SyncMath
 import app.weddingcue.midi.Flx2Decoder
@@ -149,6 +150,18 @@ class PlaybackRulesTest {
             listOf(MidiAction.Cue(DeckId.A, 0, shift = true)),
             decoder.decode(0x97, 0x00, 0x7F),
         )
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.A, down = true)), decoder.decode(0x90, 0x0C, 0x7F))
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.B, down = true)), decoder.decode(0x91, 0x0C, 0x7F))
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.A, down = false)), decoder.decode(0x80, 0x0C, 0x00))
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.B, down = false)), decoder.decode(0x91, 0x0C, 0x00))
+    }
+
+    @Test
+    fun transportCuePress() {
+        assertEquals(CuePoints.Press.ReturnAndPause, CuePoints.onPress(playing = true, positionMs = 10_000, cueMs = 0))
+        assertEquals(CuePoints.Press.Set, CuePoints.onPress(playing = false, positionMs = 10_000, cueMs = 0))
+        assertEquals(CuePoints.Press.Preview, CuePoints.onPress(playing = false, positionMs = 40, cueMs = 0))
+        assertEquals(CuePoints.Press.Set, CuePoints.onPress(playing = false, positionMs = 51, cueMs = 1_000))
     }
 
     @Test

@@ -13,6 +13,7 @@ import app.weddingcue.model.EqBand
 sealed interface MidiAction {
     data class PlayPause(val deck: DeckId) : MidiAction
     data class Cue(val deck: DeckId, val slot: Int, val shift: Boolean) : MidiAction
+    data class TransportCue(val deck: DeckId, val down: Boolean) : MidiAction
     data class Sync(val deck: DeckId) : MidiAction
     data class Seek(val deck: DeckId, val steps: Int) : MidiAction
     data class Eq(val deck: DeckId, val band: EqBand, val value: Float) : MidiAction
@@ -30,19 +31,23 @@ class Flx2Decoder {
         val channel = status and 0x0F
         if (command == 0xE0) return emptyList()
         if (command == 0x80 || (command == 0x90 && data2 == 0)) {
-            noteOff(channel, data1)
-            return emptyList()
+            return noteOff(channel, data1)
         }
         if (command == 0x90) return noteOn(channel, data1)
         if (command == 0xB0) return control(channel, data1, data2)
         return emptyList()
     }
 
-    private fun noteOff(channel: Int, note: Int) {
+    private fun noteOff(channel: Int, note: Int): List<MidiAction> {
         if (note == NOTE_SHIFT) {
             if (channel == 0) shift[0] = false
             if (channel == 1) shift[1] = false
         }
+        if ((channel == 0 || channel == 1) && note == NOTE_CUE) {
+            val deck = if (channel == 0) DeckId.A else DeckId.B
+            return listOf(MidiAction.TransportCue(deck, down = false))
+        }
+        return emptyList()
     }
 
     private fun noteOn(channel: Int, note: Int): List<MidiAction> {
@@ -54,7 +59,7 @@ class Flx2Decoder {
         if (channel == 0 || channel == 1) {
             return when (note) {
                 NOTE_PLAY -> listOf(MidiAction.PlayPause(deck))
-                NOTE_CUE -> listOf(MidiAction.Cue(deck, 0, shift[channel]))
+                NOTE_CUE -> listOf(MidiAction.TransportCue(deck, down = true))
                 NOTE_SYNC -> listOf(MidiAction.Sync(deck))
                 else -> emptyList()
             }

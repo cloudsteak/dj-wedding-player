@@ -9,8 +9,10 @@ import android.content.pm.PackageManager
 import android.os.BatteryManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +59,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipBox
@@ -71,20 +74,27 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.core.content.ContextCompat
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
+import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.DeckUi
 import app.weddingcue.engine.EngineUi
 import app.weddingcue.midi.MidiLink
@@ -225,11 +235,27 @@ fun PlayerScreen(
                     )
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                    val density = LocalDensity.current
+                    var crossfaderWidthPx by remember { mutableFloatStateOf(0f) }
+                    val thumbPx = with(density) { 4.dp.toPx() }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Slider(
                             value = ui.mixer.crossfader,
-                            onValueChange = { graph.engine.setCrossfader(it, fromUser = true) },
-                            modifier = Modifier.width(520.dp),
+                            onValueChange = { raw ->
+                                val travel = (crossfaderWidthPx - thumbPx).coerceAtLeast(1f)
+                                val snapped = if (
+                                    crossfaderWidthPx > 0f &&
+                                    kotlin.math.abs(raw - 0.5f) * travel <= 5f
+                                ) {
+                                    0.5f
+                                } else {
+                                    raw
+                                }
+                                graph.engine.setCrossfader(snapped, fromUser = true)
+                            },
+                            modifier = Modifier
+                                .width(520.dp)
+                                .onSizeChanged { crossfaderWidthPx = it.width.toFloat() },
                         )
                         Box(
                             Modifier
@@ -436,13 +462,26 @@ private fun DeckPane(
         val playing = deck.playing || deck.pendingStart
         val playLabel = stringResource(if (playing) R.string.pause else R.string.play)
         val playIcon = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow
+        val atCue = !deck.empty && !playing &&
+            kotlin.math.abs(deck.positionMs - deck.cueMs) <= CuePoints.TOLERANCE_MS
+        val hotCueColor = smartCueColor(deck)
         if (ui.view == DeckView.DECK) {
             Text(
                 formatClock((deck.durationMs - deck.positionMs).coerceAtLeast(0L)),
                 style = MaterialTheme.typography.displaySmall,
             )
-            DeckAction(playIcon, playLabel, filled = true, enabled = !deck.empty, wide = true, modifier = Modifier.fillMaxWidth()) {
-                engine.toggle(deck.id)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                DeckAction(
+                    playIcon,
+                    playLabel,
+                    filled = true,
+                    enabled = !deck.empty,
+                    wide = true,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    engine.toggle(deck.id)
+                }
+                CueButton(!deck.empty, atCue, hotCueColor, { engine.cueDown(deck.id) }, { engine.cueUp(deck.id) })
             }
         }
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -462,6 +501,7 @@ private fun DeckPane(
                         modifier = Modifier.fillMaxWidth(),
                     ) { engine.toggle(deck.id) }
                 }
+                CueButton(!deck.empty, atCue, hotCueColor, { engine.cueDown(deck.id) }, { engine.cueUp(deck.id) })
             }
             DeckAction(Icons.Filled.FolderOpen, stringResource(R.string.load), filled = false, enabled = true, onClick = onLoad)
             DeckAction(Icons.Filled.Sync, stringResource(R.string.sync), filled = false, enabled = deck.syncEnabled) {
@@ -485,6 +525,7 @@ private fun DeckPane(
                 positionMs = deck.positionMs,
                 durationMs = deck.durationMs,
                 cues = deck.cues,
+                cueMs = if (deck.empty) null else deck.cueMs,
                 firstBeatMs = deck.firstBeatMs,
                 bpm = deck.bpm,
                 onSeek = { engine.seekFraction(deck.id, it) },
@@ -496,6 +537,7 @@ private fun DeckPane(
                 positionMs = deck.positionMs,
                 durationMs = deck.durationMs,
                 cues = deck.cues,
+                cueMs = if (deck.empty) null else deck.cueMs,
                 firstBeatMs = deck.firstBeatMs,
                 bpm = deck.bpm,
                 onSeek = { engine.seekFraction(deck.id, it) },
@@ -506,6 +548,74 @@ private fun DeckPane(
             )
         }
     }
+}
+
+@Composable
+private fun CueButton(
+    enabled: Boolean,
+    armed: Boolean,
+    hotCue: Color?,
+    onDown: () -> Unit,
+    onUp: () -> Unit,
+) {
+    val down = rememberUpdatedState(onDown)
+    val up = rememberUpdatedState(onUp)
+    var pressed by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    val highlighted = enabled && (pressed || armed)
+    val fill = when {
+        hotCue != null && enabled -> hotCue
+        highlighted -> scheme.primary
+        else -> scheme.surface
+    }
+    val ink = when {
+        !enabled -> scheme.onSurface.copy(alpha = 0.38f)
+        hotCue != null -> Color(0xFF1A1A1A)
+        highlighted -> scheme.onPrimary
+        else -> scheme.primary
+    }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = fill,
+        contentColor = ink,
+        border = BorderStroke(1.dp, if (hotCue != null && enabled) hotCue else scheme.outline),
+        modifier = Modifier.height(40.dp).pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            detectTapGestures(
+                onPress = {
+                    pressed = true
+                    down.value()
+                    try {
+                        tryAwaitRelease()
+                    } finally {
+                        pressed = false
+                        up.value()
+                    }
+                },
+            )
+        },
+    ) {
+        Box(Modifier.fillMaxHeight().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.cue))
+        }
+    }
+}
+
+@Composable
+private fun smartCueColor(deck: DeckUi): Color? {
+    val smartCue = LocalGraph.current.settings.state.collectAsState().value.smartCue
+    if (!smartCue || deck.empty) return null
+    var slot = -1
+    var nearest = Long.MAX_VALUE
+    deck.cues.forEachIndexed { index, position ->
+        if (position == null) return@forEachIndexed
+        val distance = kotlin.math.abs(position - deck.cueMs)
+        if (distance <= CuePoints.TOLERANCE_MS && distance < nearest) {
+            slot = index
+            nearest = distance
+        }
+    }
+    return if (slot >= 0) CueColors[slot] else null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

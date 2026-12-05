@@ -22,6 +22,8 @@ data class PersistedSettings(
     val playlistOverlap: Int,
     val queueOverlap: Int,
     val autoGainDb: Int = MixMath.DEFAULT_AUTO_GAIN_DB,
+    val smartCue: Boolean = false,
+    val gateCue: Boolean = false,
     val mixer: MixerState,
 )
 
@@ -98,6 +100,16 @@ class SettingsRepository(context: Context) {
         emit()
     }
 
+    fun setSmartCue(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SMART_CUE, enabled).apply()
+        emit()
+    }
+
+    fun setGateCue(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GATE_CUE, enabled).apply()
+        emit()
+    }
+
     fun replace(saved: PersistedSettings) {
         val mixer = saved.mixer
         prefs.edit()
@@ -112,6 +124,8 @@ class SettingsRepository(context: Context) {
             .putInt(KEY_PL_OVERLAP, MixMath.clampOverlap(saved.playlistOverlap))
             .putInt(KEY_Q_OVERLAP, MixMath.clampOverlap(saved.queueOverlap))
             .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(saved.autoGainDb))
+            .putBoolean(KEY_SMART_CUE, saved.smartCue)
+            .putBoolean(KEY_GATE_CUE, saved.gateCue)
             .putBoolean(KEY_GAIN_AUTO_A, mixer.gainAutoA)
             .putBoolean(KEY_GAIN_AUTO_B, mixer.gainAutoB)
             .putFloat(KEY_GAIN_A, mixer.gainKnobA)
@@ -186,6 +200,8 @@ class SettingsRepository(context: Context) {
             playlistOverlap = MixMath.clampOverlap(prefs.getInt(KEY_PL_OVERLAP, MixMath.DEFAULT_OVERLAP)),
             queueOverlap = MixMath.clampOverlap(prefs.getInt(KEY_Q_OVERLAP, MixMath.DEFAULT_OVERLAP)),
             autoGainDb = MixMath.clampAutoGainDb(prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)),
+            smartCue = prefs.getBoolean(KEY_SMART_CUE, false),
+            gateCue = prefs.getBoolean(KEY_GATE_CUE, false),
             mixer = mixer,
         )
     }
@@ -211,6 +227,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_PL_OVERLAP = "playlist_overlap"
         private const val KEY_Q_OVERLAP = "queue_overlap"
         private const val KEY_AUTO_GAIN_DB = "auto_gain_db"
+        private const val KEY_SMART_CUE = "smart_cue"
+        private const val KEY_GATE_CUE = "gate_cue"
         private const val KEY_GAIN_AUTO_A = "gain_auto_a"
         private const val KEY_GAIN_AUTO_B = "gain_auto_b"
         private const val KEY_GAIN_A = "gain_a"

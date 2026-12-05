@@ -116,6 +116,8 @@ The sound goes through this order: gain, then Hi / Mid / Low, then the channel f
 
 You can save up to 8 cue points on a song. Tap an empty pad to save the place you are at. Tap a filled pad to jump there. The song keeps playing or stays paused, whichever it was. Press and hold a pad to remove that cue. If all 8 pads are full, remove one before you add another.
 
+Cue, beside play, is a separate point. While the song plays, it returns there and pauses. While the song is paused away from that point, it saves the current place. While paused on that point, it starts the song from there and the song keeps playing. The point belongs to the song and starts at the beginning of a newly loaded song.
+
 **Sync** lines this deck up with the other deck's beat. The other deck must be playing, and the song must already have beat data, or the button stays off. If this deck is paused, it starts on the beat. If it is playing, it jumps once. It does not keep correcting. Two songs with different speeds will drift apart. The app does not pull them back together.
 
 **Auto sync** does that beat start for you on a manual start and on an automatic mix, when beat data exists and the other deck is playing.
@@ -142,7 +144,7 @@ The first launch follows the tablet language when that language is Hungarian or 
 
 Song titles, artist names, and file names are never translated. If a file has no tags, the file name is the title and the artist is empty.
 
-The app remembers the language, the theme, the screen-awake switch, the last sound output, the playlists, the queue, the auto mix and overlap values, auto sync, the mixer positions, the cue points, the beat data, the downloaded files, and the library folders. It remembers the Google account until you disconnect it.
+The app remembers the language, the theme, the screen-awake switch, the last sound output, the playlists, the queue, the auto mix and overlap values, auto sync, smart cue, gate cue, the mixer positions, the cue points, the beat data, the downloaded files, and the library folders. It remembers the Google account until you disconnect it.
 
 It does not remember which mode you were in, or which songs were loaded on the decks, after the app is fully closed. A new start is Manual, with empty decks.
 
@@ -345,7 +347,7 @@ A playlist or queue row whose file is gone stays in place and shows that it is u
 
 ### Backup and restore
 
-In **Settings**, under **Backup**, you can save every setting and bring it back. The backup includes the language, theme, keep awake, audio output, mixer, auto mix, overlap, auto sync, playlists, queue, cue points, beat data, and library folders. It does not copy the music files.
+In **Settings**, under **Backup**, you can save every setting and bring it back. The backup includes the language, theme, keep awake, audio output, mixer, auto mix, overlap, auto sync, smart cue, gate cue, playlists, queue, cue points, beat data, and library folders. It does not copy the music files.
 
 There are three places:
 

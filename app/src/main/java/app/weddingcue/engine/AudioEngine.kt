@@ -264,6 +264,18 @@ class AudioEngine(
     fun toggle(deckId: DeckId) {
         val deck = deck(deckId)
         if (deck.trackId == null) return
+        if (deck.cuePreview) {
+            deck.cuePreview = false
+            if (mode != PlayMode.MANUAL && deck.userUnplayed && deckId != program) {
+                program = deckId
+                armed = null
+                transition = null
+            }
+            deck.userUnplayed = false
+            deck.acceptEnd = true
+            publish()
+            return
+        }
         if (deck.player.isPlaying || deck.pendingStart) pause(deckId) else play(deckId, manual = true)
     }
 
@@ -274,6 +286,7 @@ class AudioEngine(
 
     fun pause(deckId: DeckId) {
         val deck = deck(deckId)
+        deck.cuePreview = false
         deck.cancelPending()
         deck.player.pause()
         publish()
@@ -323,17 +336,67 @@ class AudioEngine(
             if (delete) {
                 library.clearCue(trackId, slot)
             } else {
-                val existing = library.cues(trackId).firstOrNull { it.slot == slot }
+                val stored = library.cues(trackId)
+                val existing = stored.firstOrNull { it.slot == slot }
                 if (existing == null) {
-                    if (!MixMath.canAddCue(library.cues(trackId).size)) return@launch
+                    val hotCount = stored.count { it.slot in 0 until MixMath.MAX_CUES }
+                    if (!MixMath.canAddCue(hotCount)) return@launch
                     library.putCue(trackId, slot, deck.position())
                 } else {
+                    if (settings.snapshot().gateCue) pause(deckId)
                     deck.player.seekTo(existing.positionMs)
+                    if (settings.snapshot().smartCue) {
+                        val position = existing.positionMs.coerceIn(0L, deck.duration())
+                        if (deckA.trackId == trackId) deckA.cueMs = position
+                        if (deckB.trackId == trackId) deckB.cueMs = position
+                        library.putCue(trackId, CuePoints.MAIN_SLOT, position)
+                    }
                 }
             }
             reloadCues(trackId)
             publish()
         }
+    }
+
+    fun cueDown(deckId: DeckId) {
+        val deck = deck(deckId)
+        val trackId = deck.trackId ?: return
+        val playing = deck.player.isPlaying || deck.pendingStart
+        when (CuePoints.onPress(playing, deck.position(), deck.cueMs)) {
+            CuePoints.Press.ReturnAndPause -> {
+                deck.cuePreview = false
+                pause(deckId)
+                deck.player.seekTo(deck.cueMs.coerceIn(0L, deck.duration()))
+                publish()
+            }
+            CuePoints.Press.Set -> {
+                deck.cuePreview = false
+                val position = deck.position().coerceIn(0L, deck.duration())
+                if (deckA.trackId == trackId) deckA.cueMs = position
+                if (deckB.trackId == trackId) deckB.cueMs = position
+                scope.launch {
+                    library.putCue(trackId, CuePoints.MAIN_SLOT, position)
+                    if (deckA.trackId == trackId) deckA.cueMs = position
+                    if (deckB.trackId == trackId) deckB.cueMs = position
+                    publish()
+                }
+                publish()
+            }
+            CuePoints.Press.Preview -> {
+                deck.cancelPending()
+                deck.acceptEnd = true
+                deck.userUnplayed = false
+                requestFocus()
+                deck.player.play()
+                ensureTick()
+                publish()
+            }
+        }
+    }
+
+    fun cueUp(deckId: DeckId) {
+        // Release does not stop the preview. Playback continues until Cue is pressed again.
+        if (deck(deckId).trackId == null) return
     }
 
     fun setGainAuto(deckId: DeckId, auto: Boolean) {
@@ -536,6 +599,8 @@ class AudioEngine(
         deck.autoGainLinear = 1f
         deck.waveform = loadWaveform(item.trackId)
         deck.cues = List(MixMath.MAX_CUES) { null }
+        deck.cueMs = 0L
+        deck.cuePreview = false
         deck.player.setMediaItem(MediaItem.fromUri(uri))
         deck.player.prepare()
         deck.player.seekTo(0)
@@ -565,6 +630,7 @@ class AudioEngine(
     private fun play(deckId: DeckId, manual: Boolean) {
         val deck = deck(deckId)
         if (deck.trackId == null) return
+        deck.cuePreview = false
         if (manual && deck.player.playbackState == Player.STATE_ENDED) {
             deck.player.seekTo(0)
         }
@@ -769,8 +835,15 @@ class AudioEngine(
         scope.launch {
             val stored = library.cues(trackId)
             val slots = List(MixMath.MAX_CUES) { slot -> stored.firstOrNull { it.slot == slot }?.positionMs }
-            if (deckA.trackId == trackId) deckA.cues = slots
-            if (deckB.trackId == trackId) deckB.cues = slots
+            val main = stored.firstOrNull { it.slot == CuePoints.MAIN_SLOT }?.positionMs ?: 0L
+            if (deckA.trackId == trackId) {
+                deckA.cues = slots
+                deckA.cueMs = main
+            }
+            if (deckB.trackId == trackId) {
+                deckB.cues = slots
+                deckB.cueMs = main
+            }
             publish()
         }
     }
@@ -942,6 +1015,7 @@ class AudioEngine(
             playing = deck.player.isPlaying,
             pendingStart = deck.pendingStart,
             cues = deck.cues,
+            cueMs = deck.cueMs,
             waveform = deck.waveform,
             syncEnabled = canSync(deck, other),
         )
@@ -996,6 +1070,7 @@ class AudioEngine(
             playing = false,
             pendingStart = false,
             cues = List(MixMath.MAX_CUES) { null },
+            cueMs = 0L,
             waveform = null,
             syncEnabled = false,
         )

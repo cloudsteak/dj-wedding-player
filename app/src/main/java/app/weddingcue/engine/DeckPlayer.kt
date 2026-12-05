@@ -45,6 +45,8 @@ internal class DeckPlayer(
     var autoGainLinear: Float = 1f
     var waveform: Waveform? = null
     var cues: List<Long?> = List(MixMath.MAX_CUES) { null }
+    var cueMs: Long = 0L
+    var cuePreview: Boolean = false
     var userUnplayed: Boolean = false
     var pendingStart: Boolean = false
     var acceptEnd: Boolean = false
