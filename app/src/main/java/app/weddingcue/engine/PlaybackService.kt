@@ -119,7 +119,13 @@ class PlaybackService : Service() {
         val aOn = a.playing || a.pendingStart
         val bOn = b.playing || b.pendingStart
         return when {
-            aOn && bOn -> if (snapshot.meterA >= snapshot.meterB) a.title else b.title
+            aOn && bOn -> {
+                val aLevel = snapshot.meterA * snapshot.mixer.channelA *
+                    MixMath.crossfadeGain(true, snapshot.mixer.crossfader)
+                val bLevel = snapshot.meterB * snapshot.mixer.channelB *
+                    MixMath.crossfadeGain(false, snapshot.mixer.crossfader)
+                if (aLevel >= bLevel) a.title else b.title
+            }
             aOn -> a.title
             bOn -> b.title
             else -> ""

@@ -225,11 +225,19 @@ fun PlayerScreen(
                     )
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
-                    Slider(
-                        value = ui.mixer.crossfader,
-                        onValueChange = { graph.engine.setCrossfader(it, fromUser = true) },
-                        modifier = Modifier.width(520.dp),
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Slider(
+                            value = ui.mixer.crossfader,
+                            onValueChange = { graph.engine.setCrossfader(it, fromUser = true) },
+                            modifier = Modifier.width(520.dp),
+                        )
+                        Box(
+                            Modifier
+                                .width(2.dp)
+                                .height(8.dp)
+                                .background(MaterialTheme.colorScheme.onSurface),
+                        )
+                    }
                 }
             }
             ChannelStrip(

@@ -844,8 +844,7 @@ class AudioEngine(
         val peak = deck.waveform?.peakAt(fraction) ?: if (deck.player.isPlaying) 0.55f else 0f
         val gain = if (gainAuto(deckId)) deck.autoGainLinear else MixMath.knobToLinear(gainKnob(deckId))
         val audibleGain = gain.coerceAtMost(1f)
-        val channel = if (deckId == DeckId.A) mixer.channelA else mixer.channelB
-        return (peak * audibleGain * channel).coerceIn(0f, 1f)
+        return (peak * audibleGain).coerceIn(0f, 1f)
     }
 
     private fun displayedGain(deckId: DeckId): Float {
@@ -906,8 +905,8 @@ class AudioEngine(
     private fun toUi(): EngineUi {
         val meterA = meter(DeckId.A)
         val meterB = meter(DeckId.B)
-        val masterA = meterA * MixMath.crossfadeGain(true, mixer.crossfader) * mixer.master
-        val masterB = meterB * MixMath.crossfadeGain(false, mixer.crossfader) * mixer.master
+        val masterA = meterA * mixer.channelA * MixMath.crossfadeGain(true, mixer.crossfader) * mixer.master
+        val masterB = meterB * mixer.channelB * MixMath.crossfadeGain(false, mixer.crossfader) * mixer.master
         return EngineUi(
             deckA = deckUi(deckA),
             deckB = deckUi(deckB),
