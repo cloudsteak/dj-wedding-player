@@ -72,7 +72,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -186,6 +188,7 @@ fun PlayerScreen(
                 }) { Text(stringResource(R.string.confirm)) }
             }
         }
+        var waveformWindowMs by rememberSaveable { mutableLongStateOf(WAVEFORM_WINDOW_DEFAULT_MS) }
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ChannelStrip(
                 label = "A",
@@ -204,8 +207,22 @@ fun PlayerScreen(
             )
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DeckPane(ui.deckA, ui, Modifier.weight(1f), onLoad = { onLibrary(DeckId.A) })
-                    DeckPane(ui.deckB, ui, Modifier.weight(1f), onLoad = { onLibrary(DeckId.B) })
+                    DeckPane(
+                        ui.deckA,
+                        ui,
+                        Modifier.weight(1f),
+                        waveformWindowMs = waveformWindowMs,
+                        onWaveformWindowMs = { waveformWindowMs = it },
+                        onLoad = { onLibrary(DeckId.A) },
+                    )
+                    DeckPane(
+                        ui.deckB,
+                        ui,
+                        Modifier.weight(1f),
+                        waveformWindowMs = waveformWindowMs,
+                        onWaveformWindowMs = { waveformWindowMs = it },
+                        onLoad = { onLibrary(DeckId.B) },
+                    )
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
                     Slider(
@@ -393,12 +410,21 @@ private fun SectionDivider() {
 }
 
 @Composable
-private fun DeckPane(deck: DeckUi, ui: EngineUi, modifier: Modifier, onLoad: () -> Unit) {
+private fun DeckPane(
+    deck: DeckUi,
+    ui: EngineUi,
+    modifier: Modifier,
+    waveformWindowMs: Long,
+    onWaveformWindowMs: (Long) -> Unit,
+    onLoad: () -> Unit,
+) {
     val engine = LocalGraph.current.engine
     val title = if (deck.empty) stringResource(R.string.no_track) else deck.title
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(deck.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        namedArtist(deck.artist)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         val playing = deck.playing || deck.pendingStart
         val playLabel = stringResource(if (playing) R.string.pause else R.string.play)
         val playIcon = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow
@@ -466,6 +492,8 @@ private fun DeckPane(deck: DeckUi, ui: EngineUi, modifier: Modifier, onLoad: () 
                 bpm = deck.bpm,
                 onSeek = { engine.seekFraction(deck.id, it) },
                 vertical = true,
+                windowMs = waveformWindowMs,
+                onWindowMs = onWaveformWindowMs,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }

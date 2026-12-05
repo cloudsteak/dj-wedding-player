@@ -27,8 +27,14 @@ enum class OutputKind {
     USB_C,
 }
 
-/** Peak waveform. Values are 0..255. Shared by reference, so ticks do not copy the samples. */
-class Waveform(val peaks: ByteArray) {
+/**
+ * Peak waveform. [peaks] is the loudness, 0..255.
+ * [bands] is red, green, blue per bucket: bass, mid, treble. Same length as peaks times 3.
+ * Shared by reference, so ticks do not copy the samples.
+ */
+class Waveform(val peaks: ByteArray, val bands: ByteArray? = null) {
+    val hasBands: Boolean get() = bands != null && bands.size == peaks.size * 3
+
     fun peakAt(fraction: Float): Float {
         if (peaks.isEmpty()) return 0f
         val index = (fraction.coerceIn(0f, 1f) * (peaks.size - 1)).toInt()

@@ -38,9 +38,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.weddingcue.BuildConfig
+import app.weddingcue.engine.MixMath
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.midi.MidiLink
@@ -154,6 +156,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                     SettingCard(stringResource(R.string.overlap_time)) {
                         OverlapSetting(stringResource(R.string.mode_playlist), engineUi.playlistOverlap, graph.engine::setPlaylistOverlap)
                         OverlapSetting(stringResource(R.string.mode_queue), engineUi.queueOverlap, graph.engine::setQueueOverlap)
+                    }
+                    SettingCard(stringResource(R.string.auto_gain_level)) {
+                        AutoGainSetting(settings.autoGainDb, graph.engine::setAutoGainDb)
                     }
                     SettingCard(stringResource(R.string.storage)) {
                         Text(stringResource(R.string.cache_size) + ": " + formatBytes(cacheBytes))
@@ -377,6 +382,20 @@ private fun OverlapSetting(label: String, seconds: Int, onChange: (Int) -> Unit)
         TextButton(onClick = { onChange(seconds - 1) }, enabled = seconds > 0) { Text("−") }
         Text(stringResource(R.string.overlap_seconds, seconds), style = MaterialTheme.typography.titleMedium)
         TextButton(onClick = { onChange(seconds + 1) }, enabled = seconds < 30) { Text("+") }
+    }
+}
+
+@Composable
+private fun AutoGainSetting(db: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { onChange(db - 1) }, enabled = db > MixMath.AUTO_GAIN_DB_MIN) { Text("−") }
+        Text(
+            stringResource(R.string.auto_gain_db, db),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.Center,
+        )
+        TextButton(onClick = { onChange(db + 1) }, enabled = db < MixMath.AUTO_GAIN_DB_MAX) { Text("+") }
     }
 }
 

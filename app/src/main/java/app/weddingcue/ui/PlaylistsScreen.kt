@@ -177,7 +177,7 @@ fun EntryRow(entry: ResolvedEntry, index: Int, last: Int, onMove: (Int, Int) -> 
         Column(Modifier.weight(1f)) {
             Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val meta = listOfNotNull(
-                entry.artist.takeIf { it.isNotBlank() },
+                namedArtist(entry.artist),
                 formatClock(entry.durationMs),
                 if (!entry.available) stringResource(R.string.unavailable) else null,
             ).joinToString(" · ")

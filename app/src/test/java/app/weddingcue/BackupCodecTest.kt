@@ -31,6 +31,7 @@ class BackupCodecTest {
                 queueAutoMix = false,
                 playlistOverlap = 12,
                 queueOverlap = 3,
+                autoGainDb = -4,
                 mixer = MixerState(gainAutoA = false, gainKnobA = 0.25f, master = 0.4f),
             ),
             folders = listOf(FolderEntity("content://folder", "Wedding")),
@@ -77,6 +78,7 @@ class BackupCodecTest {
         assertEquals(OutputKind.USB, restored.settings.outputKind)
         assertEquals(12, restored.settings.playlistOverlap)
         assertEquals(3, restored.settings.queueOverlap)
+        assertEquals(-4, restored.settings.autoGainDb)
         assertEquals(0.25f, restored.settings.mixer.gainKnobA, 0.001f)
         assertEquals(0.4f, restored.settings.mixer.master, 0.001f)
         assertEquals("Wedding", restored.folders.single().name)

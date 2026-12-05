@@ -21,6 +21,7 @@ data class PersistedSettings(
     val queueAutoMix: Boolean,
     val playlistOverlap: Int,
     val queueOverlap: Int,
+    val autoGainDb: Int = MixMath.DEFAULT_AUTO_GAIN_DB,
     val mixer: MixerState,
 )
 
@@ -92,6 +93,11 @@ class SettingsRepository(context: Context) {
         emit()
     }
 
+    fun setAutoGainDb(db: Int) {
+        prefs.edit().putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(db)).apply()
+        emit()
+    }
+
     fun replace(saved: PersistedSettings) {
         val mixer = saved.mixer
         prefs.edit()
@@ -105,6 +111,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_Q_MIX, saved.queueAutoMix)
             .putInt(KEY_PL_OVERLAP, MixMath.clampOverlap(saved.playlistOverlap))
             .putInt(KEY_Q_OVERLAP, MixMath.clampOverlap(saved.queueOverlap))
+            .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(saved.autoGainDb))
             .putBoolean(KEY_GAIN_AUTO_A, mixer.gainAutoA)
             .putBoolean(KEY_GAIN_AUTO_B, mixer.gainAutoB)
             .putFloat(KEY_GAIN_A, mixer.gainKnobA)
@@ -178,6 +185,7 @@ class SettingsRepository(context: Context) {
             queueAutoMix = prefs.getBoolean(KEY_Q_MIX, false),
             playlistOverlap = MixMath.clampOverlap(prefs.getInt(KEY_PL_OVERLAP, MixMath.DEFAULT_OVERLAP)),
             queueOverlap = MixMath.clampOverlap(prefs.getInt(KEY_Q_OVERLAP, MixMath.DEFAULT_OVERLAP)),
+            autoGainDb = MixMath.clampAutoGainDb(prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)),
             mixer = mixer,
         )
     }
@@ -202,6 +210,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_Q_MIX = "queue_auto_mix"
         private const val KEY_PL_OVERLAP = "playlist_overlap"
         private const val KEY_Q_OVERLAP = "queue_overlap"
+        private const val KEY_AUTO_GAIN_DB = "auto_gain_db"
         private const val KEY_GAIN_AUTO_A = "gain_auto_a"
         private const val KEY_GAIN_AUTO_B = "gain_auto_b"
         private const val KEY_GAIN_A = "gain_a"

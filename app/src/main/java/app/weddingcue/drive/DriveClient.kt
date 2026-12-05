@@ -49,6 +49,7 @@ data class DriveUi(
     val downloads: Map<String, DownloadState>,
     val error: String?,
     val authIntent: Intent?,
+    val pendingDownloads: Int,
 )
 
 class DriveClient(
@@ -59,7 +60,9 @@ class DriveClient(
     private val stack = ArrayDeque<Pair<String, String>>()
     private var raw = emptyList<DriveEntry>()
     private val downloads = HashMap<String, DownloadState>()
-    private val flow = MutableStateFlow(DriveUi(null, true, false, "", false, emptyList(), emptyMap(), null, null))
+    private val downloadQueue = ArrayDeque<DriveEntry>()
+    private var activeDownloadId: String? = null
+    private val flow = MutableStateFlow(DriveUi(null, true, false, "", false, emptyList(), emptyMap(), null, null, 0))
     val state: StateFlow<DriveUi> = flow
     var onLibraryChanged: (() -> Unit)? = null
 
@@ -141,18 +144,35 @@ class DriveClient(
     }
 
     fun download(entry: DriveEntry) {
-        val running = downloads[entry.id]?.progress
-        if (!entry.folder && running != null && running in 0f..0.99f) return
+        if (entry.folder) return
+        if (entry.id == activeDownloadId || downloadQueue.any { it.id == entry.id }) return
         if (!online()) {
             downloads[entry.id] = DownloadState(0f, context.getString(R.string.drive_need_network))
             publish(downloads = downloads.toMap())
             return
         }
+        downloads.remove(entry.id)
+        downloadQueue.addLast(entry)
+        publish(downloads = downloads.toMap())
+        pumpDownloads()
+    }
+
+    private fun pumpDownloads() {
+        if (activeDownloadId != null) return
+        val entry = downloadQueue.removeFirstOrNull() ?: return
+        if (!online()) {
+            downloads[entry.id] = DownloadState(0f, context.getString(R.string.drive_need_network))
+            publish(downloads = downloads.toMap(), online = false)
+            pumpDownloads()
+            return
+        }
         if (entry.sizeBytes > 0 && entry.sizeBytes + 32L * 1024 * 1024 > library.freeBytes()) {
             downloads[entry.id] = DownloadState(0f, context.getString(R.string.no_space))
             publish(downloads = downloads.toMap())
+            pumpDownloads()
             return
         }
+        activeDownloadId = entry.id
         downloads[entry.id] = DownloadState(0f, null)
         publish(downloads = downloads.toMap())
         scope.launch {
@@ -174,6 +194,8 @@ class DriveClient(
                 downloads[entry.id] = DownloadState(0f, message)
                 publish(downloads = downloads.toMap(), online = online())
             }
+            activeDownloadId = null
+            pumpDownloads()
         }
     }
 
@@ -442,8 +464,9 @@ class DriveClient(
         downloads: Map<String, DownloadState> = flow.value.downloads,
         error: String? = flow.value.error,
         authIntent: Intent? = flow.value.authIntent,
+        pendingDownloads: Int = downloadQueue.size,
     ) {
-        flow.value = DriveUi(email, online, loading, folderName, canGoUp, entries, downloads, error, authIntent)
+        flow.value = DriveUi(email, online, loading, folderName, canGoUp, entries, downloads, error, authIntent, pendingDownloads)
     }
 
     companion object {

@@ -25,6 +25,7 @@ import app.weddingcue.model.DeckView
 import app.weddingcue.model.EqBand
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.PlayMode
+import app.weddingcue.model.Waveform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,6 +60,7 @@ class AudioEngine(
     private var playlistOverlap: Int = settings.snapshot().playlistOverlap
     private var queueOverlap: Int = settings.snapshot().queueOverlap
     private var autoSync: Boolean = settings.snapshot().autoSync
+    private var autoGainDb: Int = settings.snapshot().autoGainDb
     private var banner: String? = null
     private var sequence: List<Seq> = emptyList()
     private var sequenceKind: PlayMode = PlayMode.MANUAL
@@ -140,6 +142,9 @@ class AudioEngine(
         playlistOverlap = saved.playlistOverlap
         queueOverlap = saved.queueOverlap
         autoSync = saved.autoSync
+        autoGainDb = saved.autoGainDb
+        refreshAutoGain(DeckId.A)
+        refreshAutoGain(DeckId.B)
         transition = null
         applyDeckEq(DeckId.A)
         applyDeckEq(DeckId.B)
@@ -215,6 +220,15 @@ class AudioEngine(
     fun setQueueOverlap(seconds: Int) {
         queueOverlap = MixMath.clampOverlap(seconds)
         settings.setQueueOverlap(queueOverlap)
+        publish()
+    }
+
+    fun setAutoGainDb(db: Int) {
+        autoGainDb = MixMath.clampAutoGainDb(db)
+        settings.setAutoGainDb(autoGainDb)
+        refreshAutoGain(DeckId.A)
+        refreshAutoGain(DeckId.B)
+        applyVolumes()
         publish()
     }
 
@@ -329,6 +343,7 @@ class AudioEngine(
             if (auto) mixer.copy(gainAutoB = true) else mixer.copy(gainAutoB = false, gainKnobB = displayedGain(DeckId.B))
         }
         persistMixer()
+        if (auto) refreshAutoGain(deckId)
         applyVolumes()
         publish()
     }
@@ -463,8 +478,8 @@ class AudioEngine(
                 if (deck.trackId != trackId) continue
                 deck.bpm = track.bpm
                 deck.firstBeatMs = track.firstBeatMs
-                deck.autoGainLinear = MixMath.autoGainLinear(track.rms ?: 0f)
-                deck.waveform = WaveformStore.load(app, trackId)
+                assignAutoGain(deck, track.rms ?: 0f)
+                deck.waveform = loadWaveform(trackId)
                 if (track.durationMs > 0) deck.storedDuration = track.durationMs
                 if (!deck.player.isPlaying && !deck.pendingStart) applyVolumes()
             }
@@ -517,8 +532,9 @@ class AudioEngine(
         deck.userUnplayed = byUser && !autoStart
         deck.bpm = null
         deck.firstBeatMs = null
+        deck.rms = 0f
         deck.autoGainLinear = 1f
-        deck.waveform = WaveformStore.load(app, item.trackId)
+        deck.waveform = loadWaveform(item.trackId)
         deck.cues = List(MixMath.MAX_CUES) { null }
         deck.player.setMediaItem(MediaItem.fromUri(uri))
         deck.player.prepare()
@@ -529,9 +545,9 @@ class AudioEngine(
             if (deck.trackId != item.trackId) return@launch
             deck.bpm = track?.bpm
             deck.firstBeatMs = track?.firstBeatMs
-            deck.autoGainLinear = MixMath.autoGainLinear(track?.rms ?: 0f)
+            assignAutoGain(deck, track?.rms ?: 0f)
             if ((track?.durationMs ?: 0L) > 0) deck.storedDuration = track?.durationMs ?: deck.storedDuration
-            deck.waveform = WaveformStore.load(app, item.trackId)
+            deck.waveform = loadWaveform(item.trackId)
             if (track != null && track.analysisState != "ready" && track.readable) {
                 library.requestAnalysis(item.trackId)
             }
@@ -802,6 +818,23 @@ class AudioEngine(
         val (volume, boost) = MixMath.playerVolumeAndBoostMb(gain, channel, cross, mixer.master)
         deck.player.volume = volume
         deck.setBoost(boost)
+    }
+
+    private fun assignAutoGain(deck: DeckPlayer, rms: Float) {
+        deck.rms = rms
+        deck.autoGainLinear = MixMath.autoGainLinear(rms, autoGainDb)
+    }
+
+    private fun refreshAutoGain(deckId: DeckId) {
+        if (!gainAuto(deckId)) return
+        val deck = deck(deckId)
+        deck.autoGainLinear = MixMath.autoGainLinear(deck.rms, autoGainDb)
+    }
+
+    private fun loadWaveform(trackId: String): Waveform? {
+        val wave = WaveformStore.load(app, trackId)
+        if (wave?.hasBands != true) library.requestAnalysis(trackId)
+        return wave
     }
 
     private fun meter(deckId: DeckId): Float {

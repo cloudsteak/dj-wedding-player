@@ -1,8 +1,11 @@
 package app.weddingcue.data
 
+import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.StatFs
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import app.weddingcue.engine.TrackAnalyzer
 import app.weddingcue.security.DriveSecurity
@@ -44,7 +47,38 @@ class LibraryRepository(
 
     suspend fun rescanAll() {
         for (folder in db.folders().all()) {
-            scanFolder(folder.treeUri)
+            if (folder.treeUri == TABLET_LIBRARY) importTabletMusic(folder.name) else scanFolder(folder.treeUri)
+        }
+    }
+
+    suspend fun importTabletMusic(folderName: String): Boolean = withContext(Dispatchers.IO) {
+        scanning.value = true
+        try {
+            val found = queryDeviceAudio()
+            db.folders().insert(FolderEntity(TABLET_LIBRARY, folderName))
+            storeFound(TABLET_LIBRARY, found, dropMissingMedia = true)
+            true
+        } catch (_: SecurityException) {
+            false
+        } finally {
+            scanning.value = false
+        }
+    }
+
+    suspend fun addPickedFiles(folderName: String, uris: List<Uri>) = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext
+        scanning.value = true
+        try {
+            db.folders().insert(FolderEntity(TABLET_LIBRARY, folderName))
+            val found = uris.mapNotNull { uri ->
+                val (name, size) = displayName(uri)
+                if (!isAudio(name, context.contentResolver.getType(uri))) return@mapNotNull null
+                val meta = readMeta(uri, name)
+                contentTrack(uri, name, size, TABLET_LIBRARY, meta)
+            }
+            storeFound(TABLET_LIBRARY, found, dropMissingMedia = false)
+        } finally {
+            scanning.value = false
         }
     }
 
@@ -54,25 +88,7 @@ class LibraryRepository(
             val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri)) ?: return@withContext
             val found = ArrayList<TrackEntity>()
             walk(root, treeUri, found, 0)
-            val keep = found.map { it.id }
-            for (track in found) {
-                val existing = db.tracks().get(track.id)
-                db.tracks().upsert(
-                    track.copy(
-                        bpm = existing?.bpm,
-                        firstBeatMs = existing?.firstBeatMs,
-                        rms = existing?.rms,
-                        analysisState = existing?.analysisState ?: "none",
-                    ),
-                )
-                if (existing?.analysisState != "ready" && track.readable) {
-                    analyzer.enqueue(track.id)
-                }
-            }
-            val keepSet = keep.toHashSet()
-            for (id in db.tracks().idsInFolder(treeUri)) {
-                if (id !in keepSet) db.tracks().delete(id)
-            }
+            storeFound(treeUri, found, dropMissingMedia = true)
         } finally {
             scanning.value = false
         }
@@ -199,6 +215,118 @@ class LibraryRepository(
         }
     }
 
+    private suspend fun storeFound(folderUri: String, found: List<TrackEntity>, dropMissingMedia: Boolean) {
+        val keep = found.map { it.id }.toHashSet()
+        for (track in found) {
+            val existing = db.tracks().get(track.id)
+            db.tracks().upsert(
+                track.copy(
+                    bpm = existing?.bpm,
+                    firstBeatMs = existing?.firstBeatMs,
+                    rms = existing?.rms,
+                    analysisState = existing?.analysisState ?: "none",
+                ),
+            )
+            if (existing?.analysisState != "ready" && track.readable) analyzer.enqueue(track.id)
+        }
+        if (!dropMissingMedia) return
+        for (id in db.tracks().idsInFolder(folderUri)) {
+            if (id in keep) continue
+            val uri = db.tracks().get(id)?.playUri
+            val picked = uri != null && !uri.startsWith("content://media/") && uriExists(uri)
+            if (!picked) db.tracks().delete(id)
+        }
+    }
+
+    private fun queryDeviceAudio(): List<TrackEntity> {
+        val out = LinkedHashMap<String, TrackEntity>()
+        collectAudio(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, out)
+        runCatching { collectAudio(MediaStore.Downloads.EXTERNAL_CONTENT_URI, out) }
+        return out.values.toList()
+    }
+
+    private fun collectAudio(collection: Uri, out: MutableMap<String, TrackEntity>) {
+        val cursor = runCatching {
+            context.contentResolver.query(collection, AUDIO_COLUMNS, null, null, null)
+        }.getOrNull() ?: runCatching {
+            context.contentResolver.query(
+                collection,
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.MIME_TYPE,
+                    MediaStore.MediaColumns.SIZE,
+                ),
+                null,
+                null,
+                null,
+            )
+        }.getOrNull() ?: return
+        cursor.use {
+            val idCol = it.getColumnIndex(MediaStore.MediaColumns._ID)
+            val nameCol = it.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+            val mimeCol = it.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+            val sizeCol = it.getColumnIndex(MediaStore.MediaColumns.SIZE)
+            val titleCol = it.getColumnIndex(MediaStore.MediaColumns.TITLE)
+            val durationCol = it.getColumnIndex(MediaStore.MediaColumns.DURATION)
+            val artistCol = it.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+            if (idCol < 0 || nameCol < 0) return
+            while (it.moveToNext()) {
+                val name = it.getString(nameCol) ?: continue
+                val mime = if (mimeCol >= 0) it.getString(mimeCol) else null
+                if (!isAudio(name, mime)) continue
+                val uri = ContentUris.withAppendedId(collection, it.getLong(idCol))
+                val size = if (sizeCol >= 0) it.getLong(sizeCol) else 0L
+                val title = if (titleCol >= 0) it.getString(titleCol) else null
+                val artist = cleanArtist(if (artistCol >= 0) it.getString(artistCol) else null)
+                val duration = if (durationCol >= 0) it.getLong(durationCol) else 0L
+                val fallback = name.substringBeforeLast('.').ifBlank { name }
+                val meta = Meta(
+                    title = title?.takeIf { value -> value.isNotBlank() } ?: fallback,
+                    artist = artist,
+                    durationMs = duration,
+                    readable = true,
+                )
+                val track = contentTrack(uri, name, size, TABLET_LIBRARY, meta)
+                out[track.id] = track
+            }
+        }
+    }
+
+    private fun displayName(uri: Uri): Pair<String, Long> {
+        val fallback = uri.lastPathSegment ?: "audio"
+        val cursor = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+        }.getOrNull() ?: return fallback to 0L
+        cursor.use {
+            if (!it.moveToFirst()) return fallback to 0L
+            val name = it.getString(0)?.takeIf { value -> value.isNotBlank() } ?: fallback
+            val size = if (it.isNull(1)) 0L else it.getLong(1)
+            return name to size
+        }
+    }
+
+    private fun contentTrack(uri: Uri, name: String, size: Long, folderUri: String, meta: Meta): TrackEntity {
+        return TrackEntity(
+            id = tabletId(uri),
+            title = meta.title,
+            artist = meta.artist,
+            fileName = name,
+            durationMs = meta.durationMs,
+            source = "tablet",
+            playUri = uri.toString(),
+            folderUri = folderUri,
+            driveFileId = null,
+            downloaded = false,
+            readable = meta.readable,
+            sizeBytes = size,
+            bpm = null,
+            firstBeatMs = null,
+            rms = null,
+            analysisState = "none",
+        )
+    }
+
     private fun walk(dir: DocumentFile, folderUri: String, out: MutableList<TrackEntity>, depth: Int) {
         if (depth > 8 || out.size >= 5_000) return
         val children = dir.listFiles() ?: return
@@ -243,7 +371,7 @@ class LibraryRepository(
             val title = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
                 ?.takeIf { it.isNotBlank() }
                 ?: fallbackTitle
-            val artist = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty()
+            val artist = cleanArtist(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST))
             val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
             Meta(title, artist, duration, readable = true)
@@ -266,6 +394,11 @@ class LibraryRepository(
 
     private fun cacheDir(): File = File(context.filesDir, "drive-cache").apply { mkdirs() }
 
+    private fun cleanArtist(value: String?): String {
+        val artist = value?.trim().orEmpty()
+        return if (artist.equals("<unknown>", ignoreCase = true)) "" else artist
+    }
+
     private fun isAudio(name: String?, mime: String?): Boolean {
         val lowerName = name?.lowercase().orEmpty()
         val lowerMime = mime?.lowercase().orEmpty()
@@ -285,6 +418,16 @@ class LibraryRepository(
     )
 
     companion object {
+        const val TABLET_LIBRARY = "tablet:library"
+        private val AUDIO_COLUMNS = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.TITLE,
+            MediaStore.MediaColumns.DURATION,
+            MediaStore.Audio.Media.ARTIST,
+        )
         fun tabletId(uri: Uri): String = "tablet:$uri"
         fun driveId(fileId: String): String = "drive:$fileId"
     }

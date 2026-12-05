@@ -41,6 +41,7 @@ internal class DeckPlayer(
     var storedDuration: Long = 0L
     var bpm: Float? = null
     var firstBeatMs: Long? = null
+    var rms: Float = 0f
     var autoGainLinear: Float = 1f
     var waveform: Waveform? = null
     var cues: List<Long?> = List(MixMath.MAX_CUES) { null }

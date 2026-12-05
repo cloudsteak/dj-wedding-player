@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import app.weddingcue.audio.OutputRouter
 import app.weddingcue.engine.AudioEngine
+import app.weddingcue.engine.MixMath
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import app.weddingcue.security.BoundedRead
@@ -127,6 +128,7 @@ object BackupCodec {
             .put("queueAutoMix", settings.queueAutoMix)
             .put("playlistOverlap", settings.playlistOverlap)
             .put("queueOverlap", settings.queueOverlap)
+            .put("autoGainDb", settings.autoGainDb)
             .put(
                 "mixer",
                 JSONObject()
@@ -160,6 +162,7 @@ object BackupCodec {
             queueAutoMix = json.optBoolean("queueAutoMix", false),
             playlistOverlap = json.optInt("playlistOverlap", 8),
             queueOverlap = json.optInt("queueOverlap", 8),
+            autoGainDb = MixMath.clampAutoGainDb(json.optInt("autoGainDb", MixMath.DEFAULT_AUTO_GAIN_DB)),
             mixer = MixerState(
                 gainAutoA = mixer.optBoolean("gainAutoA", true),
                 gainAutoB = mixer.optBoolean("gainAutoB", true),
