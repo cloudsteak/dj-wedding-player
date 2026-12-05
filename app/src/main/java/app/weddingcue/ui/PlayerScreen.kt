@@ -508,11 +508,14 @@ private fun DeckPane(
                 engine.sync(deck.id)
             }
         }
+        val gateCue = LocalGraph.current.settings.state.collectAsState().value.gateCue
         CuePads(
             cues = deck.cues,
             enabled = !deck.empty,
+            gateCue = gateCue,
             onCue = { engine.onCue(deck.id, it, delete = false) },
             onDelete = { engine.onCue(deck.id, it, delete = true) },
+            onGateHold = { slot -> deck.cues.getOrNull(slot)?.let { engine.playHeldCue(deck.id, it) } },
         )
         if (ui.view == DeckView.DECK) {
             Slider(

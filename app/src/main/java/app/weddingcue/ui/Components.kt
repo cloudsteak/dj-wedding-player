@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -58,15 +60,16 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
+import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.DeckUi
 import app.weddingcue.model.Waveform
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -236,37 +239,28 @@ fun RotaryKnob(
                 var lastTap = 0L
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val startY = down.position.y
                     var writing = latest.value
-                    var dragged = false
-                    var previous = down
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val next = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (next.changedToUp()) {
-                            if (!dragged) {
-                                val now = next.uptimeMillis
-                                if (now - lastTap <= viewConfiguration.doubleTapTimeoutMillis) {
-                                    reset.value?.invoke()
-                                    lastTap = 0L
-                                } else {
-                                    lastTap = now
-                                }
-                            } else {
-                                lastTap = 0L
-                            }
-                            break
+                    val dragged = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
+                        change.consume()
+                        writing = (writing - over / travel * span).coerceIn(rangeStart, rangeEnd)
+                        callback.value(writing)
+                    }
+                    if (dragged == null) {
+                        val now = down.uptimeMillis
+                        if (now - lastTap <= viewConfiguration.doubleTapTimeoutMillis) {
+                            reset.value?.invoke()
+                            lastTap = 0L
+                        } else {
+                            lastTap = now
                         }
-                        if (!dragged && kotlin.math.abs(next.position.y - startY) > viewConfiguration.touchSlop) {
-                            dragged = true
-                        }
-                        if (dragged) {
-                            next.consume()
-                            val dragAmount = next.position.y - previous.position.y
+                    } else {
+                        lastTap = 0L
+                        verticalDrag(dragged.id) { change ->
+                            val dragAmount = change.position.y - change.previousPosition.y
                             writing = (writing - dragAmount / travel * span).coerceIn(rangeStart, rangeEnd)
                             callback.value(writing)
+                            change.consume()
                         }
-                        previous = next
                     }
                 }
             }
@@ -617,8 +611,27 @@ fun zoomWaveformWindow(currentMs: Long, zoomInFactor: Float): Long {
 }
 
 @Composable
-fun CuePads(cues: List<Long?>, enabled: Boolean, onCue: (Int) -> Unit, onDelete: (Int) -> Unit) {
+fun CuePads(
+    cues: List<Long?>,
+    enabled: Boolean,
+    gateCue: Boolean,
+    onCue: (Int) -> Unit,
+    onDelete: (Int) -> Unit,
+    onGateHold: (Int) -> Unit,
+) {
+    var shift by remember { mutableStateOf(false) }
+    val shiftDown = rememberUpdatedState(shift)
+    val gate = rememberUpdatedState(gateCue)
+    val cueAction = rememberUpdatedState(onCue)
+    val deleteAction = rememberUpdatedState(onDelete)
+    val holdAction = rememberUpdatedState(onGateHold)
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        ShiftButton(
+            enabled = enabled,
+            pressed = shift,
+            onDown = { shift = true },
+            onUp = { shift = false },
+        )
         for (slot in 0 until 8) {
             val position = cues.getOrNull(slot)
             val color = if (position == null) MaterialTheme.colorScheme.surfaceVariant else CueColors[slot]
@@ -629,9 +642,28 @@ fun CuePads(cues: List<Long?>, enabled: Boolean, onCue: (Int) -> Unit, onDelete:
                     .clip(RoundedCornerShape(6.dp))
                     .background(color)
                     .pointerInput(slot, enabled, position) {
+                        if (!enabled) return@pointerInput
                         detectTapGestures(
-                            onTap = { if (enabled) onCue(slot) },
-                            onLongPress = { if (enabled && position != null) onDelete(slot) },
+                            onPress = {
+                                if (shiftDown.value) {
+                                    if (position != null) deleteAction.value(slot)
+                                    tryAwaitRelease()
+                                } else {
+                                    cueAction.value(slot)
+                                    if (gate.value && position != null) {
+                                        val released = withTimeoutOrNull(CuePoints.HOLD_MS) {
+                                            tryAwaitRelease()
+                                            true
+                                        }
+                                        if (released == null) {
+                                            holdAction.value(slot)
+                                            tryAwaitRelease()
+                                        }
+                                    } else {
+                                        tryAwaitRelease()
+                                    }
+                                }
+                            },
                         )
                     },
                 contentAlignment = Alignment.Center,
@@ -643,6 +675,45 @@ fun CuePads(cues: List<Long?>, enabled: Boolean, onCue: (Int) -> Unit, onDelete:
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ShiftButton(enabled: Boolean, pressed: Boolean, onDown: () -> Unit, onUp: () -> Unit) {
+    val down = rememberUpdatedState(onDown)
+    val up = rememberUpdatedState(onUp)
+    val scheme = MaterialTheme.colorScheme
+    val highlighted = enabled && pressed
+    Box(
+        modifier = Modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (highlighted) scheme.primary else scheme.surfaceVariant)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(
+                    onPress = {
+                        down.value()
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            up.value()
+                        }
+                    },
+                )
+            }
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.shift),
+            color = when {
+                !enabled -> scheme.onSurface.copy(alpha = 0.38f)
+                highlighted -> scheme.onPrimary
+                else -> scheme.onSurface
+            },
+            style = MaterialTheme.typography.labelMedium,
+        )
     }
 }
 

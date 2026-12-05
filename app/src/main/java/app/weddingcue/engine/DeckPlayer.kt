@@ -1,7 +1,6 @@
 package app.weddingcue.engine
 
 import android.content.Context
-import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import androidx.annotation.OptIn
@@ -10,10 +9,13 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.common.audio.AudioProcessor
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.Waveform
-import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
 internal class DeckPlayer(
@@ -24,7 +26,21 @@ internal class DeckPlayer(
     private val onError: () -> Unit,
 ) {
     var onSession: ((Int) -> Unit)? = null
+    private val tone = DeckEqualizer()
     val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setRenderersFactory(object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf<AudioProcessor>(tone))
+                    .build()
+            }
+        })
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -47,19 +63,16 @@ internal class DeckPlayer(
     var cues: List<Long?> = List(MixMath.MAX_CUES) { null }
     var cueMs: Long = 0L
     var cuePreview: Boolean = false
+    var cueHoldArmed: Boolean = false
     var userUnplayed: Boolean = false
     var pendingStart: Boolean = false
     var acceptEnd: Boolean = false
 
-    private var equalizer: Equalizer? = null
     private var enhancer: LoudnessEnhancer? = null
     private var sessionId: Int = 0
     private var boostMb: Int = 0
     private var pending: Runnable? = null
     private var token: Int = 0
-    private var eqHi = 0f
-    private var eqMid = 0f
-    private var eqLow = 0f
 
     init {
         player.addListener(object : Player.Listener {
@@ -77,7 +90,7 @@ internal class DeckPlayer(
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (audioSessionId != 0) onSession?.invoke(audioSessionId)
+                if (audioSessionId != 0) handler.post { onSession?.invoke(audioSessionId) }
             }
         })
     }
@@ -119,59 +132,29 @@ internal class DeckPlayer(
     }
 
     fun attachSession(audioSessionId: Int) {
-        if (audioSessionId == 0 || audioSessionId == sessionId && equalizer != null) return
-        releaseFx()
+        if (audioSessionId == 0) return
+        if (audioSessionId == sessionId && enhancer != null) return
+        runCatching { enhancer?.release() }
+        enhancer = null
         sessionId = audioSessionId
         try {
-            equalizer = Equalizer(0, audioSessionId).apply { enabled = true }
-            enhancer = LoudnessEnhancer(audioSessionId).apply { enabled = true }
-            applyStoredEq()
-            runCatching { enhancer?.setTargetGain(boostMb) }
+            enhancer = LoudnessEnhancer(audioSessionId).apply {
+                enabled = true
+                setTargetGain(boostMb)
+            }
         } catch (_: RuntimeException) {
-            releaseFx()
+            runCatching { enhancer?.release() }
+            enhancer = null
+            sessionId = 0
         }
     }
 
     fun applyEq(hi: Float, mid: Float, low: Float) {
-        eqHi = hi
-        eqMid = mid
-        eqLow = low
-        applyStoredEq()
+        tone.setBands(hi, mid, low)
     }
 
     fun setBoost(millibels: Int) {
         boostMb = millibels.coerceIn(0, 1_000)
         runCatching { enhancer?.setTargetGain(boostMb) }
-    }
-
-    private fun applyStoredEq() {
-        val eq = equalizer ?: return
-        val count = eq.numberOfBands.toInt()
-        if (count <= 0) return
-        val bands = (0 until count).map { index ->
-            val range = eq.getBandFreqRange(index.toShort())
-            index.toShort() to (range[0] + range[1]) / 2
-        }.sortedBy { it.second }
-        val low = bands.first().first
-        val high = bands.last().first
-        val mids = bands.filter { it.first != low && it.first != high }.map { it.first }
-            .ifEmpty { listOf(bands[bands.size / 2].first) }
-        val limits = eq.bandLevelRange
-        fun level(knob: Float): Short {
-            val t = (knob.coerceIn(-1f, 1f) + 1f) / 2f
-            return (limits[0] + (limits[1] - limits[0]) * t).roundToInt().toShort()
-        }
-        runCatching {
-            eq.setBandLevel(low, level(eqLow))
-            mids.forEach { eq.setBandLevel(it, level(eqMid)) }
-            if (high != low) eq.setBandLevel(high, level(eqHi))
-        }
-    }
-
-    private fun releaseFx() {
-        runCatching { equalizer?.release() }
-        runCatching { enhancer?.release() }
-        equalizer = null
-        enhancer = null
     }
 }

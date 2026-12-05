@@ -28,7 +28,9 @@ import app.weddingcue.model.PlayMode
 import app.weddingcue.model.Waveform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -51,6 +53,8 @@ class AudioEngine(
 
     private val deckA = DeckPlayer(app, DeckId.A, handler, { onDeckEnded(DeckId.A) }, { onDeckError(DeckId.A) })
     private val deckB = DeckPlayer(app, DeckId.B, handler, { onDeckEnded(DeckId.B) }, { onDeckError(DeckId.B) })
+    private var cueHoldA: Job? = null
+    private var cueHoldB: Job? = null
 
     private var mixer: MixerState = settings.snapshot().mixer
     private var mode: PlayMode = PlayMode.MANUAL
@@ -110,6 +114,8 @@ class AudioEngine(
             applyDeckEq(DeckId.B)
             applyVolumes()
         }
+        deckA.attachSession(deckA.player.audioSessionId)
+        deckB.attachSession(deckB.player.audioSessionId)
         applyDeckEq(DeckId.A)
         applyDeckEq(DeckId.B)
         applyVolumes()
@@ -286,6 +292,7 @@ class AudioEngine(
 
     fun pause(deckId: DeckId) {
         val deck = deck(deckId)
+        cancelCueHold(deckId)
         deck.cuePreview = false
         deck.cancelPending()
         deck.player.pause()
@@ -332,6 +339,11 @@ class AudioEngine(
         val deck = deck(deckId)
         val trackId = deck.trackId ?: return
         if (slot !in 0 until MixMath.MAX_CUES) return
+        val known = deck.cues.getOrNull(slot)
+        if (!delete && known != null) {
+            recallHotCue(deckId, trackId, known)
+            return
+        }
         scope.launch {
             if (delete) {
                 library.clearCue(trackId, slot)
@@ -343,14 +355,7 @@ class AudioEngine(
                     if (!MixMath.canAddCue(hotCount)) return@launch
                     library.putCue(trackId, slot, deck.position())
                 } else {
-                    if (settings.snapshot().gateCue) pause(deckId)
-                    deck.player.seekTo(existing.positionMs)
-                    if (settings.snapshot().smartCue) {
-                        val position = existing.positionMs.coerceIn(0L, deck.duration())
-                        if (deckA.trackId == trackId) deckA.cueMs = position
-                        if (deckB.trackId == trackId) deckB.cueMs = position
-                        library.putCue(trackId, CuePoints.MAIN_SLOT, position)
-                    }
+                    recallHotCue(deckId, trackId, existing.positionMs)
                 }
             }
             reloadCues(trackId)
@@ -358,45 +363,105 @@ class AudioEngine(
         }
     }
 
+    private fun recallHotCue(deckId: DeckId, trackId: String, positionMs: Long) {
+        val deck = deck(deckId)
+        val position = positionMs.coerceIn(0L, deck.duration())
+        if (settings.snapshot().gateCue) {
+            pause(deckId)
+            deck.player.seekTo(position)
+            publish()
+        } else {
+            playFrom(deckId, position)
+        }
+        if (settings.snapshot().smartCue) storeMainCue(trackId, position)
+    }
+
+    fun playHeldCue(deckId: DeckId, positionMs: Long) {
+        val deck = deck(deckId)
+        if (deck.trackId == null || !settings.snapshot().gateCue) return
+        if (deck.player.isPlaying || deck.pendingStart) return
+        playFrom(deckId, positionMs)
+    }
+
     fun cueDown(deckId: DeckId) {
         val deck = deck(deckId)
-        val trackId = deck.trackId ?: return
+        if (deck.trackId == null) return
         val playing = deck.player.isPlaying || deck.pendingStart
-        when (CuePoints.onPress(playing, deck.position(), deck.cueMs)) {
-            CuePoints.Press.ReturnAndPause -> {
-                deck.cuePreview = false
-                pause(deckId)
-                deck.player.seekTo(deck.cueMs.coerceIn(0L, deck.duration()))
-                publish()
-            }
-            CuePoints.Press.Set -> {
-                deck.cuePreview = false
-                val position = deck.position().coerceIn(0L, deck.duration())
-                if (deckA.trackId == trackId) deckA.cueMs = position
-                if (deckB.trackId == trackId) deckB.cueMs = position
-                scope.launch {
-                    library.putCue(trackId, CuePoints.MAIN_SLOT, position)
-                    if (deckA.trackId == trackId) deckA.cueMs = position
-                    if (deckB.trackId == trackId) deckB.cueMs = position
-                    publish()
-                }
-                publish()
-            }
-            CuePoints.Press.Preview -> {
-                deck.cancelPending()
-                deck.acceptEnd = true
-                deck.userUnplayed = false
-                requestFocus()
-                deck.player.play()
-                ensureTick()
-                publish()
-            }
+        if (CuePoints.onPress(playing) == CuePoints.Press.ReturnAndPause) {
+            deck.cuePreview = false
+            pause(deckId)
+            deck.player.seekTo(deck.cueMs.coerceIn(0L, deck.duration()))
+            publish()
+            return
         }
+        armCueHold(deckId)
     }
 
     fun cueUp(deckId: DeckId) {
-        // Release does not stop the preview. Playback continues until Cue is pressed again.
-        if (deck(deckId).trackId == null) return
+        val deck = deck(deckId)
+        val waiting = deck.cueHoldArmed
+        cancelCueHold(deckId)
+        if (!waiting) return
+        val trackId = deck.trackId ?: return
+        if (deck.player.isPlaying || deck.pendingStart) return
+        val position = deck.position().coerceIn(0L, deck.duration())
+        if (!CuePoints.storesOnShortRelease(position, deck.cueMs)) return
+        storeMainCue(trackId, position)
+    }
+
+    private fun storeMainCue(trackId: String, position: Long) {
+        if (deckA.trackId == trackId) deckA.cueMs = position
+        if (deckB.trackId == trackId) deckB.cueMs = position
+        scope.launch {
+            library.putCue(trackId, CuePoints.MAIN_SLOT, position)
+            if (deckA.trackId == trackId) deckA.cueMs = position
+            if (deckB.trackId == trackId) deckB.cueMs = position
+            publish()
+        }
+        publish()
+    }
+
+    private fun armCueHold(deckId: DeckId) {
+        cancelCueHold(deckId)
+        val deck = deck(deckId)
+        deck.cueHoldArmed = true
+        val job = scope.launch {
+            delay(CuePoints.HOLD_MS)
+            if (deck.cueHoldArmed) startCueHold(deckId)
+        }
+        if (deckId == DeckId.A) cueHoldA = job else cueHoldB = job
+    }
+
+    private fun startCueHold(deckId: DeckId) {
+        val deck = deck(deckId)
+        if (deck.trackId == null || !deck.cueHoldArmed) return
+        if (deck.player.isPlaying || deck.pendingStart) return
+        deck.cueHoldArmed = false
+        playFrom(deckId, deck.cueMs.coerceIn(0L, deck.duration()))
+    }
+
+    private fun playFrom(deckId: DeckId, positionMs: Long) {
+        val deck = deck(deckId)
+        if (deck.trackId == null) return
+        cancelCueHold(deckId)
+        deck.cuePreview = false
+        deck.cancelPending()
+        deck.player.seekTo(positionMs.coerceIn(0L, deck.duration()))
+        deck.acceptEnd = true
+        deck.userUnplayed = false
+        if (!deck.player.isPlaying) {
+            requestFocus()
+            deck.player.play()
+            ensureTick()
+        }
+        publish()
+    }
+
+    private fun cancelCueHold(deckId: DeckId) {
+        val job = if (deckId == DeckId.A) cueHoldA else cueHoldB
+        job?.cancel()
+        if (deckId == DeckId.A) cueHoldA = null else cueHoldB = null
+        deck(deckId).cueHoldArmed = false
     }
 
     fun setGainAuto(deckId: DeckId, auto: Boolean) {
@@ -601,6 +666,7 @@ class AudioEngine(
         deck.cues = List(MixMath.MAX_CUES) { null }
         deck.cueMs = 0L
         deck.cuePreview = false
+        cancelCueHold(deckId)
         deck.player.setMediaItem(MediaItem.fromUri(uri))
         deck.player.prepare()
         deck.player.seekTo(0)
@@ -631,6 +697,7 @@ class AudioEngine(
         val deck = deck(deckId)
         if (deck.trackId == null) return
         deck.cuePreview = false
+        cancelCueHold(deckId)
         if (manual && deck.player.playbackState == Player.STATE_ENDED) {
             deck.player.seekTo(0)
         }

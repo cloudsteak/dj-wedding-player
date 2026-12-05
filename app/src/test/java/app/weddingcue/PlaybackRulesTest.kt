@@ -158,10 +158,11 @@ class PlaybackRulesTest {
 
     @Test
     fun transportCuePress() {
-        assertEquals(CuePoints.Press.ReturnAndPause, CuePoints.onPress(playing = true, positionMs = 10_000, cueMs = 0))
-        assertEquals(CuePoints.Press.Set, CuePoints.onPress(playing = false, positionMs = 10_000, cueMs = 0))
-        assertEquals(CuePoints.Press.Preview, CuePoints.onPress(playing = false, positionMs = 40, cueMs = 0))
-        assertEquals(CuePoints.Press.Set, CuePoints.onPress(playing = false, positionMs = 51, cueMs = 1_000))
+        assertEquals(CuePoints.Press.ReturnAndPause, CuePoints.onPress(playing = true))
+        assertEquals(CuePoints.Press.Set, CuePoints.onPress(playing = false))
+        assertFalse(CuePoints.storesOnShortRelease(positionMs = 40, cueMs = 0))
+        assertTrue(CuePoints.storesOnShortRelease(positionMs = 10_000, cueMs = 0))
+        assertTrue(CuePoints.HOLD_MS <= 250L)
     }
 
     @Test
