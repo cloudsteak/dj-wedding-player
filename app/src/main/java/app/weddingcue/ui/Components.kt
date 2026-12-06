@@ -1,12 +1,20 @@
 package app.weddingcue.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,17 +24,33 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -40,16 +64,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
+import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.DeckUi
+import app.weddingcue.model.DeckId
 import app.weddingcue.model.Waveform
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun DriveSetupButton() {
@@ -146,6 +182,59 @@ private fun DeckSummary(label: String, deck: DeckUi, modifier: Modifier) {
 }
 
 @Composable
+fun Crossfader(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val callback = rememberUpdatedState(onChange)
+    val primary = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val mark = MaterialTheme.colorScheme.onSurface
+    Canvas(
+        modifier
+            .height(40.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val width = size.width.coerceAtLeast(1).toFloat()
+                    callback.value((offset.x / width).coerceIn(0f, 1f))
+                }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures { change, _ ->
+                    val width = size.width.coerceAtLeast(1).toFloat()
+                    callback.value((change.position.x / width).coerceIn(0f, 1f))
+                }
+            },
+    ) {
+        val railHeight = 8.dp.toPx()
+        val railTop = (size.height - railHeight) / 2f
+        drawRoundRect(
+            color = track,
+            topLeft = Offset(0f, railTop),
+            size = Size(size.width, railHeight),
+            cornerRadius = CornerRadius(4.dp.toPx()),
+        )
+        val centerX = size.width / 2f
+        val tickPad = 2.dp.toPx()
+        drawLine(
+            color = mark,
+            start = Offset(centerX, tickPad),
+            end = Offset(centerX, size.height - tickPad),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+        val gripWidth = 6.dp.toPx()
+        val gripHeight = 24.dp.toPx()
+        val x = value.coerceIn(0f, 1f) * size.width
+        val left = (x - gripWidth / 2f).coerceIn(0f, size.width - gripWidth)
+        val gripTop = (size.height - gripHeight) / 2f
+        drawRoundRect(
+            color = primary,
+            topLeft = Offset(left, gripTop),
+            size = Size(gripWidth, gripHeight),
+            cornerRadius = CornerRadius(3.dp.toPx()),
+        )
+    }
+}
+
+@Composable
 fun VerticalFader(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
     val callback = rememberUpdatedState(onChange)
     val primary = MaterialTheme.colorScheme.primary
@@ -168,25 +257,262 @@ fun VerticalFader(value: Float, onChange: (Float) -> Unit, modifier: Modifier = 
         drawRoundRect(track, Offset(left, 0f), Size(width, size.height), cornerRadius = CornerRadius(4.dp.toPx()))
         val top = (1f - value.coerceIn(0f, 1f)) * size.height
         drawRoundRect(primary, Offset(left, top), Size(width, size.height - top), cornerRadius = CornerRadius(4.dp.toPx()))
-        drawCircle(primary, radius = 11.dp.toPx(), center = Offset(size.width / 2f, top.coerceIn(11.dp.toPx(), size.height - 11.dp.toPx())))
+        val gripHalf = 2.dp.toPx()
+        val y = top.coerceIn(gripHalf, size.height - gripHalf)
+        val gripWidth = 22.dp.toPx()
+        drawLine(
+            color = primary,
+            start = Offset(size.width / 2f - gripWidth / 2f, y),
+            end = Offset(size.width / 2f + gripWidth / 2f, y),
+            strokeWidth = 4.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
+fun RotaryKnob(
+    value: Float,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onReset: (() -> Unit)? = null,
+) {
+    val callback = rememberUpdatedState(onChange)
+    val latest = rememberUpdatedState(value)
+    val reset = rememberUpdatedState(onReset)
+    val rangeStart = valueRange.start
+    val rangeEnd = valueRange.endInclusive
+    val primary = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    val face = MaterialTheme.colorScheme.surfaceVariant
+    val ink = MaterialTheme.colorScheme.onSurface
+    Canvas(
+        modifier.pointerInput(rangeStart, rangeEnd, onReset != null) {
+            val travel = 130.dp.toPx().coerceAtLeast(1f)
+            val span = (rangeEnd - rangeStart).coerceAtLeast(0.0001f)
+            if (onReset == null) {
+                var writing = latest.value
+                detectVerticalDragGestures(
+                    onDragStart = { writing = latest.value },
+                    onVerticalDrag = { _, dragAmount ->
+                        writing = (writing - dragAmount / travel * span).coerceIn(rangeStart, rangeEnd)
+                        callback.value(writing)
+                    },
+                )
+            } else {
+                var lastTap = 0L
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var writing = latest.value
+                    val dragged = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
+                        change.consume()
+                        writing = (writing - over / travel * span).coerceIn(rangeStart, rangeEnd)
+                        callback.value(writing)
+                    }
+                    if (dragged == null) {
+                        val now = down.uptimeMillis
+                        if (now - lastTap <= viewConfiguration.doubleTapTimeoutMillis) {
+                            reset.value?.invoke()
+                            lastTap = 0L
+                        } else {
+                            lastTap = now
+                        }
+                    } else {
+                        lastTap = 0L
+                        verticalDrag(dragged.id) { change ->
+                            val dragAmount = change.position.y - change.previousPosition.y
+                            writing = (writing - dragAmount / travel * span).coerceIn(rangeStart, rangeEnd)
+                            callback.value(writing)
+                            change.consume()
+                        }
+                    }
+                }
+            }
+        },
+    ) {
+        val span = (rangeEnd - rangeStart).coerceAtLeast(0.0001f)
+        val fraction = ((value.coerceIn(rangeStart, rangeEnd) - rangeStart) / span).coerceIn(0f, 1f)
+        val start = 140f
+        val sweep = 260f
+        val stroke = 3.5.dp.toPx()
+        val inset = stroke + 1.dp.toPx()
+        val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+        val arcTop = Offset(inset, inset)
+        drawArc(
+            color = track,
+            startAngle = start,
+            sweepAngle = sweep,
+            useCenter = false,
+            topLeft = arcTop,
+            size = arcSize,
+            style = Stroke(stroke, cap = StrokeCap.Round),
+        )
+        val bipolar = rangeStart < 0f && rangeEnd > 0f
+        val activeSweep = if (bipolar) {
+            val zero = ((0f - rangeStart) / span).coerceIn(0f, 1f)
+            sweep * (fraction - zero)
+        } else {
+            sweep * fraction
+        }
+        val activeStart = if (bipolar) {
+            val zero = ((0f - rangeStart) / span).coerceIn(0f, 1f)
+            if (activeSweep >= 0f) start + sweep * zero else start + sweep * fraction
+        } else {
+            start
+        }
+        if (kotlin.math.abs(activeSweep) > 0.4f) {
+            drawArc(
+                color = primary,
+                startAngle = activeStart,
+                sweepAngle = kotlin.math.abs(activeSweep),
+                useCenter = false,
+                topLeft = arcTop,
+                size = arcSize,
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+        }
+        val radius = size.minDimension / 2f - 11.dp.toPx()
+        drawCircle(face, radius = radius, center = center)
+        drawCircle(ink.copy(alpha = 0.2f), radius = radius, center = center, style = Stroke(1.dp.toPx()))
+        val pointer = (start + sweep * fraction) * (PI.toFloat() / 180f)
+        val gripStart = radius * 0.22f
+        val gripEnd = radius * 0.92f
+        drawLine(
+            color = primary,
+            start = Offset(center.x + cos(pointer) * gripStart, center.y + sin(pointer) * gripStart),
+            end = Offset(center.x + cos(pointer) * gripEnd, center.y + sin(pointer) * gripEnd),
+            strokeWidth = 4.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
     }
 }
 
 @Composable
 fun LevelMeter(level: Float, modifier: Modifier = Modifier) {
-    val color = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.surfaceVariant
-    Canvas(modifier.width(8.dp).fillMaxHeight()) {
-        drawRoundRect(track, cornerRadius = CornerRadius(3.dp.toPx()))
-        val amount = level.coerceIn(0f, 1f)
-        val top = size.height * (1f - amount)
-        drawRoundRect(
-            color,
-            topLeft = Offset(0f, top),
-            size = Size(size.width, size.height - top),
-            cornerRadius = CornerRadius(3.dp.toPx()),
-        )
+    val amount = level.coerceIn(0f, 1f)
+    Canvas(modifier) {
+        val segments = 16
+        val gap = 1.5.dp.toPx()
+        val segH = ((size.height - gap * (segments - 1)) / segments).coerceAtLeast(1f)
+        for (index in 0 until segments) {
+            val start = index.toFloat() / segments
+            val y = size.height - (index + 1) * segH - index * gap
+            val lit = amount > start
+            val color = if (!lit) {
+                track
+            } else if (start >= 0.9f) {
+                Color(0xFFE35D5D)
+            } else if (start >= 0.72f) {
+                Color(0xFFE6C15A)
+            } else {
+                Color(0xFF3DDC84)
+            }
+            drawRoundRect(color, Offset(0f, y), Size(size.width, segH), CornerRadius(1.dp.toPx()))
+        }
     }
+}
+
+@Composable
+fun StereoMeter(level: Float, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        MeterLane("L", level, Modifier.fillMaxHeight())
+        MeterLane("R", level, Modifier.fillMaxHeight())
+    }
+}
+
+@Composable
+private fun MeterLane(label: String, level: Float, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        LevelMeter(level, Modifier.width(8.dp).weight(1f))
+        Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BackButton(onBack: () -> Unit) {
+    val tooltip = stringResource(R.string.back)
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(tooltip) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tooltip)
+        }
+    }
+}
+
+@Composable
+fun BackTitle(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        BackButton(onBack)
+        Text(title, style = MaterialTheme.typography.headlineSmall)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FocusAnchor(focused: Boolean, highlight: Boolean = true, content: @Composable () -> Unit) {
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(focused) {
+        if (focused) requester.bringIntoView()
+    }
+    val mark = if (focused && highlight) {
+        Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+    } else {
+        Modifier
+    }
+    Box(Modifier.fillMaxWidth().then(mark).bringIntoViewRequester(requester)) {
+        content()
+    }
+}
+
+@Composable
+fun listRowColor(index: Int, focused: Boolean = false): Color {
+    if (focused) return MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+    if (index % 2 == 1) return MaterialTheme.colorScheme.surfaceVariant
+    return Color.Transparent
+}
+
+@Composable
+fun LoadButtons(onLoad: (DeckId) -> Unit) {
+    val graph = LocalGraph.current
+    val settings by graph.settings.state.collectAsState()
+    val ui by graph.engine.ui.collectAsState()
+    val lock = settings.ejectLock
+    DeckLoadButton(
+        DeckId.A,
+        settings.deckColorA,
+        enabled = !lock || (!ui.deckA.playing && !ui.deckA.pendingStart),
+        onLoad = onLoad,
+    )
+    DeckLoadButton(
+        DeckId.B,
+        settings.deckColorB,
+        enabled = !lock || (!ui.deckB.playing && !ui.deckB.pendingStart),
+        onLoad = onLoad,
+    )
+}
+
+@Composable
+private fun DeckLoadButton(deck: DeckId, colorArgb: Int, enabled: Boolean, onLoad: (DeckId) -> Unit) {
+    val color = Color(colorArgb)
+    Button(
+        onClick = { onLoad(deck) },
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = deckInk(color)),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        Text(if (deck == DeckId.A) "A" else "B", maxLines = 1)
+    }
+}
+
+private fun deckInk(color: Color): Color {
+    val luminance = 0.299f * color.red + 0.587f * color.green + 0.114f * color.blue
+    return if (luminance > 0.62f) Color(0xFF1A1A1A) else Color.White
 }
 
 @Composable
@@ -195,44 +521,155 @@ fun WaveformView(
     positionMs: Long,
     durationMs: Long,
     cues: List<Long?>,
+    cueMs: Long?,
     firstBeatMs: Long?,
     bpm: Float?,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    vertical: Boolean = false,
+    windowMs: Long = WAVEFORM_WINDOW_DEFAULT_MS,
+    onWindowMs: ((Long) -> Unit)? = null,
 ) {
     val callback = rememberUpdatedState(onSeek)
-    val primary = MaterialTheme.colorScheme.primary
-    val wave = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
-    val beat = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    val positionState = rememberUpdatedState(positionMs)
+    val durationState = rememberUpdatedState(durationMs)
+    val windowState = rememberUpdatedState(windowMs)
+    val onWindow = rememberUpdatedState(onWindowMs)
+    val wave = WAVEFORM_INK
+    val beat = WAVEFORM_BEAT
     Box(
-        modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).pointerInput(durationMs) {
-            detectTapGestures { offset ->
-                if (size.width > 0) callback.value(offset.x / size.width)
+        modifier.clip(RoundedCornerShape(8.dp)).background(WAVEFORM_BACK).pointerInput(vertical) {
+            if (!vertical) {
+                detectTapGestures { offset ->
+                    val width = size.width.toFloat()
+                    callback.value(if (width <= 0f) 0f else (offset.x / width).coerceIn(0f, 1f))
+                }
+            } else {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val spanAtDown = windowState.value
+                    val positionAtDown = positionState.value
+                    val lengthAtDown = durationState.value
+                    var zooming = false
+                    var dragging = false
+                    var accumZoom = 1f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.size >= 2) {
+                            zooming = true
+                            val zoom = event.calculateZoom()
+                            if (zoom != 1f) {
+                                accumZoom *= zoom
+                                onWindow.value?.invoke(zoomWaveformWindow(spanAtDown, accumZoom))
+                            }
+                            event.changes.forEach { it.consume() }
+                        } else if (!zooming && pressed.size == 1) {
+                            val change = pressed[0]
+                            val dy = change.position.y - down.position.y
+                            if (!dragging && abs(dy) > viewConfiguration.touchSlop) dragging = true
+                            if (dragging && lengthAtDown > 0L && size.height > 0) {
+                                val span = windowState.value.toFloat().coerceAtLeast(1f)
+                                val deltaMs = -dy / size.height * span
+                                val next = (positionAtDown + deltaMs.toLong()).coerceIn(0L, lengthAtDown)
+                                callback.value(next.toFloat() / lengthAtDown)
+                                change.consume()
+                            }
+                        }
+                        if (event.changes.none { it.pressed }) break
+                    }
+                    if (!zooming && !dragging && lengthAtDown > 0L && size.height > 0) {
+                        val fromCenter = down.position.y / size.height - 0.5f
+                        val time = positionAtDown + fromCenter * spanAtDown
+                        callback.value((time.toFloat() / lengthAtDown).coerceIn(0f, 1f))
+                    }
+                }
             }
-        }.pointerInput(durationMs) {
+        }.pointerInput(vertical) {
+            if (vertical) return@pointerInput
             detectDragGestures { change, _ ->
-                if (size.width > 0) callback.value((change.position.x / size.width).coerceIn(0f, 1f))
+                val width = size.width.toFloat()
+                callback.value(if (width <= 0f) 0f else (change.position.x / width).coerceIn(0f, 1f))
             }
         },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val mid = size.height / 2f
+            val across = if (vertical) size.width else size.height
+            val mid = across / 2f
             if (waveform == null || waveform.peaks.isEmpty() || durationMs <= 0L) {
-                drawLine(wave, Offset(0f, mid), Offset(size.width, mid), strokeWidth = 2f)
+                if (vertical) {
+                    drawLine(wave, Offset(mid, 0f), Offset(mid, size.height), strokeWidth = 2f)
+                    drawLine(WAVEFORM_PLAYHEAD, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = 4f)
+                } else {
+                    drawLine(wave, Offset(0f, mid), Offset(size.width, mid), strokeWidth = 2f)
+                }
+            } else if (vertical) {
+                val peaks = waveform.peaks
+                val span = windowMs.toFloat().coerceAtLeast(1f)
+                val position = positionMs.toFloat()
+                fun yAt(timeMs: Float): Float = size.height * (0.5f + (timeMs - position) / span)
+                val visibleStart = position - span / 2f
+                val visibleEnd = position + span / 2f
+                val bucketMs = durationMs.toFloat() / peaks.size
+                val first = (visibleStart / bucketMs).toInt().coerceIn(0, peaks.lastIndex)
+                val last = (visibleEnd / bucketMs).toInt().coerceIn(first, peaks.lastIndex)
+                for (index in first..last) {
+                    val amp = (peaks[index].toInt() and 0xFF) / 255f
+                    val thickness = amp * (across * 0.46f)
+                    val top = yAt(index * bucketMs)
+                    val bottom = yAt((index + 1) * bucketMs)
+                    val barTop = top.coerceAtLeast(0f)
+                    val barBottom = bottom.coerceAtMost(size.height)
+                    if (barBottom > barTop) {
+                        drawRect(waveform.bandColor(index, wave), Offset(mid - thickness, barTop), Size(thickness * 2f, barBottom - barTop))
+                    }
+                }
+                if (bpm != null && bpm > 0f && firstBeatMs != null) {
+                    val period = 60_000f / bpm
+                    var beatAt = firstBeatMs.toFloat()
+                    if (beatAt < visibleStart) {
+                        val skip = ((visibleStart - beatAt) / period).toInt()
+                        beatAt += skip * period
+                        if (beatAt < visibleStart) beatAt += period
+                    }
+                    while (beatAt <= visibleEnd && beatAt <= durationMs) {
+                        val y = yAt(beatAt)
+                        if (y in 0f..size.height) {
+                            drawLine(beat, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f)
+                        }
+                        beatAt += period
+                    }
+                }
+                cues.forEachIndexed { index, cue ->
+                    if (cue != null && cue.toFloat() in visibleStart..visibleEnd) {
+                        val y = yAt(cue.toFloat())
+                        if (y in 0f..size.height) {
+                            drawLine(CueColors[index], Offset(0f, y), Offset(size.width, y), strokeWidth = 3f)
+                        }
+                    }
+                }
+                if (cueMs != null && cueMs.toFloat() in visibleStart..visibleEnd) {
+                    val y = yAt(cueMs.toFloat())
+                    if (y in 0f..size.height) {
+                        drawLine(WAVEFORM_CUE, Offset(0f, y), Offset(size.width, y), strokeWidth = 3f)
+                    }
+                }
+                val y = size.height / 2f
+                drawLine(WAVEFORM_PLAYHEAD, Offset(0f, y), Offset(size.width, y), strokeWidth = 4f)
             } else {
                 val peaks = waveform.peaks
                 val step = size.width / peaks.size
                 for (index in peaks.indices) {
                     val amp = (peaks[index].toInt() and 0xFF) / 255f
-                    val h = amp * (size.height * 0.46f)
-                    drawRect(wave, Offset(index * step, mid - h), Size(step.coerceAtLeast(1f), h * 2f))
+                    val thickness = amp * (across * 0.46f)
+                    drawRect(waveform.bandColor(index, wave), Offset(index * step, mid - thickness), Size(step.coerceAtLeast(1f), thickness * 2f))
                 }
                 if (bpm != null && bpm > 0f && firstBeatMs != null) {
                     val period = 60_000f / bpm
                     var beatAt = firstBeatMs.toFloat()
                     var drawn = 0
                     while (beatAt < durationMs && drawn < 800) {
-                        val x = (beatAt / durationMs) * size.width
+                        val x = beatAt / durationMs * size.width
                         drawLine(beat, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
                         beatAt += period
                         drawn++
@@ -240,20 +677,88 @@ fun WaveformView(
                 }
                 cues.forEachIndexed { index, cue ->
                     if (cue != null) {
-                        val x = (cue.toFloat() / durationMs) * size.width
+                        val x = cue.toFloat() / durationMs * size.width
                         drawLine(CueColors[index], Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
                     }
                 }
-                val playhead = (positionMs.toFloat() / durationMs) * size.width
-                drawLine(primary, Offset(playhead, 0f), Offset(playhead, size.height), strokeWidth = 3f)
+                if (cueMs != null) {
+                    val x = cueMs.toFloat() / durationMs * size.width
+                    drawLine(WAVEFORM_CUE, Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
+                }
+                val x = positionMs.toFloat() / durationMs * size.width
+                drawLine(WAVEFORM_PLAYHEAD, Offset(x, 0f), Offset(x, size.height), strokeWidth = 3f)
+            }
+        }
+        if (vertical && onWindowMs != null) {
+            Column(
+                Modifier.align(Alignment.CenterEnd).padding(end = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(
+                    onClick = { onWindowMs(zoomWaveformWindow(windowMs, 1.4f)) },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.waveform_zoom_in), tint = Color.White)
+                }
+                IconButton(
+                    onClick = { onWindowMs(zoomWaveformWindow(windowMs, 1f / 1.4f)) },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(Icons.Filled.Remove, contentDescription = stringResource(R.string.waveform_zoom_out), tint = Color.White)
+                }
             }
         }
     }
 }
 
+private val WAVEFORM_BACK = Color(0xFF12141A)
+private val WAVEFORM_INK = Color.White.copy(alpha = 0.9f)
+private val WAVEFORM_BEAT = Color.White.copy(alpha = 0.28f)
+private val WAVEFORM_PLAYHEAD = Color.White
+private val WAVEFORM_CUE = Color(0xFFFFE08A)
+
+private fun Waveform.bandColor(index: Int, fallback: Color): Color {
+    val bands = bands ?: return fallback
+    val base = index * 3
+    if (base + 2 >= bands.size) return fallback
+    return Color(
+        (bands[base].toInt() and 0xFF) / 255f,
+        (bands[base + 1].toInt() and 0xFF) / 255f,
+        (bands[base + 2].toInt() and 0xFF) / 255f,
+    )
+}
+
+const val WAVEFORM_WINDOW_DEFAULT_MS = 12_000L
+const val WAVEFORM_WINDOW_MIN_MS = 2_000L
+const val WAVEFORM_WINDOW_MAX_MS = 60_000L
+
+fun zoomWaveformWindow(currentMs: Long, zoomInFactor: Float): Long {
+    val factor = zoomInFactor.coerceAtLeast(0.05f)
+    return (currentMs / factor).toLong().coerceIn(WAVEFORM_WINDOW_MIN_MS, WAVEFORM_WINDOW_MAX_MS)
+}
+
 @Composable
-fun CuePads(cues: List<Long?>, enabled: Boolean, onCue: (Int) -> Unit, onDelete: (Int) -> Unit) {
+fun CuePads(
+    cues: List<Long?>,
+    enabled: Boolean,
+    gateCue: Boolean,
+    onCue: (Int) -> Unit,
+    onDelete: (Int) -> Unit,
+    onGateHold: (Int) -> Unit,
+) {
+    var shift by remember { mutableStateOf(false) }
+    val shiftDown = rememberUpdatedState(shift)
+    val gate = rememberUpdatedState(gateCue)
+    val cueAction = rememberUpdatedState(onCue)
+    val deleteAction = rememberUpdatedState(onDelete)
+    val holdAction = rememberUpdatedState(onGateHold)
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        ShiftButton(
+            enabled = enabled,
+            pressed = shift,
+            onDown = { shift = true },
+            onUp = { shift = false },
+        )
         for (slot in 0 until 8) {
             val position = cues.getOrNull(slot)
             val color = if (position == null) MaterialTheme.colorScheme.surfaceVariant else CueColors[slot]
@@ -264,9 +769,28 @@ fun CuePads(cues: List<Long?>, enabled: Boolean, onCue: (Int) -> Unit, onDelete:
                     .clip(RoundedCornerShape(6.dp))
                     .background(color)
                     .pointerInput(slot, enabled, position) {
+                        if (!enabled) return@pointerInput
                         detectTapGestures(
-                            onTap = { if (enabled) onCue(slot) },
-                            onLongPress = { if (enabled && position != null) onDelete(slot) },
+                            onPress = {
+                                if (shiftDown.value) {
+                                    if (position != null) deleteAction.value(slot)
+                                    tryAwaitRelease()
+                                } else {
+                                    cueAction.value(slot)
+                                    if (gate.value && position != null) {
+                                        val released = withTimeoutOrNull(CuePoints.HOLD_MS) {
+                                            tryAwaitRelease()
+                                            true
+                                        }
+                                        if (released == null) {
+                                            holdAction.value(slot)
+                                            tryAwaitRelease()
+                                        }
+                                    } else {
+                                        tryAwaitRelease()
+                                    }
+                                }
+                            },
                         )
                     },
                 contentAlignment = Alignment.Center,
@@ -282,35 +806,83 @@ fun CuePads(cues: List<Long?>, enabled: Boolean, onCue: (Int) -> Unit, onDelete:
 }
 
 @Composable
-fun DragHandle(index: Int, lastIndex: Int, onMove: (Int, Int) -> Unit) {
-    val indexState = rememberUpdatedState(index)
-    val lastState = rememberUpdatedState(lastIndex)
-    val moveState = rememberUpdatedState(onMove)
-    var accum by remember { mutableFloatStateOf(0f) }
-    Text(
-        text = "↕",
+private fun ShiftButton(enabled: Boolean, pressed: Boolean, onDown: () -> Unit, onUp: () -> Unit) {
+    val down = rememberUpdatedState(onDown)
+    val up = rememberUpdatedState(onUp)
+    val scheme = MaterialTheme.colorScheme
+    val highlighted = enabled && pressed
+    Box(
         modifier = Modifier
-            .size(40.dp)
-            .pointerInput(Unit) {
-                val threshold = 48.dp.toPx()
-                detectVerticalDragGestures(
-                    onDragEnd = { accum = 0f },
-                    onDragCancel = { accum = 0f },
-                    onVerticalDrag = { _, dragAmount ->
-                        accum += dragAmount
-                        val from = indexState.value
-                        if (accum > threshold && from < lastState.value) {
-                            moveState.value(from, from + 1)
-                            accum -= threshold
-                        } else if (accum < -threshold && from > 0) {
-                            moveState.value(from, from - 1)
-                            accum += threshold
+            .height(40.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (highlighted) scheme.primary else scheme.surfaceVariant)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(
+                    onPress = {
+                        down.value()
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            up.value()
                         }
                     },
                 )
+            }
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.shift),
+            color = when {
+                !enabled -> scheme.onSurface.copy(alpha = 0.38f)
+                highlighted -> scheme.onPrimary
+                else -> scheme.onSurface
             },
-        style = MaterialTheme.typography.titleMedium,
-    )
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+@Composable
+fun DragHandle(onDelta: (Float) -> Unit, onEnd: () -> Unit) {
+    val deltaState = rememberUpdatedState(onDelta)
+    val endState = rememberUpdatedState(onEnd)
+    val nested = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                return if (source == NestedScrollSource.UserInput) Offset(0f, available.y) else Offset.Zero
+            }
+        }
+    }
+    Box(
+        Modifier
+            .size(40.dp)
+            .nestedScroll(nested)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            deltaState.value(change.position.y - change.previousPosition.y)
+                        }
+                    } finally {
+                        endState.value()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.DragIndicator,
+            contentDescription = stringResource(R.string.reorder),
+        )
+    }
 }
 
 @Composable

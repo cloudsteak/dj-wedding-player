@@ -1,14 +1,22 @@
 package app.weddingcue.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -16,61 +24,102 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.data.PlaylistSummary
 import app.weddingcue.data.ResolvedEntry
+import app.weddingcue.engine.LoadPlace
+import app.weddingcue.model.DeckId
 import kotlinx.coroutines.launch
 
 @Composable
-fun PlaylistsScreen(onAddTracks: (String) -> Unit, onBack: () -> Unit) {
-    var openId by remember { mutableStateOf<String?>(null) }
+fun PlaylistsScreen(
+    targetDeck: DeckId?,
+    initialPlaylistId: String?,
+    focusEntryId: String?,
+    onAddTracks: (String) -> Unit,
+    onBack: () -> Unit,
+    onPlayer: () -> Unit,
+    onLoaded: () -> Unit,
+) {
+    var openId by remember { mutableStateOf(initialPlaylistId) }
+    val openedDirectly = initialPlaylistId != null
     if (openId == null) {
-        PlaylistIndex(onOpen = { openId = it }, onBack = onBack)
+        PlaylistIndex(onOpen = { openId = it }, onBack = onBack, onPlayer = onPlayer)
     } else {
-        PlaylistDetail(openId!!, onAddTracks = { onAddTracks(openId!!) }, onBack = { openId = null }, onLeave = onBack)
+        PlaylistDetail(
+            id = openId!!,
+            targetDeck = targetDeck,
+            focusEntryId = if (openId == initialPlaylistId) focusEntryId else null,
+            onAddTracks = { onAddTracks(openId!!) },
+            onBack = { if (openedDirectly) onBack() else openId = null },
+            onPlayer = onPlayer,
+            onLoaded = onLoaded,
+        )
     }
 }
 
 @Composable
-private fun PlaylistIndex(onOpen: (String) -> Unit, onBack: () -> Unit) {
+private fun PlaylistIndex(onOpen: (String) -> Unit, onBack: () -> Unit, onPlayer: () -> Unit) {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
     val lists by graph.lists.summaries().collectAsState(initial = emptyList())
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<PlaylistSummary?>(null) }
     var deleting by remember { mutableStateOf<PlaylistSummary?>(null) }
-    ScreenColumn(onBack) {
+    ScreenColumn(onPlayer) {
         Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.playlists_title), style = MaterialTheme.typography.headlineSmall)
+            BackTitle(stringResource(R.string.playlists_title), onBack)
             MixControls(queue = false)
             Button(onClick = { creating = true }) { Text(stringResource(R.string.new_playlist)) }
             if (lists.isEmpty()) Text(stringResource(R.string.empty_playlists))
-            lists.forEach { playlist ->
-                Column(Modifier.fillMaxWidth()) {
-                    TextButton(onClick = { onOpen(playlist.id) }) {
-                        Text(playlist.name, style = MaterialTheme.typography.titleMedium)
+            lists.forEachIndexed { index, playlist ->
+                Row(
+                    Modifier.fillMaxWidth().background(listRowColor(index)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        playlist.name,
+                        modifier = Modifier.weight(1f).clickable { onOpen(playlist.id) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        stringResource(R.string.playlist_meta, playlist.count, formatClock(playlist.totalMs)),
+                        modifier = Modifier.padding(end = 8.dp),
+                        maxLines = 1,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    TextButton(
+                        onClick = {
+                            graph.engine.startPlaylist(playlist.id)
+                            onPlayer()
+                        },
+                        enabled = playlist.count > 0,
+                    ) {
+                        Text(stringResource(R.string.autoplay), maxLines = 1)
                     }
-                    Text(stringResource(R.string.playlist_meta, playlist.count, formatClock(playlist.totalMs)))
-                    Row {
-                        TextButton(onClick = { graph.engine.startPlaylist(playlist.id) }, enabled = playlist.count > 0) {
-                            Text(stringResource(R.string.autoplay))
-                        }
-                        TextButton(onClick = { scope.launch { graph.lists.addPlaylistToQueue(playlist.id) } }, enabled = playlist.count > 0) {
-                            Text(stringResource(R.string.all_to_queue))
-                        }
-                        TextButton(onClick = { renaming = playlist }) { Text(stringResource(R.string.rename)) }
-                        TextButton(onClick = { deleting = playlist }) { Text(stringResource(R.string.delete)) }
+                    TextButton(onClick = { scope.launch { graph.lists.addPlaylistToQueue(playlist.id) } }, enabled = playlist.count > 0) {
+                        Text(stringResource(R.string.all_to_queue), maxLines = 1)
                     }
+                    TextButton(onClick = { renaming = playlist }) { Text(stringResource(R.string.rename), maxLines = 1) }
+                    TextButton(onClick = { deleting = playlist }) { Text(stringResource(R.string.delete), maxLines = 1) }
                 }
             }
         }
@@ -108,22 +157,36 @@ private fun PlaylistIndex(onOpen: (String) -> Unit, onBack: () -> Unit) {
 }
 
 @Composable
-private fun PlaylistDetail(id: String, onAddTracks: () -> Unit, onBack: () -> Unit, onLeave: () -> Unit) {
+private fun PlaylistDetail(
+    id: String,
+    targetDeck: DeckId?,
+    focusEntryId: String?,
+    onAddTracks: () -> Unit,
+    onBack: () -> Unit,
+    onPlayer: () -> Unit,
+    onLoaded: () -> Unit,
+) {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
     val entries by graph.lists.entries(id).collectAsState(initial = emptyList())
     val summaries by graph.lists.summaries().collectAsState(initial = emptyList())
     val name = summaries.firstOrNull { it.id == id }?.name ?: ""
     val playable = entries.any { it.available }
-    ScreenColumn(onLeave) {
+    ScreenColumn(onPlayer) {
         Column(Modifier.fillMaxSize().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("←") }
+                BackButton(onBack)
                 Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             }
             MixControls(queue = false)
             Row {
-                Button(onClick = { graph.engine.startPlaylist(id) }, enabled = playable) {
+                Button(
+                    onClick = {
+                        graph.engine.startPlaylist(id)
+                        onPlayer()
+                    },
+                    enabled = playable,
+                ) {
                     Text(stringResource(R.string.autoplay))
                 }
                 TextButton(onClick = onAddTracks) { Text(stringResource(R.string.add_tracks)) }
@@ -136,8 +199,26 @@ private fun PlaylistDetail(id: String, onAddTracks: () -> Unit, onBack: () -> Un
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 entries.forEachIndexed { index, entry ->
-                    EntryRow(entry, index, entries.lastIndex, { from, to -> scope.launch { graph.lists.moveEntry(id, from, to) } }) {
-                        scope.launch { graph.lists.removeEntry(entry.entryId) }
+                    key(entry.entryId) {
+                    val focused = entry.entryId == focusEntryId
+                    FocusAnchor(focused = focused, highlight = false) {
+                        EntryRow(
+                            entry = entry,
+                            index = index,
+                            last = entries.lastIndex,
+                            focused = focused,
+                            onMove = { from, to -> scope.launch { graph.lists.moveEntry(id, from, to) } },
+                            onRemove = { scope.launch { graph.lists.removeEntry(entry.entryId) } },
+                        ) {
+                            if (entry.available) {
+                                LoadButtons { deck ->
+                                    graph.engine.rememberLoad(LoadPlace.Playlist(id, entry.entryId))
+                                    graph.engine.loadTrack(deck, entry.trackId)
+                                    onLoaded()
+                                }
+                            }
+                        }
+                    }
                     }
                 }
             }
@@ -171,18 +252,87 @@ fun MixControls(queue: Boolean) {
 }
 
 @Composable
-fun EntryRow(entry: ResolvedEntry, index: Int, last: Int, onMove: (Int, Int) -> Unit, onRemove: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        DragHandle(index, last, onMove)
-        Column(Modifier.weight(1f)) {
-            Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val meta = listOfNotNull(
-                entry.artist.takeIf { it.isNotBlank() },
-                formatClock(entry.durationMs),
-                if (!entry.available) stringResource(R.string.unavailable) else null,
-            ).joinToString(" · ")
-            Text(meta, style = MaterialTheme.typography.bodySmall)
+fun EntryRow(
+    entry: ResolvedEntry,
+    index: Int,
+    last: Int,
+    onMove: (Int, Int) -> Unit,
+    onRemove: () -> Unit,
+    focused: Boolean = false,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    var dragY by remember { mutableFloatStateOf(0f) }
+    var rowHeight by remember { mutableFloatStateOf(1f) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    val settings by LocalGraph.current.settings.state.collectAsState()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .onSizeChanged { rowHeight = it.height.toFloat().coerceAtLeast(1f) }
+            .zIndex(if (dragY != 0f) 1f else 0f)
+            .offset { IntOffset(0, dragY.roundToInt()) }
+            .background(listRowColor(index, focused)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DragHandle(
+            onDelta = { dragY += it },
+            onEnd = {
+                val steps = (dragY / rowHeight).roundToInt()
+                dragY = 0f
+                if (steps != 0) onMove(index, (index + steps).coerceIn(0, last))
+            },
+        )
+        Text(
+            entry.title,
+            modifier = Modifier.weight(1.4f).padding(end = 8.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        entry.musicalKey?.let { keyName ->
+            Text(settings.keyNotation.format(keyName), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
         }
-        TextButton(onClick = onRemove) { Text(stringResource(R.string.remove)) }
+        entry.bpm?.let { bpm ->
+            Text(
+                stringResource(R.string.bpm_value, bpm),
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+            )
+        }
+        namedArtist(entry.artist)?.let { artist ->
+            Text(
+                artist,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Text(formatClock(entry.durationMs), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
+        if (!entry.available) {
+            Text(
+                stringResource(R.string.unavailable),
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        actions()
+        IconButton(onClick = { confirmRemove = true }) {
+            Icon(
+                Icons.Filled.Delete,
+                contentDescription = stringResource(R.string.remove),
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+    if (confirmRemove) {
+        ConfirmDialog(
+            body = stringResource(R.string.remove_track_body),
+            onConfirm = {
+                confirmRemove = false
+                onRemove()
+            },
+            onDismiss = { confirmRemove = false },
+        )
     }
 }

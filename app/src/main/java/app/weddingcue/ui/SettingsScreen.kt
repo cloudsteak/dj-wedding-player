@@ -6,11 +6,22 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -31,11 +42,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.weddingcue.model.CrossfaderCurve
+import app.weddingcue.model.DeckPalette
+import app.weddingcue.model.KeyNotation
 import androidx.core.content.ContextCompat
 import app.weddingcue.BuildConfig
+import app.weddingcue.engine.MixMath
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.midi.MidiLink
@@ -123,99 +141,220 @@ fun SettingsScreen(onBack: () -> Unit) {
         attempt()
     }
     LaunchedEffect(Unit) { graph.drive.refreshAccount() }
+    val language = when (settings.language) {
+        "en" -> "en"
+        "hu" -> "hu"
+        else -> if (java.util.Locale.getDefault().language == "en") "en" else "hu"
+    }
+    val engineUi by graph.engine.ui.collectAsState()
     ScreenColumn(onBack) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(stringResource(R.string.settings), style = MaterialTheme.typography.headlineSmall)
-            Text(stringResource(R.string.language), style = MaterialTheme.typography.titleMedium)
-            RowChoice(
-                stringResource(R.string.lang_hu),
-                settings.language == "hu",
-            ) { graph.settings.setLanguage("hu") }
-            RowChoice(stringResource(R.string.lang_en), settings.language == "en") { graph.settings.setLanguage("en") }
-            Text(stringResource(R.string.theme), style = MaterialTheme.typography.titleMedium)
-            RowChoice(stringResource(R.string.theme_dark), settings.darkTheme) { graph.settings.setDarkTheme(true) }
-            RowChoice(stringResource(R.string.theme_light), !settings.darkTheme) { graph.settings.setDarkTheme(false) }
-            RowChoice(stringResource(R.string.keep_awake), settings.keepAwake) { graph.settings.setKeepAwake(!settings.keepAwake) }
-            Switch(checked = settings.keepAwake, onCheckedChange = graph.settings::setKeepAwake)
-            Text(stringResource(R.string.audio_output), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.output_help))
-            RowChoice(stringResource(R.string.output_tablet), output.kind == OutputKind.TABLET) { graph.outputs.selectTablet() }
-            output.devices.forEach { device ->
-                RowChoice(
-                    device.name,
-                    output.kind == device.kind && output.deviceId == device.id,
-                ) { graph.outputs.selectDevice(device.id) }
-            }
-            output.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Text(stringResource(R.string.midi), style = MaterialTheme.typography.titleMedium)
-            val active = midi.activeName ?: stringResource(R.string.midi_none)
-            Text(stringResource(R.string.active_controller, active))
-            Text(
-                when (midi.link) {
-                    MidiLink.WIRED -> stringResource(R.string.midi_wired)
-                    MidiLink.BLUETOOTH -> stringResource(R.string.midi_bluetooth)
-                    MidiLink.NONE -> stringResource(R.string.midi_none)
-                },
-            )
-            if (midi.wiredName != null && midi.bluetoothName != null) {
-                Text(stringResource(R.string.midi_wired_priority))
-            }
-            Button(onClick = {
-                val connect = ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT)
-                val scan = ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN)
-                if (connect == PackageManager.PERMISSION_GRANTED && scan == PackageManager.PERMISSION_GRANTED) {
-                    graph.midi.searchBluetooth()
-                } else {
-                    bluetoothPermission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
+            BackTitle(stringResource(R.string.settings), onBack)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    SettingCard(stringResource(R.string.settings_appearance)) {
+                        GroupLabel(stringResource(R.string.language))
+                        RowChoice(stringResource(R.string.lang_hu), language == "hu") { graph.settings.setLanguage("hu") }
+                        RowChoice(stringResource(R.string.lang_en), language == "en") { graph.settings.setLanguage("en") }
+                        GroupLabel(stringResource(R.string.theme))
+                        RowChoice(stringResource(R.string.theme_dark), settings.darkTheme) { graph.settings.setDarkTheme(true) }
+                        RowChoice(stringResource(R.string.theme_light), !settings.darkTheme) { graph.settings.setDarkTheme(false) }
+                        GroupLabel(stringResource(R.string.deck_colors))
+                        Text(
+                            stringResource(R.string.deck_colors_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        DeckColorRow("A", settings.deckColorA, graph.settings::setDeckColorA)
+                        DeckColorRow("B", settings.deckColorB, graph.settings::setDeckColorB)
+                        GroupLabel(stringResource(R.string.key_notation))
+                        Text(
+                            stringResource(R.string.key_notation_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        RowChoice(stringResource(R.string.key_classic), settings.keyNotation == KeyNotation.CLASSIC) {
+                            graph.settings.setKeyNotation(KeyNotation.CLASSIC)
+                        }
+                        RowChoice(stringResource(R.string.key_camelot), settings.keyNotation == KeyNotation.CAMELOT) {
+                            graph.settings.setKeyNotation(KeyNotation.CAMELOT)
+                        }
+                        SwitchRow(stringResource(R.string.keep_awake), settings.keepAwake, graph.settings::setKeepAwake)
+                    }
+                    SettingCard(stringResource(R.string.overlap_time)) {
+                        OverlapSetting(stringResource(R.string.mode_playlist), engineUi.playlistOverlap, graph.engine::setPlaylistOverlap)
+                        OverlapSetting(stringResource(R.string.mode_queue), engineUi.queueOverlap, graph.engine::setQueueOverlap)
+                    }
+                    SettingCard(stringResource(R.string.auto_gain_level)) {
+                        AutoGainSetting(settings.autoGainDb, graph.engine::setAutoGainDb)
+                    }
+                    SettingCard(stringResource(R.string.isolator)) {
+                        Text(stringResource(R.string.isolator_body))
+                        SwitchRow(stringResource(R.string.isolator), settings.isolator, graph.engine::setIsolator)
+                    }
+                    SettingCard(stringResource(R.string.crossfader_curve)) {
+                        Text(stringResource(R.string.crossfader_curve_body))
+                        RowChoice(
+                            stringResource(R.string.crossfader_slow_fade),
+                            settings.crossfaderCurve == CrossfaderCurve.SLOW_FADE,
+                        ) { graph.engine.setCrossfaderCurve(CrossfaderCurve.SLOW_FADE) }
+                        RowChoice(
+                            stringResource(R.string.crossfader_slow_cut),
+                            settings.crossfaderCurve == CrossfaderCurve.SLOW_CUT,
+                        ) { graph.engine.setCrossfaderCurve(CrossfaderCurve.SLOW_CUT) }
+                        RowChoice(
+                            stringResource(R.string.crossfader_fast_cut),
+                            settings.crossfaderCurve == CrossfaderCurve.FAST_CUT,
+                        ) { graph.engine.setCrossfaderCurve(CrossfaderCurve.FAST_CUT) }
+                        RowChoice(
+                            stringResource(R.string.crossfader_transition),
+                            settings.crossfaderCurve == CrossfaderCurve.TRANSITION,
+                        ) { graph.engine.setCrossfaderCurve(CrossfaderCurve.TRANSITION) }
+                    }
+                    SettingCard(stringResource(R.string.smart_cue)) {
+                        Text(stringResource(R.string.smart_cue_body))
+                        SwitchRow(stringResource(R.string.smart_cue), settings.smartCue, graph.settings::setSmartCue)
+                    }
+                    SettingCard(stringResource(R.string.gate_cue)) {
+                        Text(stringResource(R.string.gate_cue_body))
+                        SwitchRow(stringResource(R.string.gate_cue), settings.gateCue, graph.settings::setGateCue)
+                    }
+                    SettingCard(stringResource(R.string.eject_lock)) {
+                        Text(stringResource(R.string.eject_lock_body))
+                        SwitchRow(stringResource(R.string.eject_lock), settings.ejectLock, graph.settings::setEjectLock)
+                    }
+                    SettingCard(stringResource(R.string.storage)) {
+                        Text(stringResource(R.string.cache_size) + ": " + formatBytes(cacheBytes))
+                        Text(stringResource(R.string.free_space) + ": " + formatBytes(freeBytes))
+                        OutlinedButton(onClick = { clearing = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.clear_cache))
+                        }
+                    }
+                    SettingCard(stringResource(R.string.name_label)) {
+                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            stringResource(R.string.app_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-            }) { Text(stringResource(R.string.midi_search)) }
-            midi.found.forEach { device ->
-                TextButton(onClick = { graph.midi.connectBluetooth(device.address) }) { Text(device.name) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    SettingCard(stringResource(R.string.audio_output)) {
+                        Text(
+                            stringResource(R.string.output_help),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        RowChoice(stringResource(R.string.output_tablet), output.kind == OutputKind.TABLET) { graph.outputs.selectTablet() }
+                        output.devices.forEach { device ->
+                            RowChoice(
+                                device.name,
+                                output.kind == device.kind && output.deviceId == device.id,
+                            ) { graph.outputs.selectDevice(device.id) }
+                        }
+                        output.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    }
+                    SettingCard(stringResource(R.string.midi)) {
+                        val active = midi.activeName ?: stringResource(R.string.midi_none)
+                        val link = when (midi.link) {
+                            MidiLink.WIRED -> stringResource(R.string.midi_wired)
+                            MidiLink.BLUETOOTH -> stringResource(R.string.midi_bluetooth)
+                            MidiLink.NONE -> stringResource(R.string.midi_none)
+                        }
+                        Text(stringResource(R.string.active_controller, active))
+                        if (midi.link != MidiLink.NONE) {
+                            Text(link, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (midi.wiredName != null && midi.bluetoothName != null) {
+                            Text(
+                                stringResource(R.string.midi_wired_priority),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val connect = ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT)
+                                val scan = ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN)
+                                if (connect == PackageManager.PERMISSION_GRANTED && scan == PackageManager.PERMISSION_GRANTED) {
+                                    graph.midi.searchBluetooth()
+                                } else {
+                                    bluetoothPermission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.midi_search)) }
+                        midi.found.forEach { device ->
+                            TextButton(
+                                onClick = { graph.midi.connectBluetooth(device.address) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(device.name) }
+                        }
+                        midi.bluetoothName?.let { name ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(name, Modifier.weight(1f))
+                                TextButton(onClick = graph.midi::disconnectBluetooth) { Text(stringResource(R.string.midi_disconnect)) }
+                            }
+                        }
+                    }
+                    SettingCard(stringResource(R.string.google_account)) {
+                        DriveSetupButton()
+                        if (drive.email == null) {
+                            Text(stringResource(R.string.not_connected), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(
+                                onClick = { signIn.launch(graph.drive.signInIntent()) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(stringResource(R.string.drive_connect)) }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(drive.email ?: "", Modifier.weight(1f))
+                                TextButton(onClick = graph.drive::disconnect) { Text(stringResource(R.string.drive_disconnect)) }
+                            }
+                        }
+                    }
+                    SettingCard(stringResource(R.string.backup_title)) {
+                        Text(
+                            stringResource(R.string.backup_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = { createBackupFile.launch("WeddingCue-backup.json") },
+                            enabled = !backupWorking,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.backup_save_tablet)) }
+                        OutlinedButton(
+                            onClick = { runRemote(account = true, restore = false) },
+                            enabled = !backupWorking,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.backup_save_account)) }
+                        OutlinedButton(
+                            onClick = { runRemote(account = false, restore = false) },
+                            enabled = !backupWorking,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.backup_save_drive)) }
+                        OutlinedButton(
+                            onClick = { openBackupFile.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            enabled = !backupWorking,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.backup_restore_tablet)) }
+                        OutlinedButton(
+                            onClick = { confirmAccount = true },
+                            enabled = !backupWorking,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.backup_restore_account)) }
+                        OutlinedButton(
+                            onClick = { confirmDrive = true },
+                            enabled = !backupWorking,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.backup_restore_drive)) }
+                        backupMessage?.let { Text(it) }
+                    }
+                }
             }
-            midi.bluetoothName?.let { name ->
-                Text(name)
-                TextButton(onClick = graph.midi::disconnectBluetooth) { Text(stringResource(R.string.midi_disconnect)) }
-            }
-            Text(stringResource(R.string.storage), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.cache_size) + ": " + formatBytes(cacheBytes))
-            Text(stringResource(R.string.free_space) + ": " + formatBytes(freeBytes))
-            OutlinedButton(onClick = { clearing = true }) { Text(stringResource(R.string.clear_cache)) }
-            Text(stringResource(R.string.google_account), style = MaterialTheme.typography.titleMedium)
-            DriveSetupButton()
-            if (drive.email == null) {
-                Text(stringResource(R.string.not_connected))
-                Button(onClick = { signIn.launch(graph.drive.signInIntent()) }) { Text(stringResource(R.string.drive_connect)) }
-            } else {
-                Text(drive.email ?: "")
-                TextButton(onClick = graph.drive::disconnect) { Text(stringResource(R.string.drive_disconnect)) }
-            }
-            Text(stringResource(R.string.backup_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.backup_body))
-            TextButton(onClick = { createBackupFile.launch("WeddingCue-backup.json") }, enabled = !backupWorking) {
-                Text(stringResource(R.string.backup_save_tablet))
-            }
-            TextButton(onClick = { runRemote(account = true, restore = false) }, enabled = !backupWorking) {
-                Text(stringResource(R.string.backup_save_account))
-            }
-            TextButton(onClick = { runRemote(account = false, restore = false) }, enabled = !backupWorking) {
-                Text(stringResource(R.string.backup_save_drive))
-            }
-            TextButton(onClick = { openBackupFile.launch(arrayOf("application/json", "text/plain", "*/*")) }, enabled = !backupWorking) {
-                Text(stringResource(R.string.backup_restore_tablet))
-            }
-            TextButton(onClick = { confirmAccount = true }, enabled = !backupWorking) {
-                Text(stringResource(R.string.backup_restore_account))
-            }
-            TextButton(onClick = { confirmDrive = true }, enabled = !backupWorking) {
-                Text(stringResource(R.string.backup_restore_drive))
-            }
-            backupMessage?.let { Text(it) }
-            Text(stringResource(R.string.name_label), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.app_name))
-            Text(stringResource(R.string.app_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
         }
     }
     if (confirmAccount || confirmDrive) {
@@ -267,17 +406,95 @@ fun SettingsScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun RowChoice(label: String, selected: Boolean, onClick: () -> Unit) {
-    androidx.compose.foundation.layout.Row(
-        verticalAlignment = Alignment.CenterVertically,
+private fun SettingCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
         modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Text(label)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        })
     }
 }
 
 @Composable
-private fun Row(modifier: Modifier = Modifier, verticalAlignment: Alignment.Vertical, content: @Composable () -> Unit) {
-    androidx.compose.foundation.layout.Row(modifier, verticalAlignment = verticalAlignment) { content() }
+private fun GroupLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp),
+    )
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f).padding(start = 12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun OverlapSetting(label: String, seconds: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        TextButton(onClick = { onChange(seconds - 1) }, enabled = seconds > 0) { Text("−") }
+        Text(stringResource(R.string.overlap_seconds, seconds), style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = { onChange(seconds + 1) }, enabled = seconds < 30) { Text("+") }
+    }
+}
+
+@Composable
+private fun AutoGainSetting(db: Int, onChange: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { onChange(db - 1) }, enabled = db > MixMath.AUTO_GAIN_DB_MIN) { Text("−") }
+        Text(
+            stringResource(R.string.auto_gain_db, db),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.Center,
+        )
+        TextButton(onClick = { onChange(db + 1) }, enabled = db < MixMath.AUTO_GAIN_DB_MAX) { Text("+") }
+    }
+}
+
+@Composable
+private fun DeckColorRow(label: String, selected: Int, onPick: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, modifier = Modifier.width(20.dp))
+        DeckPalette.choices.forEach { argb ->
+            val mark = if (argb == selected) {
+                Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+            } else {
+                Modifier
+            }
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .then(mark)
+                    .padding(3.dp)
+                    .clip(CircleShape)
+                    .background(Color(argb))
+                    .clickable { onPick(argb) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowChoice(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(label)
+    }
 }

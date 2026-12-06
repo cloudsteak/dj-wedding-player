@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import app.weddingcue.engine.MixMath
+import app.weddingcue.model.CrossfaderCurve
+import app.weddingcue.model.DeckPalette
+import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +24,16 @@ data class PersistedSettings(
     val queueAutoMix: Boolean,
     val playlistOverlap: Int,
     val queueOverlap: Int,
+    val autoGainDb: Int = MixMath.DEFAULT_AUTO_GAIN_DB,
+    val smartCue: Boolean = false,
+    val gateCue: Boolean = false,
+    val isolator: Boolean = false,
     val mixer: MixerState,
+    val deckColorA: Int = DeckPalette.DEFAULT_A,
+    val deckColorB: Int = DeckPalette.DEFAULT_B,
+    val ejectLock: Boolean = true,
+    val keyNotation: KeyNotation = KeyNotation.CAMELOT,
+    val crossfaderCurve: CrossfaderCurve = CrossfaderCurve.SLOW_FADE,
 )
 
 class SettingsRepository(context: Context) {
@@ -92,6 +104,51 @@ class SettingsRepository(context: Context) {
         emit()
     }
 
+    fun setAutoGainDb(db: Int) {
+        prefs.edit().putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(db)).apply()
+        emit()
+    }
+
+    fun setSmartCue(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SMART_CUE, enabled).apply()
+        emit()
+    }
+
+    fun setGateCue(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GATE_CUE, enabled).apply()
+        emit()
+    }
+
+    fun setIsolator(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ISOLATOR, enabled).apply()
+        emit()
+    }
+
+    fun setDeckColorA(color: Int) {
+        prefs.edit().putInt(KEY_COLOR_A, color).apply()
+        emit()
+    }
+
+    fun setDeckColorB(color: Int) {
+        prefs.edit().putInt(KEY_COLOR_B, color).apply()
+        emit()
+    }
+
+    fun setEjectLock(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_EJECT_LOCK, enabled).apply()
+        emit()
+    }
+
+    fun setKeyNotation(notation: KeyNotation) {
+        prefs.edit().putString(KEY_NOTATION, notation.name).apply()
+        emit()
+    }
+
+    fun setCrossfaderCurve(curve: CrossfaderCurve) {
+        prefs.edit().putString(KEY_CROSS_CURVE, curve.name).apply()
+        emit()
+    }
+
     fun replace(saved: PersistedSettings) {
         val mixer = saved.mixer
         prefs.edit()
@@ -105,6 +162,15 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_Q_MIX, saved.queueAutoMix)
             .putInt(KEY_PL_OVERLAP, MixMath.clampOverlap(saved.playlistOverlap))
             .putInt(KEY_Q_OVERLAP, MixMath.clampOverlap(saved.queueOverlap))
+            .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(saved.autoGainDb))
+            .putBoolean(KEY_SMART_CUE, saved.smartCue)
+            .putBoolean(KEY_GATE_CUE, saved.gateCue)
+            .putBoolean(KEY_ISOLATOR, saved.isolator)
+            .putInt(KEY_COLOR_A, saved.deckColorA)
+            .putInt(KEY_COLOR_B, saved.deckColorB)
+            .putBoolean(KEY_EJECT_LOCK, saved.ejectLock)
+            .putString(KEY_NOTATION, saved.keyNotation.name)
+            .putString(KEY_CROSS_CURVE, saved.crossfaderCurve.name)
             .putBoolean(KEY_GAIN_AUTO_A, mixer.gainAutoA)
             .putBoolean(KEY_GAIN_AUTO_B, mixer.gainAutoB)
             .putFloat(KEY_GAIN_A, mixer.gainKnobA)
@@ -178,7 +244,18 @@ class SettingsRepository(context: Context) {
             queueAutoMix = prefs.getBoolean(KEY_Q_MIX, false),
             playlistOverlap = MixMath.clampOverlap(prefs.getInt(KEY_PL_OVERLAP, MixMath.DEFAULT_OVERLAP)),
             queueOverlap = MixMath.clampOverlap(prefs.getInt(KEY_Q_OVERLAP, MixMath.DEFAULT_OVERLAP)),
+            autoGainDb = MixMath.clampAutoGainDb(prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)),
+            smartCue = prefs.getBoolean(KEY_SMART_CUE, false),
+            gateCue = prefs.getBoolean(KEY_GATE_CUE, false),
+            isolator = prefs.getBoolean(KEY_ISOLATOR, false),
             mixer = mixer,
+            deckColorA = prefs.getInt(KEY_COLOR_A, DeckPalette.DEFAULT_A),
+            deckColorB = prefs.getInt(KEY_COLOR_B, DeckPalette.DEFAULT_B),
+            ejectLock = prefs.getBoolean(KEY_EJECT_LOCK, true),
+            keyNotation = KeyNotation.fromStored(prefs.getString(KEY_NOTATION, KeyNotation.CAMELOT.name)),
+            crossfaderCurve = CrossfaderCurve.fromStored(
+                prefs.getString(KEY_CROSS_CURVE, CrossfaderCurve.SLOW_FADE.name),
+            ),
         )
     }
 
@@ -202,6 +279,15 @@ class SettingsRepository(context: Context) {
         private const val KEY_Q_MIX = "queue_auto_mix"
         private const val KEY_PL_OVERLAP = "playlist_overlap"
         private const val KEY_Q_OVERLAP = "queue_overlap"
+        private const val KEY_AUTO_GAIN_DB = "auto_gain_db"
+        private const val KEY_SMART_CUE = "smart_cue"
+        private const val KEY_GATE_CUE = "gate_cue"
+        private const val KEY_ISOLATOR = "isolator"
+        private const val KEY_COLOR_A = "deck_color_a"
+        private const val KEY_COLOR_B = "deck_color_b"
+        private const val KEY_EJECT_LOCK = "eject_lock"
+        private const val KEY_NOTATION = "key_notation"
+        private const val KEY_CROSS_CURVE = "crossfader_curve"
         private const val KEY_GAIN_AUTO_A = "gain_auto_a"
         private const val KEY_GAIN_AUTO_B = "gain_auto_b"
         private const val KEY_GAIN_A = "gain_a"

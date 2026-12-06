@@ -176,6 +176,7 @@ class MidiController(
         when (action) {
             is MidiAction.PlayPause -> engine.toggle(action.deck)
             is MidiAction.Cue -> engine.onCue(action.deck, action.slot, delete = action.shift)
+            is MidiAction.TransportCue -> if (action.down) engine.cueDown(action.deck) else engine.cueUp(action.deck)
             is MidiAction.Sync -> engine.sync(action.deck)
             is MidiAction.Seek -> engine.jog(action.deck, action.steps)
             is MidiAction.Eq -> engine.setEq(action.deck, action.band, action.value)

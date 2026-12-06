@@ -8,6 +8,7 @@ import app.weddingcue.model.Waveform
 
 data class DeckUi(
     val id: DeckId,
+    val trackId: String? = null,
     val empty: Boolean,
     val title: String,
     val artist: String,
@@ -18,6 +19,7 @@ data class DeckUi(
     val playing: Boolean,
     val pendingStart: Boolean,
     val cues: List<Long?>,
+    val cueMs: Long,
     val waveform: Waveform?,
     val syncEnabled: Boolean,
 )

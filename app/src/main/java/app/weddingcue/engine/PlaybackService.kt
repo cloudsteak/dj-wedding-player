@@ -119,7 +119,14 @@ class PlaybackService : Service() {
         val aOn = a.playing || a.pendingStart
         val bOn = b.playing || b.pendingStart
         return when {
-            aOn && bOn -> if (snapshot.meterA >= snapshot.meterB) a.title else b.title
+            aOn && bOn -> {
+                val curve = (application as WeddingCueApp).graph.settings.snapshot().crossfaderCurve
+                val aLevel = snapshot.meterA * snapshot.mixer.channelA *
+                    MixMath.crossfadeGain(true, snapshot.mixer.crossfader, curve)
+                val bLevel = snapshot.meterB * snapshot.mixer.channelB *
+                    MixMath.crossfadeGain(false, snapshot.mixer.crossfader, curve)
+                if (aLevel >= bLevel) a.title else b.title
+            }
             aOn -> a.title
             bOn -> b.title
             else -> ""

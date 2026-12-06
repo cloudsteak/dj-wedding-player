@@ -1,10 +1,13 @@
 package app.weddingcue
 
 import app.weddingcue.engine.AutoplayPlanner
+import app.weddingcue.engine.CuePoints
+import app.weddingcue.engine.EqCurve
 import app.weddingcue.engine.MixMath
 import app.weddingcue.engine.SyncMath
 import app.weddingcue.midi.Flx2Decoder
 import app.weddingcue.midi.MidiAction
+import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.EqBand
 import org.junit.Assert.assertEquals
@@ -35,13 +38,17 @@ class PlaybackRulesTest {
     }
 
     @Test
-    fun crossfaderIsOneFixedLinearLaw() {
-        assertEquals(1f, MixMath.crossfadeGain(deckA = true, position = 0f), 0.001f)
-        assertEquals(0f, MixMath.crossfadeGain(deckA = false, position = 0f), 0.001f)
-        assertEquals(0.5f, MixMath.crossfadeGain(deckA = true, position = 0.5f), 0.001f)
-        assertEquals(0.5f, MixMath.crossfadeGain(deckA = false, position = 0.5f), 0.001f)
-        assertEquals(0f, MixMath.crossfadeGain(deckA = true, position = 1f), 0.001f)
-        assertEquals(1f, MixMath.crossfadeGain(deckA = false, position = 1f), 0.001f)
+    fun crossfaderKeepsBothDecksFullInTheMiddle() {
+        for (curve in CrossfaderCurve.entries) {
+            assertEquals(1f, MixMath.crossfadeGain(true, 0f, curve), 0.001f)
+            assertEquals(0f, MixMath.crossfadeGain(false, 0f, curve), 0.001f)
+            assertEquals(1f, MixMath.crossfadeGain(true, 0.5f, curve), 0.001f)
+            assertEquals(1f, MixMath.crossfadeGain(false, 0.5f, curve), 0.001f)
+            assertEquals(0f, MixMath.crossfadeGain(true, 1f, curve), 0.001f)
+            assertEquals(1f, MixMath.crossfadeGain(false, 1f, curve), 0.001f)
+        }
+        assertEquals(CrossfaderCurve.SLOW_FADE, CrossfaderCurve.fromStored(null))
+        assertEquals(CrossfaderCurve.FAST_CUT, CrossfaderCurve.fromStored("FAST_CUT"))
     }
 
     @Test
@@ -149,6 +156,29 @@ class PlaybackRulesTest {
             listOf(MidiAction.Cue(DeckId.A, 0, shift = true)),
             decoder.decode(0x97, 0x00, 0x7F),
         )
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.A, down = true)), decoder.decode(0x90, 0x0C, 0x7F))
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.B, down = true)), decoder.decode(0x91, 0x0C, 0x7F))
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.A, down = false)), decoder.decode(0x80, 0x0C, 0x00))
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.B, down = false)), decoder.decode(0x91, 0x0C, 0x00))
+    }
+
+    @Test
+    fun transportCuePress() {
+        assertEquals(CuePoints.Press.ReturnAndPause, CuePoints.onPress(playing = true))
+        assertEquals(CuePoints.Press.Set, CuePoints.onPress(playing = false))
+        assertFalse(CuePoints.storesOnShortRelease(positionMs = 40, cueMs = 0))
+        assertTrue(CuePoints.storesOnShortRelease(positionMs = 10_000, cueMs = 0))
+        assertTrue(CuePoints.HOLD_MS <= 250L)
+    }
+
+    @Test
+    fun eqRangeIsPlusSixAndIsolatorReachesSilence() {
+        assertEquals(0f, EqCurve.db(0f), 0.001f)
+        assertEquals(6f, EqCurve.db(1f), 0.001f)
+        assertEquals(-26f, EqCurve.db(-1f), 0.001f)
+        assertEquals(1f, EqCurve.isolatorGain(0f), 0.001f)
+        assertEquals(0f, EqCurve.isolatorGain(-1f), 0.001f)
+        assertTrue(EqCurve.isolatorGain(1f) > 1.9f)
     }
 
     @Test
@@ -175,6 +205,9 @@ class PlaybackRulesTest {
         assertTrue(quiet > hot)
         assertTrue(quiet in 0.25f..4f)
         assertTrue(hot in 0.25f..4f)
+        assertTrue(MixMath.autoGainLinear(0.2f, -6) > MixMath.autoGainLinear(0.2f, -12))
+        assertEquals(0, MixMath.clampAutoGainDb(4))
+        assertEquals(-12, MixMath.clampAutoGainDb(-20))
     }
 
     @Test

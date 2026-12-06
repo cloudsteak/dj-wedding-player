@@ -28,6 +28,7 @@ data class TrackEntity(
     val firstBeatMs: Long?,
     val rms: Float?,
     val analysisState: String,
+    val musicalKey: String? = null,
 )
 
 @Entity(
@@ -92,4 +93,12 @@ data class ResolvedEntry(
     val durationMs: Long,
     val playUri: String?,
     val available: Boolean,
+    val bpm: Float? = null,
+    val musicalKey: String? = null,
+)
+
+data class TrackFacts(
+    val id: String,
+    val bpm: Float?,
+    val musicalKey: String?,
 )
