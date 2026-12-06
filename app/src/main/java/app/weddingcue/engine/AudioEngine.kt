@@ -116,6 +116,14 @@ class AudioEngine(
             applyDeckEq(DeckId.B)
             applyVolumes()
         }
+        deckA.onPlayingChanged = {
+            ensureTick()
+            publish()
+        }
+        deckB.onPlayingChanged = {
+            ensureTick()
+            publish()
+        }
         deckA.attachSession(deckA.player.audioSessionId)
         deckB.attachSession(deckB.player.audioSessionId)
         val isolator = settings.snapshot().isolator
@@ -473,6 +481,8 @@ class AudioEngine(
         deck.userUnplayed = false
         if (!deck.player.isPlaying) {
             requestFocus()
+            deck.pendingStart = true
+            deck.player.playWhenReady = true
             deck.player.play()
             ensureTick()
         }
@@ -674,8 +684,8 @@ class AudioEngine(
         val uri = item.playUri ?: return
         if (!byUser) noteAutomaticLoad(item)
         val deck = deck(deckId)
-        deck.cancelPending()
-        deck.acceptEnd = false
+        cancelCueHold(deckId)
+        deck.resetMedia()
         deck.trackId = item.trackId
         deck.title = item.title
         deck.artist = item.artist
@@ -685,11 +695,11 @@ class AudioEngine(
         deck.firstBeatMs = null
         deck.rms = 0f
         deck.autoGainLinear = 1f
-        deck.waveform = loadWaveform(item.trackId)
+        deck.waveform = null
         deck.cues = List(MixMath.MAX_CUES) { null }
         deck.cueMs = 0L
-        deck.cuePreview = false
-        cancelCueHold(deckId)
+        publish()
+        deck.waveform = loadWaveform(item.trackId)
         deck.player.setMediaItem(MediaItem.fromUri(uri))
         deck.player.prepare()
         deck.player.seekTo(0)
@@ -758,7 +768,8 @@ class AudioEngine(
             )
             armStart(deck, delay)
         } else {
-            deck.pendingStart = false
+            deck.pendingStart = !deck.player.isPlaying
+            deck.player.playWhenReady = true
             deck.player.play()
         }
         ensureTick()
@@ -768,6 +779,8 @@ class AudioEngine(
     private fun armStart(deck: DeckPlayer, delayMs: Long) {
         deck.acceptEnd = true
         deck.schedule(delayMs) {
+            deck.pendingStart = !deck.player.isPlaying
+            deck.player.playWhenReady = true
             deck.player.play()
             ensureTick()
             publish()
@@ -798,6 +811,8 @@ class AudioEngine(
             val incoming = deck(mix.to)
             if (!incoming.player.isPlaying && !incoming.pendingStart) {
                 incoming.acceptEnd = true
+                incoming.pendingStart = true
+                incoming.player.playWhenReady = true
                 incoming.player.play()
             }
             program = mix.to
@@ -1096,6 +1111,7 @@ class AudioEngine(
         val other = deck(deck.id.other())
         return DeckUi(
             id = deck.id,
+            trackId = deck.trackId,
             empty = deck.trackId == null,
             title = deck.title,
             artist = deck.artist,
@@ -1160,6 +1176,7 @@ class AudioEngine(
         val mixer = MixerState()
         val empty = DeckUi(
             id = DeckId.A,
+            trackId = null,
             empty = true,
             title = "",
             artist = "",

@@ -26,6 +26,7 @@ internal class DeckPlayer(
     private val onError: () -> Unit,
 ) {
     var onSession: ((Int) -> Unit)? = null
+    var onPlayingChanged: (() -> Unit)? = null
     private val tone = DeckEqualizer()
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setRenderersFactory(object : DefaultRenderersFactory(context) {
@@ -67,6 +68,7 @@ internal class DeckPlayer(
     var userUnplayed: Boolean = false
     var pendingStart: Boolean = false
     var acceptEnd: Boolean = false
+    var mediaReady: Boolean = false
 
     private var enhancer: LoudnessEnhancer? = null
     private var sessionId: Int = 0
@@ -77,15 +79,28 @@ internal class DeckPlayer(
     init {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) {
+                    mediaReady = true
+                }
                 if (playbackState == Player.STATE_ENDED && acceptEnd) {
                     acceptEnd = false
+                    pendingStart = false
                     onEnded()
                 }
+                if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
+                    handler.post { onPlayingChanged?.invoke() }
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) pendingStart = false
+                handler.post { onPlayingChanged?.invoke() }
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 acceptEnd = false
                 pendingStart = false
+                mediaReady = false
                 onError()
             }
 
@@ -99,7 +114,17 @@ internal class DeckPlayer(
 
     fun duration(): Long {
         val live = player.duration
-        return if (live > 0) live else storedDuration.coerceAtLeast(0L)
+        return if (mediaReady && live > 0) live else storedDuration.coerceAtLeast(0L)
+    }
+
+    fun resetMedia() {
+        cancelPending()
+        acceptEnd = false
+        mediaReady = false
+        cuePreview = false
+        player.stop()
+        player.clearMediaItems()
+        player.playWhenReady = false
     }
 
     fun remaining(): Long = (duration() - position()).coerceAtLeast(0L)

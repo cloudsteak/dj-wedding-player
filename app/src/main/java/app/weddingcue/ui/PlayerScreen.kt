@@ -74,6 +74,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -532,32 +533,36 @@ private fun DeckPane(
                 onValueChange = { engine.seekFraction(deck.id, it) },
                 enabled = !deck.empty,
             )
-            WaveformView(
-                waveform = deck.waveform,
-                positionMs = deck.positionMs,
-                durationMs = deck.durationMs,
-                cues = deck.cues,
-                cueMs = if (deck.empty) null else deck.cueMs,
-                firstBeatMs = deck.firstBeatMs,
-                bpm = deck.bpm,
-                onSeek = { engine.seekFraction(deck.id, it) },
-                modifier = Modifier.fillMaxWidth().height(36.dp),
-            )
+            key(deck.trackId) {
+                WaveformView(
+                    waveform = deck.waveform,
+                    positionMs = deck.positionMs,
+                    durationMs = deck.durationMs,
+                    cues = deck.cues,
+                    cueMs = if (deck.empty) null else deck.cueMs,
+                    firstBeatMs = deck.firstBeatMs,
+                    bpm = deck.bpm,
+                    onSeek = { engine.seekFraction(deck.id, it) },
+                    modifier = Modifier.fillMaxWidth().height(36.dp),
+                )
+            }
         } else {
-            WaveformView(
-                waveform = deck.waveform,
-                positionMs = deck.positionMs,
-                durationMs = deck.durationMs,
-                cues = deck.cues,
-                cueMs = if (deck.empty) null else deck.cueMs,
-                firstBeatMs = deck.firstBeatMs,
-                bpm = deck.bpm,
-                onSeek = { engine.seekFraction(deck.id, it) },
-                vertical = true,
-                windowMs = waveformWindowMs,
-                onWindowMs = onWaveformWindowMs,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            )
+            key(deck.trackId) {
+                WaveformView(
+                    waveform = deck.waveform,
+                    positionMs = deck.positionMs,
+                    durationMs = deck.durationMs,
+                    cues = deck.cues,
+                    cueMs = if (deck.empty) null else deck.cueMs,
+                    firstBeatMs = deck.firstBeatMs,
+                    bpm = deck.bpm,
+                    onSeek = { engine.seekFraction(deck.id, it) },
+                    vertical = true,
+                    windowMs = waveformWindowMs,
+                    onWindowMs = onWaveformWindowMs,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+            }
         }
     }
 }
