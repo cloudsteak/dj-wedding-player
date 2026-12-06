@@ -72,7 +72,7 @@ fun QueueScreen(
                                 onRemove = { scope.launch { graph.lists.removeQueue(entry.entryId) } },
                             ) {
                                 if (entry.available) {
-                                    LoadButtons(targetDeck) { deck ->
+                                    LoadButtons { deck ->
                                         graph.engine.rememberLoad(LoadPlace.Queue(entry.entryId))
                                         graph.engine.loadTrack(deck, entry.trackId)
                                         onLoaded()

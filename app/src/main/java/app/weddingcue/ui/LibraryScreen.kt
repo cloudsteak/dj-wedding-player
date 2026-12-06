@@ -500,7 +500,7 @@ private fun ColumnScope.DrivePane(
                 }
                 val only = chosen.singleOrNull()
                 if (only != null && only.downloaded) {
-                    LoadButtons(targetDeck) { onLoad(LibraryRepository.driveId(only.id), it) }
+                    LoadButtons { onLoad(LibraryRepository.driveId(only.id), it) }
                 }
             }
             if (drive.pendingDownloads > 0) {
@@ -618,7 +618,7 @@ private fun TrackRow(
         ).joinToString(" · ")
         Text(meta, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row {
-            if (showLoad) LoadButtons(targetDeck) { onLoad(track, it) }
+            if (showLoad) LoadButtons { onLoad(track, it) }
             TextButton(onClick = { onPlaylist(track) }) { Text(stringResource(R.string.to_playlist)) }
             TextButton(onClick = { onQueue(track) }) { Text(stringResource(R.string.to_queue)) }
             if (onDelete != null) TextButton(onClick = { onDelete(track) }) { Text(stringResource(R.string.delete)) }

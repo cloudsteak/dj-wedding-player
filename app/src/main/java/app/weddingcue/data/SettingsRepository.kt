@@ -5,6 +5,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import app.weddingcue.engine.MixMath
 import app.weddingcue.model.DeckPalette
+import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,8 @@ data class PersistedSettings(
     val mixer: MixerState,
     val deckColorA: Int = DeckPalette.DEFAULT_A,
     val deckColorB: Int = DeckPalette.DEFAULT_B,
+    val ejectLock: Boolean = true,
+    val keyNotation: KeyNotation = KeyNotation.CAMELOT,
 )
 
 class SettingsRepository(context: Context) {
@@ -129,6 +132,16 @@ class SettingsRepository(context: Context) {
         emit()
     }
 
+    fun setEjectLock(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_EJECT_LOCK, enabled).apply()
+        emit()
+    }
+
+    fun setKeyNotation(notation: KeyNotation) {
+        prefs.edit().putString(KEY_NOTATION, notation.name).apply()
+        emit()
+    }
+
     fun replace(saved: PersistedSettings) {
         val mixer = saved.mixer
         prefs.edit()
@@ -148,6 +161,8 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_ISOLATOR, saved.isolator)
             .putInt(KEY_COLOR_A, saved.deckColorA)
             .putInt(KEY_COLOR_B, saved.deckColorB)
+            .putBoolean(KEY_EJECT_LOCK, saved.ejectLock)
+            .putString(KEY_NOTATION, saved.keyNotation.name)
             .putBoolean(KEY_GAIN_AUTO_A, mixer.gainAutoA)
             .putBoolean(KEY_GAIN_AUTO_B, mixer.gainAutoB)
             .putFloat(KEY_GAIN_A, mixer.gainKnobA)
@@ -228,6 +243,8 @@ class SettingsRepository(context: Context) {
             mixer = mixer,
             deckColorA = prefs.getInt(KEY_COLOR_A, DeckPalette.DEFAULT_A),
             deckColorB = prefs.getInt(KEY_COLOR_B, DeckPalette.DEFAULT_B),
+            ejectLock = prefs.getBoolean(KEY_EJECT_LOCK, true),
+            keyNotation = KeyNotation.fromStored(prefs.getString(KEY_NOTATION, KeyNotation.CAMELOT.name)),
         )
     }
 
@@ -257,6 +274,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_ISOLATOR = "isolator"
         private const val KEY_COLOR_A = "deck_color_a"
         private const val KEY_COLOR_B = "deck_color_b"
+        private const val KEY_EJECT_LOCK = "eject_lock"
+        private const val KEY_NOTATION = "key_notation"
         private const val KEY_GAIN_AUTO_A = "gain_auto_a"
         private const val KEY_GAIN_AUTO_B = "gain_auto_b"
         private const val KEY_GAIN_A = "gain_a"

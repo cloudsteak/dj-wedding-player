@@ -49,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.weddingcue.model.DeckPalette
+import app.weddingcue.model.KeyNotation
 import androidx.core.content.ContextCompat
 import app.weddingcue.BuildConfig
 import app.weddingcue.engine.MixMath
@@ -168,6 +169,18 @@ fun SettingsScreen(onBack: () -> Unit) {
                         )
                         DeckColorRow("A", settings.deckColorA, graph.settings::setDeckColorA)
                         DeckColorRow("B", settings.deckColorB, graph.settings::setDeckColorB)
+                        GroupLabel(stringResource(R.string.key_notation))
+                        Text(
+                            stringResource(R.string.key_notation_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        RowChoice(stringResource(R.string.key_classic), settings.keyNotation == KeyNotation.CLASSIC) {
+                            graph.settings.setKeyNotation(KeyNotation.CLASSIC)
+                        }
+                        RowChoice(stringResource(R.string.key_camelot), settings.keyNotation == KeyNotation.CAMELOT) {
+                            graph.settings.setKeyNotation(KeyNotation.CAMELOT)
+                        }
                         SwitchRow(stringResource(R.string.keep_awake), settings.keepAwake, graph.settings::setKeepAwake)
                     }
                     SettingCard(stringResource(R.string.overlap_time)) {
@@ -188,6 +201,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                     SettingCard(stringResource(R.string.gate_cue)) {
                         Text(stringResource(R.string.gate_cue_body))
                         SwitchRow(stringResource(R.string.gate_cue), settings.gateCue, graph.settings::setGateCue)
+                    }
+                    SettingCard(stringResource(R.string.eject_lock)) {
+                        Text(stringResource(R.string.eject_lock_body))
+                        SwitchRow(stringResource(R.string.eject_lock), settings.ejectLock, graph.settings::setEjectLock)
                     }
                     SettingCard(stringResource(R.string.storage)) {
                         Text(stringResource(R.string.cache_size) + ": " + formatBytes(cacheBytes))

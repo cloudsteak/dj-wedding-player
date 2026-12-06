@@ -265,6 +265,10 @@ class AudioEngine(
     }
 
     fun loadTrack(deckId: DeckId, trackId: String) {
+        if (settings.snapshot().ejectLock) {
+            val target = deck(deckId)
+            if (target.player.isPlaying || target.pendingStart) return
+        }
         scope.launch {
             val track = library.track(trackId) ?: return@launch
             val uri = library.resolve(trackId, track.playUri)

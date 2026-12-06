@@ -10,6 +10,7 @@ import app.weddingcue.data.PlaylistBackup
 import app.weddingcue.data.PlaylistEntity
 import app.weddingcue.data.PlaylistEntryEntity
 import app.weddingcue.data.QueueEntryEntity
+import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import org.junit.Assert.assertEquals
@@ -38,6 +39,8 @@ class BackupCodecTest {
                 mixer = MixerState(gainAutoA = false, gainKnobA = 0.25f, master = 0.4f),
                 deckColorA = 0xFF112233.toInt(),
                 deckColorB = 0xFF445566.toInt(),
+                ejectLock = true,
+                keyNotation = KeyNotation.CAMELOT,
             ),
             folders = listOf(FolderEntity("content://folder", "Wedding")),
             cues = listOf(CueEntity("tablet:song", 2, 15_000L)),
@@ -89,6 +92,8 @@ class BackupCodecTest {
         assertEquals(true, restored.settings.isolator)
         assertEquals(0xFF112233.toInt(), restored.settings.deckColorA)
         assertEquals(0xFF445566.toInt(), restored.settings.deckColorB)
+        assertEquals(true, restored.settings.ejectLock)
+        assertEquals(KeyNotation.CAMELOT, restored.settings.keyNotation)
         assertEquals(0.25f, restored.settings.mixer.gainKnobA, 0.001f)
         assertEquals(0.4f, restored.settings.mixer.master, 0.001f)
         assertEquals("Wedding", restored.folders.single().name)

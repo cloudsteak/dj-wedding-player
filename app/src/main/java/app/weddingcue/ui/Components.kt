@@ -425,20 +425,31 @@ fun listRowColor(index: Int, focused: Boolean = false): Color {
 }
 
 @Composable
-fun LoadButtons(targetDeck: DeckId?, onLoad: (DeckId) -> Unit) {
-    val settings by LocalGraph.current.settings.state.collectAsState()
-    val first = targetDeck ?: DeckId.A
-    val second = if (first == DeckId.A) DeckId.B else DeckId.A
-    DeckLoadButton(first, settings.deckColorA, settings.deckColorB, onLoad)
-    DeckLoadButton(second, settings.deckColorA, settings.deckColorB, onLoad)
+fun LoadButtons(onLoad: (DeckId) -> Unit) {
+    val graph = LocalGraph.current
+    val settings by graph.settings.state.collectAsState()
+    val ui by graph.engine.ui.collectAsState()
+    val lock = settings.ejectLock
+    DeckLoadButton(
+        DeckId.A,
+        settings.deckColorA,
+        enabled = !lock || (!ui.deckA.playing && !ui.deckA.pendingStart),
+        onLoad = onLoad,
+    )
+    DeckLoadButton(
+        DeckId.B,
+        settings.deckColorB,
+        enabled = !lock || (!ui.deckB.playing && !ui.deckB.pendingStart),
+        onLoad = onLoad,
+    )
 }
 
 @Composable
-private fun DeckLoadButton(deck: DeckId, colorA: Int, colorB: Int, onLoad: (DeckId) -> Unit) {
-    val argb = if (deck == DeckId.A) colorA else colorB
-    val color = Color(argb)
+private fun DeckLoadButton(deck: DeckId, colorArgb: Int, enabled: Boolean, onLoad: (DeckId) -> Unit) {
+    val color = Color(colorArgb)
     Button(
         onClick = { onLoad(deck) },
+        enabled = enabled,
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = deckInk(color)),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
     ) {

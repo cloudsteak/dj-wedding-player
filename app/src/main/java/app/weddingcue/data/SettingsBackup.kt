@@ -6,6 +6,7 @@ import app.weddingcue.audio.OutputRouter
 import app.weddingcue.engine.AudioEngine
 import app.weddingcue.engine.MixMath
 import app.weddingcue.model.DeckPalette
+import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import app.weddingcue.security.BoundedRead
@@ -138,6 +139,8 @@ object BackupCodec {
             .put("isolator", settings.isolator)
             .put("deckColorA", settings.deckColorA)
             .put("deckColorB", settings.deckColorB)
+            .put("ejectLock", settings.ejectLock)
+            .put("keyNotation", settings.keyNotation.name)
             .put(
                 "mixer",
                 JSONObject()
@@ -177,6 +180,8 @@ object BackupCodec {
             isolator = json.optBoolean("isolator", false),
             deckColorA = json.optInt("deckColorA", DeckPalette.DEFAULT_A),
             deckColorB = json.optInt("deckColorB", DeckPalette.DEFAULT_B),
+            ejectLock = json.optBoolean("ejectLock", true),
+            keyNotation = KeyNotation.fromStored(json.optString("keyNotation", KeyNotation.CAMELOT.name)),
             mixer = MixerState(
                 gainAutoA = mixer.optBoolean("gainAutoA", true),
                 gainAutoB = mixer.optBoolean("gainAutoB", true),

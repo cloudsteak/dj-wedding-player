@@ -199,7 +199,7 @@ private fun PlaylistDetail(
                             onRemove = { scope.launch { graph.lists.removeEntry(entry.entryId) } },
                         ) {
                             if (entry.available) {
-                                LoadButtons(targetDeck) { deck ->
+                                LoadButtons { deck ->
                                     graph.engine.rememberLoad(LoadPlace.Playlist(id, entry.entryId))
                                     graph.engine.loadTrack(deck, entry.trackId)
                                     onLoaded()
@@ -252,6 +252,7 @@ fun EntryRow(
     var dragY by remember { mutableFloatStateOf(0f) }
     var rowHeight by remember { mutableFloatStateOf(1f) }
     var confirmRemove by remember { mutableStateOf(false) }
+    val settings by LocalGraph.current.settings.state.collectAsState()
     Row(
         Modifier
             .fillMaxWidth()
@@ -276,7 +277,7 @@ fun EntryRow(
             overflow = TextOverflow.Ellipsis,
         )
         entry.musicalKey?.let { keyName ->
-            Text(keyName, modifier = Modifier.padding(end = 8.dp), maxLines = 1)
+            Text(settings.keyNotation.format(keyName), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
         }
         entry.bpm?.let { bpm ->
             Text(

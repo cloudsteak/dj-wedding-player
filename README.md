@@ -78,9 +78,9 @@ The app opens on the player. There is no intro.
 
 1. **Player.** Deck A, the mixer, and deck B. This screen does not scroll.
 2. **Library.** Songs on the tablet, songs in Google Drive, and songs already downloaded from Drive.
-3. **Playlists.** Named lists of songs. Drag the handle to reorder them. Key and BPM sit beside the title. A song already in the list asks before it is added again. A and B load with the deck colors, and the screen returns to the player. Remove is an icon and asks first.
+3. **Playlists.** Named lists of songs. Drag the handle to reorder them. Key and BPM sit beside the title. A song already in the list asks before it is added again. A is always the first load button, then B. They use the deck colors, and the screen returns to the player. Key beside the title is Classic (C, Am) or Camelot (1A, 1B), and starts as Camelot. Remove is an icon and asks first.
 4. **Queue.** One list you build for the next run of songs. Drag the handle to reorder. Key and BPM sit beside the title. Loading a song returns to the player. Remove asks first. Adding songs takes a copy. Changing the playlist later does not change the queue.
-5. **Settings.** Language, theme, deck colors, screen awake, sound output, controller, storage, and the Google account.
+5. **Settings.** Language, theme, deck colors, key notation, eject lock, screen awake, sound output, controller, storage, and the Google account.
 
 The other screens show a bar at the bottom with the titles on deck A and deck B. Tap that bar to go back to the player. Moving between screens does not stop the music.
 
@@ -105,6 +105,8 @@ Auto mix starts turned off. The overlap number is still kept.
 You cannot start an empty playlist or an empty queue. The button stays off, and the screen says so. A missing file stays in the list and is skipped. The last song ends and stays loaded. Nothing repeats.
 
 If nothing is playing, start puts the first playable song on deck A and plays it. If something is already playing, start only changes the mode. The current song finishes, then the next waiting song begins.
+
+**Eject lock** starts turned on. When it is on, a playing deck will not take a new song. Stop that deck first. A playlist or a queue still loads its next song by itself.
 
 ## The mixer, cues, and sync
 
@@ -146,7 +148,7 @@ The first launch follows the tablet language when that language is Hungarian or 
 
 Song titles, artist names, and file names are never translated. If a file has no tags, the file name is the title and the artist is empty.
 
-The app remembers the language, the theme, the screen-awake switch, the last sound output, the playlists, the queue, the auto mix and overlap values, auto sync, smart cue, gate cue, isolator, the deck colors, the mixer positions, the cue points, the beat data, the downloaded files, and the library folders. It remembers the Google account until you disconnect it.
+The app remembers the language, the theme, the screen-awake switch, the last sound output, the playlists, the queue, the auto mix and overlap values, auto sync, smart cue, gate cue, isolator, eject lock, key notation, the deck colors, the mixer positions, the cue points, the beat data, the downloaded files, and the library folders. It remembers the Google account until you disconnect it.
 
 It does not remember which mode you were in, or which songs were loaded on the decks, after the app is fully closed. A new start is Manual, with empty decks.
 
@@ -349,7 +351,7 @@ A playlist or queue row whose file is gone stays in place and shows that it is u
 
 ### Backup and restore
 
-In **Settings**, under **Backup**, you can save every setting and bring it back. The backup includes the language, theme, keep awake, audio output, mixer, auto mix, overlap, auto sync, smart cue, gate cue, isolator, deck colors, playlists, queue, cue points, beat data, and library folders. It does not copy the music files.
+In **Settings**, under **Backup**, you can save every setting and bring it back. The backup includes the language, theme, keep awake, audio output, mixer, auto mix, overlap, auto sync, smart cue, gate cue, isolator, eject lock, key notation, deck colors, playlists, queue, cue points, beat data, and library folders. It does not copy the music files.
 
 There are three places:
 
