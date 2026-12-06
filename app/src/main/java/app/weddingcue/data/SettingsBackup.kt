@@ -5,6 +5,7 @@ import android.net.Uri
 import app.weddingcue.audio.OutputRouter
 import app.weddingcue.engine.AudioEngine
 import app.weddingcue.engine.MixMath
+import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import app.weddingcue.security.BoundedRead
@@ -19,6 +20,7 @@ data class AnalysisBackup(
     val firstBeatMs: Long?,
     val rms: Float?,
     val state: String,
+    val musicalKey: String? = null,
 )
 
 data class PlaylistBackup(
@@ -59,7 +61,8 @@ object BackupCodec {
                         .put("bpm", it.bpm ?: JSONObject.NULL)
                         .put("firstBeatMs", it.firstBeatMs ?: JSONObject.NULL)
                         .put("rms", it.rms ?: JSONObject.NULL)
-                        .put("state", it.state),
+                        .put("state", it.state)
+                        .put("musicalKey", it.musicalKey ?: JSONObject.NULL),
                 )
             }
         })
@@ -97,6 +100,7 @@ object BackupCodec {
                 firstBeatMs = it.optLongOrNull("firstBeatMs"),
                 rms = it.optFloat("rms"),
                 state = it.optString("state", "ready"),
+                musicalKey = if (it.has("musicalKey") && !it.isNull("musicalKey")) it.getString("musicalKey") else null,
             )
         }
         val playlists = root.getJSONArray("playlists").objects().map { playlist ->
@@ -131,6 +135,9 @@ object BackupCodec {
             .put("autoGainDb", settings.autoGainDb)
             .put("smartCue", settings.smartCue)
             .put("gateCue", settings.gateCue)
+            .put("isolator", settings.isolator)
+            .put("deckColorA", settings.deckColorA)
+            .put("deckColorB", settings.deckColorB)
             .put(
                 "mixer",
                 JSONObject()
@@ -167,6 +174,9 @@ object BackupCodec {
             autoGainDb = MixMath.clampAutoGainDb(json.optInt("autoGainDb", MixMath.DEFAULT_AUTO_GAIN_DB)),
             smartCue = json.optBoolean("smartCue", false),
             gateCue = json.optBoolean("gateCue", false),
+            isolator = json.optBoolean("isolator", false),
+            deckColorA = json.optInt("deckColorA", DeckPalette.DEFAULT_A),
+            deckColorB = json.optInt("deckColorB", DeckPalette.DEFAULT_B),
             mixer = MixerState(
                 gainAutoA = mixer.optBoolean("gainAutoA", true),
                 gainAutoB = mixer.optBoolean("gainAutoB", true),
@@ -345,6 +355,7 @@ class SettingsBackup(
                         firstBeatMs = item.firstBeatMs,
                         rms = item.rms,
                         analysisState = item.state,
+                        musicalKey = item.musicalKey,
                     ),
                 )
             } else {
@@ -356,6 +367,7 @@ class SettingsBackup(
                     state = item.state,
                     readable = existing.readable,
                     durationMs = existing.durationMs,
+                    musicalKey = item.musicalKey,
                 )
             }
         }

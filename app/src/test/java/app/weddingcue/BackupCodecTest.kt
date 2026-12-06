@@ -34,11 +34,14 @@ class BackupCodecTest {
                 autoGainDb = -4,
                 smartCue = true,
                 gateCue = true,
+                isolator = true,
                 mixer = MixerState(gainAutoA = false, gainKnobA = 0.25f, master = 0.4f),
+                deckColorA = 0xFF112233.toInt(),
+                deckColorB = 0xFF445566.toInt(),
             ),
             folders = listOf(FolderEntity("content://folder", "Wedding")),
             cues = listOf(CueEntity("tablet:song", 2, 15_000L)),
-            analysis = listOf(AnalysisBackup("tablet:song", 120f, 40L, 0.2f, "ready")),
+            analysis = listOf(AnalysisBackup("tablet:song", 120f, 40L, 0.2f, "ready", "Am")),
             playlists = listOf(
                 PlaylistBackup(
                     PlaylistEntity("list-1", "Arrival", 10L),
@@ -83,11 +86,15 @@ class BackupCodecTest {
         assertEquals(-4, restored.settings.autoGainDb)
         assertEquals(true, restored.settings.smartCue)
         assertEquals(true, restored.settings.gateCue)
+        assertEquals(true, restored.settings.isolator)
+        assertEquals(0xFF112233.toInt(), restored.settings.deckColorA)
+        assertEquals(0xFF445566.toInt(), restored.settings.deckColorB)
         assertEquals(0.25f, restored.settings.mixer.gainKnobA, 0.001f)
         assertEquals(0.4f, restored.settings.mixer.master, 0.001f)
         assertEquals("Wedding", restored.folders.single().name)
         assertEquals(15_000L, restored.cues.single().positionMs)
         assertEquals(120f, restored.analysis.single().bpm!!, 0.001f)
+        assertEquals("Am", restored.analysis.single().musicalKey)
         assertEquals("Arrival", restored.playlists.single().playlist.name)
         assertNull(restored.playlists.single().entries.single().playUri)
         assertEquals("queue.wav", restored.queue.single().fileName)

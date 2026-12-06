@@ -27,6 +27,15 @@ internal class DeckEqualizer : BaseAudioProcessor() {
     @Volatile private var low = Biquad.FLAT
     @Volatile private var mid = Biquad.FLAT
     @Volatile private var high = Biquad.FLAT
+    @Volatile private var isolator = false
+    @Volatile private var clearState = false
+    @Volatile private var lowGain = 1f
+    @Volatile private var midGain = 1f
+    @Volatile private var highGain = 1f
+    @Volatile private var lowSplitLp = Biquad.FLAT
+    @Volatile private var lowSplitHp = Biquad.FLAT
+    @Volatile private var highSplitLp = Biquad.FLAT
+    @Volatile private var highSplitHp = Biquad.FLAT
 
     private var channels = 0
     private var encoding = C.ENCODING_INVALID
@@ -39,6 +48,12 @@ internal class DeckEqualizer : BaseAudioProcessor() {
         publish()
     }
 
+    fun setIsolator(enabled: Boolean) {
+        if (isolator == enabled) return
+        isolator = enabled
+        clearState = true
+    }
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val handled = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ||
             inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
@@ -48,7 +63,7 @@ internal class DeckEqualizer : BaseAudioProcessor() {
         rate = inputAudioFormat.sampleRate
         channels = inputAudioFormat.channelCount
         encoding = inputAudioFormat.encoding
-        state = FloatArray(channels * 12)
+        state = FloatArray(channels * STATE_PER_CHANNEL)
         publish()
         return inputAudioFormat
     }
@@ -66,27 +81,53 @@ internal class DeckEqualizer : BaseAudioProcessor() {
     override fun queueInput(inputBuffer: ByteBuffer) {
         val channelCount = channels
         if (channelCount <= 0 || !inputBuffer.hasRemaining()) return
+        val split = isolator
         val lowBand = low
         val midBand = mid
         val highBand = high
+        val bassLp = lowSplitLp
+        val bassHp = lowSplitHp
+        val midLp = highSplitLp
+        val trebleHp = highSplitHp
+        val bassGain = lowGain
+        val middleGain = midGain
+        val trebleGain = highGain
         val frameBytes = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
         val frames = inputBuffer.remaining() / (frameBytes * channelCount)
-        if (frames <= 0) return
+        if (frames <= 0) {
+            inputBuffer.position(inputBuffer.limit())
+            return
+        }
+        if (clearState) {
+            state.fill(0f)
+            clearState = false
+        }
         val output = replaceOutputBuffer(frames * frameBytes * channelCount)
         val delays = state
         repeat(frames) {
             for (channel in 0 until channelCount) {
-                val origin = channel * 12
+                val origin = channel * STATE_PER_CHANNEL
                 val sample = if (encoding == C.ENCODING_PCM_FLOAT) {
                     inputBuffer.float
                 } else {
                     inputBuffer.short / 32768f
                 }
-                val shaped = highBand.process(
-                    midBand.process(lowBand.process(sample, delays, origin), delays, origin + 4),
-                    delays,
-                    origin + 8,
-                )
+                val shaped = if (split) {
+                    // Each band is its own filter. Subtracting the bass from the
+                    // original left the bass inside Mid, so Low only moved when
+                    // Mid was turned down as well.
+                    val bass = bassLp.process(bassLp.process(sample, delays, origin), delays, origin + 4)
+                    val rest = bassHp.process(bassHp.process(sample, delays, origin + 8), delays, origin + 12)
+                    val middle = midLp.process(midLp.process(rest, delays, origin + 16), delays, origin + 20)
+                    val treble = trebleHp.process(trebleHp.process(rest, delays, origin + 24), delays, origin + 28)
+                    bassGain * bass + middleGain * middle + trebleGain * treble
+                } else {
+                    highBand.process(
+                        midBand.process(lowBand.process(sample, delays, origin), delays, origin + 4),
+                        delays,
+                        origin + 8,
+                    )
+                }
                 val clipped = shaped.coerceIn(-1f, 1f)
                 if (encoding == C.ENCODING_PCM_FLOAT) {
                     output.putFloat(clipped)
@@ -102,9 +143,22 @@ internal class DeckEqualizer : BaseAudioProcessor() {
     private fun publish() {
         val sampleRate = rate
         if (sampleRate <= 0) return
-        low = Biquad.shelf(lowKnob, sampleRate, 180f, highShelf = false)
-        mid = Biquad.peak(midKnob, sampleRate, 1_000f)
-        high = Biquad.shelf(highKnob, sampleRate, 4_000f, highShelf = true)
+        low = Biquad.shelf(EqCurve.db(lowKnob), sampleRate, 180f, highShelf = false)
+        mid = Biquad.peak(EqCurve.db(midKnob), sampleRate, 1_000f)
+        high = Biquad.shelf(EqCurve.db(highKnob), sampleRate, 4_000f, highShelf = true)
+        lowGain = EqCurve.isolatorGain(lowKnob)
+        midGain = EqCurve.isolatorGain(midKnob)
+        highGain = EqCurve.isolatorGain(highKnob)
+        lowSplitLp = Biquad.lowpass(sampleRate, LOW_CROSSOVER_HZ)
+        lowSplitHp = Biquad.highpass(sampleRate, LOW_CROSSOVER_HZ)
+        highSplitLp = Biquad.lowpass(sampleRate, HIGH_CROSSOVER_HZ)
+        highSplitHp = Biquad.highpass(sampleRate, HIGH_CROSSOVER_HZ)
+    }
+
+    companion object {
+        private const val STATE_PER_CHANNEL = 32
+        private const val LOW_CROSSOVER_HZ = 200f
+        private const val HIGH_CROSSOVER_HZ = 4_000f
     }
 
     private class Biquad(
@@ -126,8 +180,7 @@ internal class DeckEqualizer : BaseAudioProcessor() {
         companion object {
             val FLAT = Biquad(1f, 0f, 0f, 0f, 0f)
 
-            fun peak(knob: Float, sampleRate: Int, frequency: Float): Biquad {
-                val db = knob.coerceIn(-1f, 1f) * 12f
+            fun peak(db: Float, sampleRate: Int, frequency: Float): Biquad {
                 if (kotlin.math.abs(db) < 0.05f) return FLAT
                 val limited = frequency.coerceIn(30f, sampleRate * 0.45f)
                 val a = 10f.pow(db / 40f)
@@ -143,8 +196,7 @@ internal class DeckEqualizer : BaseAudioProcessor() {
                 return normalized(b0, b1, b2, a0, a1, a2)
             }
 
-            fun shelf(knob: Float, sampleRate: Int, frequency: Float, highShelf: Boolean): Biquad {
-                val db = knob.coerceIn(-1f, 1f) * 12f
+            fun shelf(db: Float, sampleRate: Int, frequency: Float, highShelf: Boolean): Biquad {
                 if (kotlin.math.abs(db) < 0.05f) return FLAT
                 val limited = frequency.coerceIn(30f, sampleRate * 0.45f)
                 val a = 10f.pow(db / 40f)
@@ -178,6 +230,30 @@ internal class DeckEqualizer : BaseAudioProcessor() {
                     a2 = aPlus + aMinus * cos0 - twoSqrtAAlpha
                 }
                 return normalized(b0, b1, b2, a0, a1, a2)
+            }
+
+            fun lowpass(sampleRate: Int, frequency: Float): Biquad = crossover(sampleRate, frequency, highpass = false)
+
+            fun highpass(sampleRate: Int, frequency: Float): Biquad = crossover(sampleRate, frequency, highpass = true)
+
+            private fun crossover(sampleRate: Int, frequency: Float, highpass: Boolean): Biquad {
+                val limited = frequency.coerceIn(30f, sampleRate * 0.45f)
+                val w0 = (2.0 * PI * limited / sampleRate).toFloat()
+                val cos0 = cos(w0)
+                val alpha = sin(w0) / sqrt(2f)
+                val b0: Float
+                val b1: Float
+                val b2: Float
+                if (highpass) {
+                    b0 = (1f + cos0) / 2f
+                    b1 = -(1f + cos0)
+                    b2 = (1f + cos0) / 2f
+                } else {
+                    b0 = (1f - cos0) / 2f
+                    b1 = 1f - cos0
+                    b2 = (1f - cos0) / 2f
+                }
+                return normalized(b0, b1, b2, 1f + alpha, -2f * cos0, 1f - alpha)
             }
 
             private fun normalized(b0: Float, b1: Float, b2: Float, a0: Float, a1: Float, a2: Float): Biquad {

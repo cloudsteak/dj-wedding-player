@@ -49,6 +49,13 @@ class LibraryRepository(
         for (folder in db.folders().all()) {
             if (folder.treeUri == TABLET_LIBRARY) importTabletMusic(folder.name) else scanFolder(folder.treeUri)
         }
+        enqueueMissingKeys()
+    }
+
+    suspend fun enqueueMissingKeys() {
+        for (track in db.tracks().missingKey()) {
+            if (track.playUri != null) analyzer.enqueue(track.id)
+        }
     }
 
     suspend fun importTabletMusic(folderName: String): Boolean = withContext(Dispatchers.IO) {
@@ -121,6 +128,7 @@ class LibraryRepository(
             firstBeatMs = existing?.firstBeatMs,
             rms = existing?.rms,
             analysisState = existing?.analysisState ?: "none",
+            musicalKey = existing?.musicalKey,
         )
         db.tracks().upsert(track)
         return track
@@ -128,7 +136,7 @@ class LibraryRepository(
 
     suspend fun markDownloaded(track: TrackEntity) {
         db.tracks().upsert(track)
-        if (track.readable && track.analysisState != "ready") {
+        if (track.readable && track.playUri != null && (track.analysisState != "ready" || track.musicalKey == null)) {
             analyzer.enqueue(track.id)
         }
     }
@@ -225,9 +233,11 @@ class LibraryRepository(
                     firstBeatMs = existing?.firstBeatMs,
                     rms = existing?.rms,
                     analysisState = existing?.analysisState ?: "none",
+                    musicalKey = existing?.musicalKey,
                 ),
             )
-            if (existing?.analysisState != "ready" && track.readable) analyzer.enqueue(track.id)
+            val needsKey = existing?.musicalKey == null
+            if (track.readable && (existing?.analysisState != "ready" || needsKey)) analyzer.enqueue(track.id)
         }
         if (!dropMissingMedia) return
         for (id in db.tracks().idsInFolder(folderUri)) {

@@ -2,6 +2,7 @@ package app.weddingcue
 
 import app.weddingcue.engine.AutoplayPlanner
 import app.weddingcue.engine.CuePoints
+import app.weddingcue.engine.EqCurve
 import app.weddingcue.engine.MixMath
 import app.weddingcue.engine.SyncMath
 import app.weddingcue.midi.Flx2Decoder
@@ -163,6 +164,16 @@ class PlaybackRulesTest {
         assertFalse(CuePoints.storesOnShortRelease(positionMs = 40, cueMs = 0))
         assertTrue(CuePoints.storesOnShortRelease(positionMs = 10_000, cueMs = 0))
         assertTrue(CuePoints.HOLD_MS <= 250L)
+    }
+
+    @Test
+    fun eqRangeIsPlusSixAndIsolatorReachesSilence() {
+        assertEquals(0f, EqCurve.db(0f), 0.001f)
+        assertEquals(6f, EqCurve.db(1f), 0.001f)
+        assertEquals(-26f, EqCurve.db(-1f), 0.001f)
+        assertEquals(1f, EqCurve.isolatorGain(0f), 0.001f)
+        assertEquals(0f, EqCurve.isolatorGain(-1f), 0.001f)
+        assertTrue(EqCurve.isolatorGain(1f) > 1.9f)
     }
 
     @Test

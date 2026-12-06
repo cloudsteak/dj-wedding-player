@@ -56,24 +56,51 @@ import app.weddingcue.R
 import app.weddingcue.data.LibraryRepository
 import app.weddingcue.data.TrackEntity
 import app.weddingcue.drive.DriveEntry
+import app.weddingcue.engine.LibraryArea
+import app.weddingcue.engine.LoadPlace
 import app.weddingcue.model.DeckId
 import kotlinx.coroutines.launch
 
 private enum class LibraryTab { TABLET, DRIVE, DOWNLOADED }
 
 @Composable
-fun LibraryScreen(targetDeck: DeckId?, playlistId: String?, onBack: () -> Unit) {
+fun LibraryScreen(
+    targetDeck: DeckId?,
+    playlistId: String?,
+    focusTrack: Boolean,
+    onBack: () -> Unit,
+    onPlayer: () -> Unit,
+    onLoaded: () -> Unit,
+) {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf(LibraryTab.TABLET) }
+    val focused = remember {
+        if (focusTrack) graph.engine.loadPlace.value as? LoadPlace.Library else null
+    }
+    var tab by remember {
+        mutableStateOf(
+            when (focused?.area) {
+                LibraryArea.DRIVE -> LibraryTab.DRIVE
+                LibraryArea.DOWNLOADED -> LibraryTab.DOWNLOADED
+                else -> LibraryTab.TABLET
+            },
+        )
+    }
+    LaunchedEffect(focused?.folderId, focused?.area) {
+        val place = focused ?: return@LaunchedEffect
+        if (place.area == LibraryArea.DRIVE && place.folderId != null) {
+            graph.drive.reveal(place.folderId, place.folderName.orEmpty())
+        }
+    }
     var query by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<TrackEntity?>(null) }
     var folderToRemove by remember { mutableStateOf<String?>(null) }
     var pickPlaylistFor by remember { mutableStateOf<List<TrackEntity>?>(null) }
+    var pendingDuplicates by remember { mutableStateOf<Pair<String, List<TrackEntity>>?>(null) }
     val folders by graph.library.folders().collectAsState(initial = emptyList())
     val scanning by graph.library.scanning.collectAsState()
     val playlists by graph.lists.summaries().collectAsState(initial = emptyList())
-    ScreenColumn(onOpenPlayer = onBack) {
+    ScreenColumn(onOpenPlayer = onPlayer) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BackTitle(stringResource(R.string.library), onBack)
             if (targetDeck != null) Text(stringResource(R.string.load_on_deck, targetDeck.name))
@@ -95,10 +122,14 @@ fun LibraryScreen(targetDeck: DeckId?, playlistId: String?, onBack: () -> Unit) 
                     scanning = scanning,
                     query = query,
                     targetDeck = targetDeck,
+                    focusTrackId = focused?.takeIf { it.area == LibraryArea.TABLET }?.trackId,
                     onRemove = { folderToRemove = it },
                     onLoad = { track, deck ->
+                        graph.engine.rememberLoad(
+                            LoadPlace.Library(track.id, LibraryArea.TABLET, track.folderUri, null),
+                        )
                         graph.engine.loadTrack(deck, track.id)
-                        if (targetDeck != null) onBack()
+                        onLoaded()
                     },
                     onQueue = { scope.launch { graph.lists.addToQueue(it) } },
                     onPlaylist = { pickPlaylistFor = listOf(it) },
@@ -106,9 +137,14 @@ fun LibraryScreen(targetDeck: DeckId?, playlistId: String?, onBack: () -> Unit) 
                 LibraryTab.DRIVE -> DrivePane(
                     query = query,
                     targetDeck = targetDeck,
+                    focusFileId = focused?.takeIf { it.area == LibraryArea.DRIVE }?.trackId?.removePrefix("drive:"),
                     onLoad = { id, deck ->
+                        val folder = graph.drive.currentFolder()
+                        graph.engine.rememberLoad(
+                            LoadPlace.Library(id, LibraryArea.DRIVE, folder.first, folder.second),
+                        )
                         graph.engine.loadTrack(deck, id)
-                        if (targetDeck != null) onBack()
+                        onLoaded()
                     },
                     onQueue = { entries ->
                         scope.launch {
@@ -129,9 +165,13 @@ fun LibraryScreen(targetDeck: DeckId?, playlistId: String?, onBack: () -> Unit) 
                 LibraryTab.DOWNLOADED -> DownloadedPane(
                     query = query,
                     targetDeck = targetDeck,
+                    focusTrackId = focused?.takeIf { it.area == LibraryArea.DOWNLOADED }?.trackId,
                     onLoad = { track, deck ->
+                        graph.engine.rememberLoad(
+                            LoadPlace.Library(track.id, LibraryArea.DOWNLOADED, null, null),
+                        )
                         graph.engine.loadTrack(deck, track.id)
-                        if (targetDeck != null) onBack()
+                        onLoaded()
                     },
                     onQueue = { scope.launch { graph.lists.addToQueue(it) } },
                     onPlaylist = { pickPlaylistFor = listOf(it) },
@@ -165,8 +205,16 @@ fun LibraryScreen(targetDeck: DeckId?, playlistId: String?, onBack: () -> Unit) 
             tracks = tracks,
             playlists = if (playlistId != null) playlists.filter { it.id == playlistId } else playlists,
             onPick = { id ->
-                scope.launch { tracks.forEach { graph.lists.addTrack(id, it) } }
-                pickPlaylistFor = null
+                scope.launch {
+                    val fresh = ArrayList<TrackEntity>()
+                    val duplicates = ArrayList<TrackEntity>()
+                    for (track in tracks) {
+                        if (graph.lists.containsTrack(id, track.id)) duplicates.add(track) else fresh.add(track)
+                    }
+                    fresh.forEach { graph.lists.addTrack(id, it) }
+                    pickPlaylistFor = null
+                    if (duplicates.isNotEmpty()) pendingDuplicates = id to duplicates
+                }
             },
             onCreate = { name ->
                 scope.launch {
@@ -176,6 +224,18 @@ fun LibraryScreen(targetDeck: DeckId?, playlistId: String?, onBack: () -> Unit) 
                 pickPlaylistFor = null
             },
             onDismiss = { pickPlaylistFor = null },
+        )
+    }
+    pendingDuplicates?.let { (playlistId, duplicates) ->
+        ConfirmDialog(
+            body = stringResource(
+                if (duplicates.size == 1) R.string.duplicate_track_body else R.string.duplicate_tracks_body,
+            ),
+            onConfirm = {
+                scope.launch { duplicates.forEach { graph.lists.addTrack(playlistId, it) } }
+                pendingDuplicates = null
+            },
+            onDismiss = { pendingDuplicates = null },
         )
     }
 }
@@ -225,6 +285,7 @@ private fun ColumnScope.TabletPane(
     scanning: Boolean,
     query: String,
     targetDeck: DeckId?,
+    focusTrackId: String?,
     onRemove: (String) -> Unit,
     onLoad: (TrackEntity, DeckId) -> Unit,
     onQueue: (TrackEntity) -> Unit,
@@ -272,7 +333,7 @@ private fun ColumnScope.TabletPane(
         if (folders.isEmpty()) Text(stringResource(R.string.empty_library_tablet))
         folders.forEach { (uri, name) ->
             key(uri) {
-                FolderBlock(uri, name, query, targetDeck, { onRemove(uri) }, onLoad, onQueue, onPlaylist)
+                FolderBlock(uri, name, query, targetDeck, focusTrackId, { onRemove(uri) }, onLoad, onQueue, onPlaylist)
             }
         }
     }
@@ -284,6 +345,7 @@ private fun FolderBlock(
     name: String,
     query: String,
     targetDeck: DeckId?,
+    focusTrackId: String?,
     onRemove: () -> Unit,
     onLoad: (TrackEntity, DeckId) -> Unit,
     onQueue: (TrackEntity) -> Unit,
@@ -296,15 +358,17 @@ private fun FolderBlock(
             TextButton(onClick = onRemove) { Text(stringResource(R.string.remove_folder)) }
         }
         tracks.filter { matches(it, query) }.forEach { track ->
-            TrackRow(
-                track = track,
-                targetDeck = targetDeck,
-                showLoad = track.readable,
-                onLoad = onLoad,
-                onQueue = onQueue,
-                onPlaylist = onPlaylist,
-                onDelete = null,
-            )
+            FocusAnchor(focused = track.id == focusTrackId) {
+                TrackRow(
+                    track = track,
+                    targetDeck = targetDeck,
+                    showLoad = track.readable,
+                    onLoad = onLoad,
+                    onQueue = onQueue,
+                    onPlaylist = onPlaylist,
+                    onDelete = null,
+                )
+            }
         }
     }
 }
@@ -313,6 +377,7 @@ private fun FolderBlock(
 private fun ColumnScope.DownloadedPane(
     query: String,
     targetDeck: DeckId?,
+    focusTrackId: String?,
     onLoad: (TrackEntity, DeckId) -> Unit,
     onQueue: (TrackEntity) -> Unit,
     onPlaylist: (TrackEntity) -> Unit,
@@ -323,6 +388,7 @@ private fun ColumnScope.DownloadedPane(
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         Text(stringResource(R.string.storage_line, formatBytes(graph.library.cacheBytes()), formatBytes(graph.library.freeBytes())))
         tracks.filter { matches(it, query) }.forEach { track ->
+            FocusAnchor(focused = track.id == focusTrackId) {
             TrackRow(
                 track = track,
                 targetDeck = targetDeck,
@@ -332,6 +398,7 @@ private fun ColumnScope.DownloadedPane(
                 onPlaylist = onPlaylist,
                 onDelete = onDelete,
             )
+            }
         }
     }
 }
@@ -340,6 +407,7 @@ private fun ColumnScope.DownloadedPane(
 private fun ColumnScope.DrivePane(
     query: String,
     targetDeck: DeckId?,
+    focusFileId: String?,
     onLoad: (String, DeckId) -> Unit,
     onQueue: (List<DriveEntry>) -> Unit,
     onPlaylist: (List<DriveEntry>) -> Unit,
@@ -481,6 +549,7 @@ private fun ColumnScope.DrivePane(
                 }
             }
             files.forEach { entry ->
+                FocusAnchor(focused = entry.id == focusFileId) {
                 DriveFileRow(
                     entry = entry,
                     checked = entry.id in selected,
@@ -490,6 +559,7 @@ private fun ColumnScope.DrivePane(
                     },
                     onRetry = { graph.drive.download(entry) },
                 )
+                }
             }
         }
     }
@@ -553,18 +623,6 @@ private fun TrackRow(
             TextButton(onClick = { onQueue(track) }) { Text(stringResource(R.string.to_queue)) }
             if (onDelete != null) TextButton(onClick = { onDelete(track) }) { Text(stringResource(R.string.delete)) }
         }
-    }
-}
-
-@Composable
-private fun LoadButtons(targetDeck: DeckId?, onLoad: (DeckId) -> Unit) {
-    if (targetDeck != null) {
-        Button(onClick = { onLoad(targetDeck) }) {
-            Text(if (targetDeck == DeckId.A) stringResource(R.string.to_a) else stringResource(R.string.to_b))
-        }
-    } else {
-        TextButton(onClick = { onLoad(DeckId.A) }) { Text(stringResource(R.string.to_a)) }
-        TextButton(onClick = { onLoad(DeckId.B) }) { Text(stringResource(R.string.to_b)) }
     }
 }
 

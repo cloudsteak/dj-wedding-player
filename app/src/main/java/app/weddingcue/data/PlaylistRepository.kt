@@ -2,6 +2,7 @@ package app.weddingcue.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -13,14 +14,24 @@ class PlaylistRepository(
     fun summaries(): Flow<List<PlaylistSummary>> = db.playlists().observeSummaries()
 
     fun entries(playlistId: String): Flow<List<ResolvedEntry>> = flow {
-        db.playlists().observeEntries(playlistId).collect { rows ->
-            emit(rows.map { resolvePlaylist(it) })
+        combine(db.playlists().observeEntries(playlistId), db.tracks().observeFacts()) { rows, facts ->
+            rows to facts
+        }.collect { (rows, facts) ->
+            val byId = facts.associateBy { it.id }
+            val resolved = ArrayList<ResolvedEntry>(rows.size)
+            for (row in rows) resolved.add(resolvePlaylist(row, byId[row.trackId]))
+            emit(resolved)
         }
     }
 
     fun queue(): Flow<List<ResolvedEntry>> = flow {
-        db.queue().observe().collect { rows ->
-            emit(rows.map { resolveQueue(it) })
+        combine(db.queue().observe(), db.tracks().observeFacts()) { rows, facts ->
+            rows to facts
+        }.collect { (rows, facts) ->
+            val byId = facts.associateBy { it.id }
+            val resolved = ArrayList<ResolvedEntry>(rows.size)
+            for (row in rows) resolved.add(resolveQueue(row, byId[row.trackId]))
+            emit(resolved)
         }
     }
 
@@ -37,6 +48,10 @@ class PlaylistRepository(
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
         db.playlists().deleteEntries(id)
         db.playlists().delete(id)
+    }
+
+    suspend fun containsTrack(playlistId: String, trackId: String): Boolean = withContext(Dispatchers.IO) {
+        db.playlists().trackIds(playlistId).contains(trackId)
     }
 
     suspend fun addTrack(playlistId: String, track: TrackEntity) = withContext(Dispatchers.IO) {
@@ -104,13 +119,23 @@ class PlaylistRepository(
 
     suspend fun playlistName(id: String): String? = db.playlists().get(id)?.name
 
-    suspend fun resolvedPlaylist(id: String): List<ResolvedEntry> =
-        db.playlists().entries(id).map { resolvePlaylist(it) }
+    suspend fun resolvedPlaylist(id: String): List<ResolvedEntry> {
+        val byId = db.tracks().facts().associateBy { it.id }
+        val rows = db.playlists().entries(id)
+        val resolved = ArrayList<ResolvedEntry>(rows.size)
+        for (row in rows) resolved.add(resolvePlaylist(row, byId[row.trackId]))
+        return resolved
+    }
 
-    suspend fun resolvedQueue(): List<ResolvedEntry> =
-        db.queue().entries().map { resolveQueue(it) }
+    suspend fun resolvedQueue(): List<ResolvedEntry> {
+        val byId = db.tracks().facts().associateBy { it.id }
+        val rows = db.queue().entries()
+        val resolved = ArrayList<ResolvedEntry>(rows.size)
+        for (row in rows) resolved.add(resolveQueue(row, byId[row.trackId]))
+        return resolved
+    }
 
-    private suspend fun resolvePlaylist(entry: PlaylistEntryEntity): ResolvedEntry {
+    private suspend fun resolvePlaylist(entry: PlaylistEntryEntity, facts: TrackFacts?): ResolvedEntry {
         val uri = library.resolve(entry.trackId, entry.playUri)
         return ResolvedEntry(
             entryId = entry.entryId,
@@ -120,10 +145,12 @@ class PlaylistRepository(
             durationMs = entry.durationMs,
             playUri = uri ?: entry.playUri,
             available = uri != null,
+            bpm = facts?.bpm,
+            musicalKey = facts?.musicalKey?.takeIf { it.isNotBlank() },
         )
     }
 
-    private suspend fun resolveQueue(entry: QueueEntryEntity): ResolvedEntry {
+    private suspend fun resolveQueue(entry: QueueEntryEntity, facts: TrackFacts?): ResolvedEntry {
         val uri = library.resolve(entry.trackId, entry.playUri)
         return ResolvedEntry(
             entryId = entry.entryId,
@@ -133,6 +160,8 @@ class PlaylistRepository(
             durationMs = entry.durationMs,
             playUri = uri ?: entry.playUri,
             available = uri != null,
+            bpm = facts?.bpm,
+            musicalKey = facts?.musicalKey?.takeIf { it.isNotBlank() },
         )
     }
 

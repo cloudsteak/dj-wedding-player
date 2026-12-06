@@ -68,7 +68,7 @@ class TrackAnalyzer(
         val decoded = decode(Uri.parse(uriValue))
         if (decoded == null) {
             kotlinx.coroutines.runBlocking {
-                db.tracks().updateAnalysis(trackId, null, null, null, "failed", false, 0L)
+                db.tracks().updateAnalysis(trackId, null, null, null, "failed", false, 0L, "")
             }
             return
         }
@@ -94,6 +94,7 @@ class TrackAnalyzer(
                 state = "ready",
                 readable = true,
                 durationMs = decoded.durationMs,
+                musicalKey = decoded.musicalKey,
             )
         }
     }
@@ -157,6 +158,7 @@ class TrackAnalyzer(
         var energyCount = 0
         var sumSq = 0.0
         var sampleCount = 0L
+        val key = MusicalKey.Collector()
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         var outputDone = false
@@ -204,9 +206,11 @@ class TrackAnalyzer(
                                     mixed += buffer.float
                                     index++
                                 }
-                                absorb(mixed / channels, sampleCount, sampleRate, durationMs, buckets, peaks, low, mid, high, split)
-                                sumSq += ((mixed / channels) * (mixed / channels)).toDouble()
-                                energyAcc += abs(mixed / channels).toDouble()
+                                val sample = mixed / channels
+                                key.push(sample, sampleRate)
+                                absorb(sample, sampleCount, sampleRate, durationMs, buckets, peaks, low, mid, high, split)
+                                sumSq += (sample * sample).toDouble()
+                                energyAcc += abs(sample).toDouble()
                                 energyCount++
                                 sampleCount++
                                 if (energyCount >= hop) {
@@ -225,6 +229,7 @@ class TrackAnalyzer(
                                     index++
                                 }
                                 val sample = (mixed / channels) / 32768f
+                                key.push(sample, sampleRate)
                                 absorb(sample, sampleCount, sampleRate, durationMs, buckets, peaks, low, mid, high, split)
                                 sumSq += (sample * sample).toDouble()
                                 energyAcc += abs(sample).toDouble()
@@ -250,7 +255,7 @@ class TrackAnalyzer(
         if (sampleCount == 0L) return null
         val durationMs = if (durationUs > 0) durationUs / 1000L else sampleCount * 1000L / sampleRate
         val rms = sqrt(sumSq / sampleCount).toFloat()
-        return Decoded(peaks, low, mid, high, energy.toFloatArray(), rms, durationMs, 10f)
+        return Decoded(peaks, low, mid, high, energy.toFloatArray(), rms, durationMs, 10f, key.finish())
     }
 
     private fun bandByte(value: Float, maxBand: Float): Byte {
@@ -336,6 +341,7 @@ class TrackAnalyzer(
         val rms: Float,
         val durationMs: Long,
         val hopMs: Float,
+        val musicalKey: String,
     )
 }
 

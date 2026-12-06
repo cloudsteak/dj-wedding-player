@@ -50,11 +50,21 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE bpm IS NOT NULL OR firstBeatMs IS NOT NULL OR rms IS NOT NULL")
     suspend fun analyzed(): List<TrackEntity>
 
+    @Query("SELECT id, bpm, musicalKey FROM tracks")
+    fun observeFacts(): Flow<List<TrackFacts>>
+
+    @Query("SELECT id, bpm, musicalKey FROM tracks")
+    suspend fun facts(): List<TrackFacts>
+
+    @Query("SELECT * FROM tracks WHERE musicalKey IS NULL AND readable = 1")
+    suspend fun missingKey(): List<TrackEntity>
+
     @Query(
         """
         UPDATE tracks
-        SET bpm = :bpm, firstBeatMs = :firstBeatMs, rms = :rms, analysisState = :state,
-            readable = :readable, durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END
+        SET bpm = :bpm, firstBeatMs = :firstBeatMs, rms = :rms, musicalKey = :musicalKey,
+            analysisState = :state, readable = :readable,
+            durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END
         WHERE id = :id
         """,
     )
@@ -66,6 +76,7 @@ interface TrackDao {
         state: String,
         readable: Boolean,
         durationMs: Long,
+        musicalKey: String?,
     )
 
     @Query("UPDATE tracks SET downloaded = :downloaded, playUri = :playUri, readable = :readable, sizeBytes = :sizeBytes WHERE id = :id")
@@ -128,6 +139,9 @@ interface PlaylistDao {
 
     @Query("SELECT * FROM playlist_entries WHERE playlistId = :playlistId ORDER BY position")
     suspend fun entries(playlistId: String): List<PlaylistEntryEntity>
+
+    @Query("SELECT trackId FROM playlist_entries WHERE playlistId = :playlistId")
+    suspend fun trackIds(playlistId: String): List<String>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEntry(entry: PlaylistEntryEntity)

@@ -6,14 +6,20 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.rememberScrollState
@@ -36,10 +42,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.weddingcue.model.DeckPalette
 import androidx.core.content.ContextCompat
 import app.weddingcue.BuildConfig
 import app.weddingcue.engine.MixMath
@@ -151,6 +160,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                         GroupLabel(stringResource(R.string.theme))
                         RowChoice(stringResource(R.string.theme_dark), settings.darkTheme) { graph.settings.setDarkTheme(true) }
                         RowChoice(stringResource(R.string.theme_light), !settings.darkTheme) { graph.settings.setDarkTheme(false) }
+                        GroupLabel(stringResource(R.string.deck_colors))
+                        Text(
+                            stringResource(R.string.deck_colors_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        DeckColorRow("A", settings.deckColorA, graph.settings::setDeckColorA)
+                        DeckColorRow("B", settings.deckColorB, graph.settings::setDeckColorB)
                         SwitchRow(stringResource(R.string.keep_awake), settings.keepAwake, graph.settings::setKeepAwake)
                     }
                     SettingCard(stringResource(R.string.overlap_time)) {
@@ -159,6 +176,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                     SettingCard(stringResource(R.string.auto_gain_level)) {
                         AutoGainSetting(settings.autoGainDb, graph.engine::setAutoGainDb)
+                    }
+                    SettingCard(stringResource(R.string.isolator)) {
+                        Text(stringResource(R.string.isolator_body))
+                        SwitchRow(stringResource(R.string.isolator), settings.isolator, graph.engine::setIsolator)
                     }
                     SettingCard(stringResource(R.string.smart_cue)) {
                         Text(stringResource(R.string.smart_cue_body))
@@ -404,6 +425,29 @@ private fun AutoGainSetting(db: Int, onChange: (Int) -> Unit) {
             textAlign = TextAlign.Center,
         )
         TextButton(onClick = { onChange(db + 1) }, enabled = db < MixMath.AUTO_GAIN_DB_MAX) { Text("+") }
+    }
+}
+
+@Composable
+private fun DeckColorRow(label: String, selected: Int, onPick: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, modifier = Modifier.width(20.dp))
+        DeckPalette.choices.forEach { argb ->
+            val mark = if (argb == selected) {
+                Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+            } else {
+                Modifier
+            }
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .then(mark)
+                    .padding(3.dp)
+                    .clip(CircleShape)
+                    .background(Color(argb))
+                    .clickable { onPick(argb) },
+            )
+        }
     }
 }
 

@@ -133,6 +133,24 @@ class DriveClient(
         browse(reset = false)
     }
 
+    fun currentFolder(): Pair<String, String> {
+        if (stack.isEmpty()) return "root" to context.getString(R.string.drive_root)
+        return stack.last()
+    }
+
+    fun reveal(folderId: String, folderName: String) {
+        if (DriveSecurity.fileId(folderId) == null) return
+        if (stack.lastOrNull()?.first == folderId) {
+            browse(reset = false)
+            return
+        }
+        val rootName = context.getString(R.string.drive_root)
+        stack.clear()
+        stack.addLast("root" to rootName)
+        if (folderId != "root") stack.addLast(folderId to folderName.ifBlank { folderId })
+        browse(reset = false)
+    }
+
     fun up() {
         if (stack.size > 1) stack.removeLast()
         browse(reset = false)

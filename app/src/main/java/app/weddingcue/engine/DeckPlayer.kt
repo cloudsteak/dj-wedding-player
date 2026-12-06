@@ -153,6 +153,10 @@ internal class DeckPlayer(
         tone.setBands(hi, mid, low)
     }
 
+    fun setIsolator(enabled: Boolean) {
+        tone.setIsolator(enabled)
+    }
+
     fun setBoost(millibels: Int) {
         boostMb = millibels.coerceIn(0, 1_000)
         runCatching { enhancer?.setTargetGain(boostMb) }

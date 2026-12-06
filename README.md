@@ -78,11 +78,13 @@ The app opens on the player. There is no intro.
 
 1. **Player.** Deck A, the mixer, and deck B. This screen does not scroll.
 2. **Library.** Songs on the tablet, songs in Google Drive, and songs already downloaded from Drive.
-3. **Playlists.** Named lists of songs. You can reorder them.
-4. **Queue.** One list you build for the next run of songs. Adding songs takes a copy. Changing the playlist later does not change the queue.
-5. **Settings.** Language, theme, screen awake, sound output, controller, storage, and the Google account.
+3. **Playlists.** Named lists of songs. Drag the handle to reorder them. Key and BPM sit beside the title. A song already in the list asks before it is added again. A and B load with the deck colors, and the screen returns to the player. Remove is an icon and asks first.
+4. **Queue.** One list you build for the next run of songs. Drag the handle to reorder. Key and BPM sit beside the title. Loading a song returns to the player. Remove asks first. Adding songs takes a copy. Changing the playlist later does not change the queue.
+5. **Settings.** Language, theme, deck colors, screen awake, sound output, controller, storage, and the Google account.
 
 The other screens show a bar at the bottom with the titles on deck A and deck B. Tap that bar to go back to the player. Moving between screens does not stop the music.
+
+The open button beside Cue opens the place the last song was loaded from, on either deck, and scrolls to that song. The song you pick goes on the deck whose button you pressed. Before any song has been loaded, it opens a choice of playlists, the queue, or the library.
 
 ## How playback works
 
@@ -109,14 +111,14 @@ If nothing is playing, start puts the first playable song on deck A and plays it
 The sound goes through this order: gain, then Hi / Mid / Low, then the channel fader, then the crossfader, then master.
 
 - **Gain** is Auto or Manual on each channel. Auto sets the level once when the song loads, so songs are closer in loudness. It does not move while the song plays.
-- **Hi, Mid, and Low** start in the middle, which is flat. Flat puts them back to the middle. Those three words stay in English in both languages.
+- **Hi, Mid, and Low** start in the middle, which is flat. Full up is +6 dB. In EQ mode, full down is −26 dB. In Isolator mode, full down silences that band. Isolator is chosen in Settings and starts turned off. Flat puts a knob back to the middle. Those three words stay in English in both languages.
 - **Channel faders** are up-and-down. Down is silence.
 - **Crossfader** left is deck A, right is deck B, middle is both.
 - **Master** is the final level. It starts at about three quarters.
 
-You can save up to 8 cue points on a song. Tap an empty pad to save the place you are at. Tap a filled pad to jump there. The song keeps playing or stays paused, whichever it was. Press and hold a pad to remove that cue. If all 8 pads are full, remove one before you add another.
+You can save up to 8 cue points on a song. Tap an empty pad to save the place you are at. Tap a filled pad to jump there and start the song from that point. When Gate cue is on, it jumps there and playback stops. Hold the pad and the song starts from there and keeps playing. Hold Shift and press a pad to remove that cue. If all 8 pads are full, remove one before you add another.
 
-Cue, beside play, is a separate point. While the song plays, it returns there and pauses. While the song is paused away from that point, it saves the current place. While paused on that point, it starts the song from there and the song keeps playing. The point belongs to the song and starts at the beginning of a newly loaded song.
+Cue, beside play, is a separate point. While the song plays, it returns there and pauses. A short press does not start the song. While the song is paused away from that point, a short press saves the current place. Hold Cue and the song starts from the cue point and keeps playing, including after Smart cue has moved the point. The point belongs to the song and starts at the beginning of a newly loaded song.
 
 **Sync** lines this deck up with the other deck's beat. The other deck must be playing, and the song must already have beat data, or the button stays off. If this deck is paused, it starts on the beat. If it is playing, it jumps once. It does not keep correcting. Two songs with different speeds will drift apart. The app does not pull them back together.
 
@@ -144,7 +146,7 @@ The first launch follows the tablet language when that language is Hungarian or 
 
 Song titles, artist names, and file names are never translated. If a file has no tags, the file name is the title and the artist is empty.
 
-The app remembers the language, the theme, the screen-awake switch, the last sound output, the playlists, the queue, the auto mix and overlap values, auto sync, smart cue, gate cue, the mixer positions, the cue points, the beat data, the downloaded files, and the library folders. It remembers the Google account until you disconnect it.
+The app remembers the language, the theme, the screen-awake switch, the last sound output, the playlists, the queue, the auto mix and overlap values, auto sync, smart cue, gate cue, isolator, the deck colors, the mixer positions, the cue points, the beat data, the downloaded files, and the library folders. It remembers the Google account until you disconnect it.
 
 It does not remember which mode you were in, or which songs were loaded on the decks, after the app is fully closed. A new start is Manual, with empty decks.
 
@@ -347,7 +349,7 @@ A playlist or queue row whose file is gone stays in place and shows that it is u
 
 ### Backup and restore
 
-In **Settings**, under **Backup**, you can save every setting and bring it back. The backup includes the language, theme, keep awake, audio output, mixer, auto mix, overlap, auto sync, smart cue, gate cue, playlists, queue, cue points, beat data, and library folders. It does not copy the music files.
+In **Settings**, under **Backup**, you can save every setting and bring it back. The backup includes the language, theme, keep awake, audio output, mixer, auto mix, overlap, auto sync, smart cue, gate cue, isolator, deck colors, playlists, queue, cue points, beat data, and library folders. It does not copy the music files.
 
 There are three places:
 

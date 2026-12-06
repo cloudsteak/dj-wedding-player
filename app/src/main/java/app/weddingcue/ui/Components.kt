@@ -1,6 +1,7 @@
 package app.weddingcue.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -12,6 +13,8 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,8 +32,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +50,7 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,6 +64,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -68,6 +79,7 @@ import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.DeckUi
+import app.weddingcue.model.DeckId
 import app.weddingcue.model.Waveform
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
@@ -386,6 +398,57 @@ fun BackTitle(title: String, onBack: () -> Unit) {
         BackButton(onBack)
         Text(title, style = MaterialTheme.typography.headlineSmall)
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FocusAnchor(focused: Boolean, highlight: Boolean = true, content: @Composable () -> Unit) {
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(focused) {
+        if (focused) requester.bringIntoView()
+    }
+    val mark = if (focused && highlight) {
+        Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+    } else {
+        Modifier
+    }
+    Box(Modifier.fillMaxWidth().then(mark).bringIntoViewRequester(requester)) {
+        content()
+    }
+}
+
+@Composable
+fun listRowColor(index: Int, focused: Boolean = false): Color {
+    if (focused) return MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+    if (index % 2 == 1) return MaterialTheme.colorScheme.surfaceVariant
+    return Color.Transparent
+}
+
+@Composable
+fun LoadButtons(targetDeck: DeckId?, onLoad: (DeckId) -> Unit) {
+    val settings by LocalGraph.current.settings.state.collectAsState()
+    val first = targetDeck ?: DeckId.A
+    val second = if (first == DeckId.A) DeckId.B else DeckId.A
+    DeckLoadButton(first, settings.deckColorA, settings.deckColorB, onLoad)
+    DeckLoadButton(second, settings.deckColorA, settings.deckColorB, onLoad)
+}
+
+@Composable
+private fun DeckLoadButton(deck: DeckId, colorA: Int, colorB: Int, onLoad: (DeckId) -> Unit) {
+    val argb = if (deck == DeckId.A) colorA else colorB
+    val color = Color(argb)
+    Button(
+        onClick = { onLoad(deck) },
+        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = deckInk(color)),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        Text(if (deck == DeckId.A) "A" else "B", maxLines = 1)
+    }
+}
+
+private fun deckInk(color: Color): Color {
+    val luminance = 0.299f * color.red + 0.587f * color.green + 0.114f * color.blue
+    return if (luminance > 0.62f) Color(0xFF1A1A1A) else Color.White
 }
 
 @Composable
@@ -718,35 +781,44 @@ private fun ShiftButton(enabled: Boolean, pressed: Boolean, onDown: () -> Unit, 
 }
 
 @Composable
-fun DragHandle(index: Int, lastIndex: Int, onMove: (Int, Int) -> Unit) {
-    val indexState = rememberUpdatedState(index)
-    val lastState = rememberUpdatedState(lastIndex)
-    val moveState = rememberUpdatedState(onMove)
-    var accum by remember { mutableFloatStateOf(0f) }
-    Text(
-        text = "↕",
-        modifier = Modifier
+fun DragHandle(onDelta: (Float) -> Unit, onEnd: () -> Unit) {
+    val deltaState = rememberUpdatedState(onDelta)
+    val endState = rememberUpdatedState(onEnd)
+    val nested = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                return if (source == NestedScrollSource.UserInput) Offset(0f, available.y) else Offset.Zero
+            }
+        }
+    }
+    Box(
+        Modifier
             .size(40.dp)
+            .nestedScroll(nested)
             .pointerInput(Unit) {
-                val threshold = 48.dp.toPx()
-                detectVerticalDragGestures(
-                    onDragEnd = { accum = 0f },
-                    onDragCancel = { accum = 0f },
-                    onVerticalDrag = { _, dragAmount ->
-                        accum += dragAmount
-                        val from = indexState.value
-                        if (accum > threshold && from < lastState.value) {
-                            moveState.value(from, from + 1)
-                            accum -= threshold
-                        } else if (accum < -threshold && from > 0) {
-                            moveState.value(from, from - 1)
-                            accum += threshold
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            deltaState.value(change.position.y - change.previousPosition.y)
                         }
-                    },
-                )
+                    } finally {
+                        endState.value()
+                    }
+                }
             },
-        style = MaterialTheme.typography.titleMedium,
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.DragIndicator,
+            contentDescription = stringResource(R.string.reorder),
+        )
+    }
 }
 
 @Composable

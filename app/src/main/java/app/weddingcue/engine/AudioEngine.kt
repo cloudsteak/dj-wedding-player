@@ -50,6 +50,8 @@ class AudioEngine(
     private val listeners = CopyOnWriteArrayList<(EngineUi) -> Unit>()
     private val uiFlow = MutableStateFlow(emptyUi())
     val ui: StateFlow<EngineUi> = uiFlow
+    private val loadPlaceFlow = MutableStateFlow<LoadPlace?>(null)
+    val loadPlace: StateFlow<LoadPlace?> = loadPlaceFlow
 
     private val deckA = DeckPlayer(app, DeckId.A, handler, { onDeckEnded(DeckId.A) }, { onDeckError(DeckId.A) })
     private val deckB = DeckPlayer(app, DeckId.B, handler, { onDeckEnded(DeckId.B) }, { onDeckError(DeckId.B) })
@@ -116,6 +118,9 @@ class AudioEngine(
         }
         deckA.attachSession(deckA.player.audioSessionId)
         deckB.attachSession(deckB.player.audioSessionId)
+        val isolator = settings.snapshot().isolator
+        deckA.setIsolator(isolator)
+        deckB.setIsolator(isolator)
         applyDeckEq(DeckId.A)
         applyDeckEq(DeckId.B)
         applyVolumes()
@@ -149,6 +154,9 @@ class AudioEngine(
         queueOverlap = saved.queueOverlap
         autoSync = saved.autoSync
         autoGainDb = saved.autoGainDb
+        val isolator = saved.isolator
+        deckA.setIsolator(isolator)
+        deckB.setIsolator(isolator)
         refreshAutoGain(DeckId.A)
         refreshAutoGain(DeckId.B)
         transition = null
@@ -238,12 +246,22 @@ class AudioEngine(
         publish()
     }
 
+    fun setIsolator(enabled: Boolean) {
+        settings.setIsolator(enabled)
+        deckA.setIsolator(enabled)
+        deckB.setIsolator(enabled)
+    }
+
     fun nudgeOverlap(delta: Int) {
         if (mode == PlayMode.QUEUE) {
             setQueueOverlap(queueOverlap + delta)
         } else {
             setPlaylistOverlap(playlistOverlap + delta)
         }
+    }
+
+    fun rememberLoad(place: LoadPlace) {
+        loadPlaceFlow.value = place
     }
 
     fun loadTrack(deckId: DeckId, trackId: String) {
@@ -650,6 +668,7 @@ class AudioEngine(
 
     private fun loadPrepared(deckId: DeckId, item: Seq, byUser: Boolean, autoStart: Boolean) {
         val uri = item.playUri ?: return
+        if (!byUser) noteAutomaticLoad(item)
         val deck = deck(deckId)
         deck.cancelPending()
         deck.acceptEnd = false
@@ -823,6 +842,7 @@ class AudioEngine(
                     "failed",
                     false,
                     track?.durationMs ?: 0L,
+                    track?.musicalKey,
                 )
             }
         }
@@ -1111,6 +1131,15 @@ class AudioEngine(
             null
         }
         return StatusInfo(mode, activePlaylistName, nextTitle, countdown, false, false)
+    }
+
+    private fun noteAutomaticLoad(item: Seq) {
+        val place = when (sequenceKind) {
+            PlayMode.PLAYLIST -> activePlaylistId?.let { LoadPlace.Playlist(it, item.entryId) }
+            PlayMode.QUEUE -> LoadPlace.Queue(item.entryId)
+            else -> null
+        }
+        if (place != null) loadPlaceFlow.value = place
     }
 
     private fun ResolvedEntry.toSeq() = Seq(

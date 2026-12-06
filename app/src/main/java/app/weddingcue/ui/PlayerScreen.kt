@@ -36,7 +36,7 @@ import androidx.compose.material.icons.filled.Cable
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HelpOutline
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LinkOff
@@ -107,6 +107,7 @@ import app.weddingcue.model.PlayMode
 @Composable
 fun PlayerScreen(
     onLibrary: (DeckId?) -> Unit,
+    onBrowse: (DeckId) -> Unit,
     onPlaylists: () -> Unit,
     onQueue: () -> Unit,
     onSettings: () -> Unit,
@@ -200,8 +201,11 @@ fun PlayerScreen(
         }
         var waveformWindowMs by rememberSaveable { mutableLongStateOf(WAVEFORM_WINDOW_DEFAULT_MS) }
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val colorA = Color(settings.deckColorA)
+            val colorB = Color(settings.deckColorB)
             ChannelStrip(
                 label = "A",
+                accent = colorA,
                 auto = ui.mixer.gainAutoA,
                 gain = ui.displayedGainA,
                 hi = ui.mixer.eqHiA,
@@ -220,18 +224,20 @@ fun PlayerScreen(
                     DeckPane(
                         ui.deckA,
                         ui,
+                        colorA,
                         Modifier.weight(1f),
                         waveformWindowMs = waveformWindowMs,
                         onWaveformWindowMs = { waveformWindowMs = it },
-                        onLoad = { onLibrary(DeckId.A) },
+                        onLoad = { onBrowse(DeckId.A) },
                     )
                     DeckPane(
                         ui.deckB,
                         ui,
+                        colorB,
                         Modifier.weight(1f),
                         waveformWindowMs = waveformWindowMs,
                         onWaveformWindowMs = { waveformWindowMs = it },
-                        onLoad = { onLibrary(DeckId.B) },
+                        onLoad = { onBrowse(DeckId.B) },
                     )
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
@@ -268,6 +274,7 @@ fun PlayerScreen(
             }
             ChannelStrip(
                 label = "B",
+                accent = colorB,
                 auto = ui.mixer.gainAutoB,
                 gain = ui.displayedGainB,
                 hi = ui.mixer.eqHiB,
@@ -447,6 +454,7 @@ private fun SectionDivider() {
 private fun DeckPane(
     deck: DeckUi,
     ui: EngineUi,
+    accent: Color,
     modifier: Modifier,
     waveformWindowMs: Long,
     onWaveformWindowMs: (Long) -> Unit,
@@ -455,7 +463,8 @@ private fun DeckPane(
     val engine = LocalGraph.current.engine
     val title = if (deck.empty) stringResource(R.string.no_track) else deck.title
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.fillMaxWidth().height(4.dp).background(accent))
+        Text(title, color = accent, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         namedArtist(deck.artist)?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -503,7 +512,7 @@ private fun DeckPane(
                 }
                 CueButton(!deck.empty, atCue, hotCueColor, { engine.cueDown(deck.id) }, { engine.cueUp(deck.id) })
             }
-            DeckAction(Icons.Filled.FolderOpen, stringResource(R.string.load), filled = false, enabled = true, onClick = onLoad)
+            DeckAction(Icons.Filled.FileOpen, stringResource(R.string.load), filled = false, enabled = true, onClick = onLoad)
             DeckAction(Icons.Filled.Sync, stringResource(R.string.sync), filled = false, enabled = deck.syncEnabled) {
                 engine.sync(deck.id)
             }
@@ -669,6 +678,7 @@ private fun MasterControl(value: Float, meter: Float, onChange: (Float) -> Unit)
 @Composable
 private fun ChannelStrip(
     label: String,
+    accent: Color,
     auto: Boolean,
     gain: Float,
     hi: Float,
@@ -690,7 +700,7 @@ private fun ChannelStrip(
         StackedKnob(stringResource(R.string.eq_hi), hi, -1f..1f, onReset = { onEq(EqBand.HI, 0f) }) { onEq(EqBand.HI, it) }
         StackedKnob(stringResource(R.string.eq_mid), mid, -1f..1f, onReset = { onEq(EqBand.MID, 0f) }) { onEq(EqBand.MID, it) }
         StackedKnob(stringResource(R.string.eq_low), low, -1f..1f, onReset = { onEq(EqBand.LOW, 0f) }) { onEq(EqBand.LOW, it) }
-        Text(label, style = MaterialTheme.typography.titleMedium)
+        Text(label, color = accent, style = MaterialTheme.typography.titleMedium)
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
             VerticalFader(channel, onChannel, Modifier.width(36.dp).fillMaxHeight())
             LevelMeter(meter, Modifier.width(12.dp).fillMaxHeight())

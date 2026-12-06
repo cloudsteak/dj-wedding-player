@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import app.weddingcue.engine.MixMath
+import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +25,10 @@ data class PersistedSettings(
     val autoGainDb: Int = MixMath.DEFAULT_AUTO_GAIN_DB,
     val smartCue: Boolean = false,
     val gateCue: Boolean = false,
+    val isolator: Boolean = false,
     val mixer: MixerState,
+    val deckColorA: Int = DeckPalette.DEFAULT_A,
+    val deckColorB: Int = DeckPalette.DEFAULT_B,
 )
 
 class SettingsRepository(context: Context) {
@@ -110,6 +114,21 @@ class SettingsRepository(context: Context) {
         emit()
     }
 
+    fun setIsolator(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ISOLATOR, enabled).apply()
+        emit()
+    }
+
+    fun setDeckColorA(color: Int) {
+        prefs.edit().putInt(KEY_COLOR_A, color).apply()
+        emit()
+    }
+
+    fun setDeckColorB(color: Int) {
+        prefs.edit().putInt(KEY_COLOR_B, color).apply()
+        emit()
+    }
+
     fun replace(saved: PersistedSettings) {
         val mixer = saved.mixer
         prefs.edit()
@@ -126,6 +145,9 @@ class SettingsRepository(context: Context) {
             .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(saved.autoGainDb))
             .putBoolean(KEY_SMART_CUE, saved.smartCue)
             .putBoolean(KEY_GATE_CUE, saved.gateCue)
+            .putBoolean(KEY_ISOLATOR, saved.isolator)
+            .putInt(KEY_COLOR_A, saved.deckColorA)
+            .putInt(KEY_COLOR_B, saved.deckColorB)
             .putBoolean(KEY_GAIN_AUTO_A, mixer.gainAutoA)
             .putBoolean(KEY_GAIN_AUTO_B, mixer.gainAutoB)
             .putFloat(KEY_GAIN_A, mixer.gainKnobA)
@@ -202,7 +224,10 @@ class SettingsRepository(context: Context) {
             autoGainDb = MixMath.clampAutoGainDb(prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)),
             smartCue = prefs.getBoolean(KEY_SMART_CUE, false),
             gateCue = prefs.getBoolean(KEY_GATE_CUE, false),
+            isolator = prefs.getBoolean(KEY_ISOLATOR, false),
             mixer = mixer,
+            deckColorA = prefs.getInt(KEY_COLOR_A, DeckPalette.DEFAULT_A),
+            deckColorB = prefs.getInt(KEY_COLOR_B, DeckPalette.DEFAULT_B),
         )
     }
 
@@ -229,6 +254,9 @@ class SettingsRepository(context: Context) {
         private const val KEY_AUTO_GAIN_DB = "auto_gain_db"
         private const val KEY_SMART_CUE = "smart_cue"
         private const val KEY_GATE_CUE = "gate_cue"
+        private const val KEY_ISOLATOR = "isolator"
+        private const val KEY_COLOR_A = "deck_color_a"
+        private const val KEY_COLOR_B = "deck_color_b"
         private const val KEY_GAIN_AUTO_A = "gain_auto_a"
         private const val KEY_GAIN_AUTO_B = "gain_auto_b"
         private const val KEY_GAIN_A = "gain_a"
