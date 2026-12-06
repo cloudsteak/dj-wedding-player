@@ -5,6 +5,7 @@ import android.net.Uri
 import app.weddingcue.audio.OutputRouter
 import app.weddingcue.engine.AudioEngine
 import app.weddingcue.engine.MixMath
+import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
@@ -141,6 +142,7 @@ object BackupCodec {
             .put("deckColorB", settings.deckColorB)
             .put("ejectLock", settings.ejectLock)
             .put("keyNotation", settings.keyNotation.name)
+            .put("crossfaderCurve", settings.crossfaderCurve.name)
             .put(
                 "mixer",
                 JSONObject()
@@ -182,6 +184,9 @@ object BackupCodec {
             deckColorB = json.optInt("deckColorB", DeckPalette.DEFAULT_B),
             ejectLock = json.optBoolean("ejectLock", true),
             keyNotation = KeyNotation.fromStored(json.optString("keyNotation", KeyNotation.CAMELOT.name)),
+            crossfaderCurve = CrossfaderCurve.fromStored(
+                json.optString("crossfaderCurve", CrossfaderCurve.SLOW_FADE.name),
+            ),
             mixer = MixerState(
                 gainAutoA = mixer.optBoolean("gainAutoA", true),
                 gainAutoB = mixer.optBoolean("gainAutoB", true),

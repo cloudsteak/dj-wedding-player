@@ -47,7 +47,13 @@ fun QueueScreen(
             BackTitle(stringResource(R.string.mode_queue), onBack)
             MixControls(queue = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { graph.engine.startQueue() }, enabled = playable) {
+                Button(
+                    onClick = {
+                        graph.engine.startQueue()
+                        onPlayer()
+                    },
+                    enabled = playable,
+                ) {
                     Text(stringResource(R.string.autoplay))
                 }
                 TextButton(onClick = onAdd) { Text(stringResource(R.string.add_tracks)) }

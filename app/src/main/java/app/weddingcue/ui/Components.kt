@@ -182,6 +182,59 @@ private fun DeckSummary(label: String, deck: DeckUi, modifier: Modifier) {
 }
 
 @Composable
+fun Crossfader(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val callback = rememberUpdatedState(onChange)
+    val primary = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val mark = MaterialTheme.colorScheme.onSurface
+    Canvas(
+        modifier
+            .height(40.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val width = size.width.coerceAtLeast(1).toFloat()
+                    callback.value((offset.x / width).coerceIn(0f, 1f))
+                }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures { change, _ ->
+                    val width = size.width.coerceAtLeast(1).toFloat()
+                    callback.value((change.position.x / width).coerceIn(0f, 1f))
+                }
+            },
+    ) {
+        val railHeight = 8.dp.toPx()
+        val railTop = (size.height - railHeight) / 2f
+        drawRoundRect(
+            color = track,
+            topLeft = Offset(0f, railTop),
+            size = Size(size.width, railHeight),
+            cornerRadius = CornerRadius(4.dp.toPx()),
+        )
+        val centerX = size.width / 2f
+        val tickPad = 2.dp.toPx()
+        drawLine(
+            color = mark,
+            start = Offset(centerX, tickPad),
+            end = Offset(centerX, size.height - tickPad),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+        val gripWidth = 6.dp.toPx()
+        val gripHeight = 24.dp.toPx()
+        val x = value.coerceIn(0f, 1f) * size.width
+        val left = (x - gripWidth / 2f).coerceIn(0f, size.width - gripWidth)
+        val gripTop = (size.height - gripHeight) / 2f
+        drawRoundRect(
+            color = primary,
+            topLeft = Offset(left, gripTop),
+            size = Size(gripWidth, gripHeight),
+            cornerRadius = CornerRadius(3.dp.toPx()),
+        )
+    }
+}
+
+@Composable
 fun VerticalFader(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
     val callback = rememberUpdatedState(onChange)
     val primary = MaterialTheme.colorScheme.primary

@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.KeyNotation
 import androidx.core.content.ContextCompat
@@ -193,6 +194,25 @@ fun SettingsScreen(onBack: () -> Unit) {
                     SettingCard(stringResource(R.string.isolator)) {
                         Text(stringResource(R.string.isolator_body))
                         SwitchRow(stringResource(R.string.isolator), settings.isolator, graph.engine::setIsolator)
+                    }
+                    SettingCard(stringResource(R.string.crossfader_curve)) {
+                        Text(stringResource(R.string.crossfader_curve_body))
+                        RowChoice(
+                            stringResource(R.string.crossfader_slow_fade),
+                            settings.crossfaderCurve == CrossfaderCurve.SLOW_FADE,
+                        ) { graph.engine.setCrossfaderCurve(CrossfaderCurve.SLOW_FADE) }
+                        RowChoice(
+                            stringResource(R.string.crossfader_slow_cut),
+                            settings.crossfaderCurve == CrossfaderCurve.SLOW_CUT,
+                        ) { graph.engine.setCrossfaderCurve(CrossfaderCurve.SLOW_CUT) }
+                        RowChoice(
+                            stringResource(R.string.crossfader_fast_cut),
+                            settings.crossfaderCurve == CrossfaderCurve.FAST_CUT,
+                        ) { graph.engine.setCrossfaderCurve(CrossfaderCurve.FAST_CUT) }
+                        RowChoice(
+                            stringResource(R.string.crossfader_transition),
+                            settings.crossfaderCurve == CrossfaderCurve.TRANSITION,
+                        ) { graph.engine.setCrossfaderCurve(CrossfaderCurve.TRANSITION) }
                     }
                     SettingCard(stringResource(R.string.smart_cue)) {
                         Text(stringResource(R.string.smart_cue_body))

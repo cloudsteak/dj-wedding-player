@@ -87,7 +87,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -242,35 +241,25 @@ fun PlayerScreen(
                     )
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
-                    val density = LocalDensity.current
                     var crossfaderWidthPx by remember { mutableFloatStateOf(0f) }
-                    val thumbPx = with(density) { 4.dp.toPx() }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Slider(
-                            value = ui.mixer.crossfader,
-                            onValueChange = { raw ->
-                                val travel = (crossfaderWidthPx - thumbPx).coerceAtLeast(1f)
-                                val snapped = if (
-                                    crossfaderWidthPx > 0f &&
-                                    kotlin.math.abs(raw - 0.5f) * travel <= 5f
-                                ) {
-                                    0.5f
-                                } else {
-                                    raw
-                                }
-                                graph.engine.setCrossfader(snapped, fromUser = true)
-                            },
-                            modifier = Modifier
-                                .width(520.dp)
-                                .onSizeChanged { crossfaderWidthPx = it.width.toFloat() },
-                        )
-                        Box(
-                            Modifier
-                                .width(2.dp)
-                                .height(8.dp)
-                                .background(MaterialTheme.colorScheme.onSurface),
-                        )
-                    }
+                    Crossfader(
+                        value = ui.mixer.crossfader,
+                        onChange = { raw ->
+                            val travel = crossfaderWidthPx.coerceAtLeast(1f)
+                            val snapped = if (
+                                crossfaderWidthPx > 0f &&
+                                kotlin.math.abs(raw - 0.5f) * travel <= 5f
+                            ) {
+                                0.5f
+                            } else {
+                                raw
+                            }
+                            graph.engine.setCrossfader(snapped, fromUser = true)
+                        },
+                        modifier = Modifier
+                            .width(520.dp)
+                            .onSizeChanged { crossfaderWidthPx = it.width.toFloat() },
+                    )
                 }
             }
             ChannelStrip(

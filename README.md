@@ -64,7 +64,6 @@ These are left out on purpose. The buttons for them on a controller do nothing.
 - No pitch control. Songs always play at their original speed.
 - No key lock.
 - No loop.
-- No choice of crossfader curve. The crossfader is one straight blend, from deck A on the left to deck B on the right.
 - No separate ceremony list. Guest arrival uses a playlist or a queue. The ceremony is the same two decks, with you loading each song by hand.
 - No streaming. If the file is not on the tablet, it does not play.
 
@@ -78,9 +77,9 @@ The app opens on the player. There is no intro.
 
 1. **Player.** Deck A, the mixer, and deck B. This screen does not scroll.
 2. **Library.** Songs on the tablet, songs in Google Drive, and songs already downloaded from Drive.
-3. **Playlists.** Named lists of songs. Drag the handle to reorder them. Key and BPM sit beside the title. A song already in the list asks before it is added again. A is always the first load button, then B. They use the deck colors, and the screen returns to the player. Key beside the title is Classic (C, Am) or Camelot (1A, 1B), and starts as Camelot. Remove is an icon and asks first.
-4. **Queue.** One list you build for the next run of songs. Drag the handle to reorder. Key and BPM sit beside the title. Loading a song returns to the player. Remove asks first. Adding songs takes a copy. Changing the playlist later does not change the queue.
-5. **Settings.** Language, theme, deck colors, key notation, eject lock, screen awake, sound output, controller, storage, and the Google account.
+3. **Playlists.** Named lists of songs. Drag the handle to reorder them. Key and BPM sit beside the title. A song already in the list asks before it is added again. A is always the first load button, then B. They use the deck colors. Load and Autoplay both return to the player. Key beside the title is Classic (C, Am) or Camelot (1A, 1B), and starts as Camelot. Remove is an icon and asks first.
+4. **Queue.** One list you build for the next run of songs. Drag the handle to reorder. Key and BPM sit beside the title. Load and Autoplay both return to the player. Remove asks first. Adding songs takes a copy. Changing the playlist later does not change the queue.
+5. **Settings.** Language, theme, deck colors, key notation, crossfader curve, eject lock, screen awake, sound output, controller, storage, and the Google account.
 
 The other screens show a bar at the bottom with the titles on deck A and deck B. Tap that bar to go back to the player. Moving between screens does not stop the music.
 
@@ -104,7 +103,7 @@ Auto mix starts turned off. The overlap number is still kept.
 
 You cannot start an empty playlist or an empty queue. The button stays off, and the screen says so. A missing file stays in the list and is skipped. The last song ends and stays loaded. Nothing repeats.
 
-If nothing is playing, start puts the first playable song on deck A and plays it. If something is already playing, start only changes the mode. The current song finishes, then the next waiting song begins.
+If nothing is playing, start puts the first playable song on deck A and plays it. If the crossfade time is above 0, Autoplay also turns Auto mix on so the overlap is used. If something is already playing, start only changes the mode. The current song finishes, then the next waiting song begins.
 
 **Eject lock** starts turned on. When it is on, a playing deck will not take a new song. Stop that deck first. A playlist or a queue still loads its next song by itself.
 
@@ -115,7 +114,7 @@ The sound goes through this order: gain, then Hi / Mid / Low, then the channel f
 - **Gain** is Auto or Manual on each channel. Auto sets the level once when the song loads, so songs are closer in loudness. It does not move while the song plays.
 - **Hi, Mid, and Low** start in the middle, which is flat. Full up is +6 dB. In EQ mode, full down is −26 dB. In Isolator mode, full down silences that band. Isolator is chosen in Settings and starts turned off. Flat puts a knob back to the middle. Those three words stay in English in both languages.
 - **Channel faders** are up-and-down. Down is silence.
-- **Crossfader** left is deck A, right is deck B, middle is both.
+- **Crossfader** left is deck A, right is deck B, and in the middle both stay at full level, the same as at their own end stop. It is a handle on a flat rail, not a fill bar. Autoplay moves it to the deck that is playing. The curve is chosen in Settings: Slow fade (the start), Slow cut, Fast cut, or Transition.
 - **Master** is the final level. It starts at about three quarters.
 
 You can save up to 8 cue points on a song. Tap an empty pad to save the place you are at. Tap a filled pad to jump there and start the song from that point. When Gate cue is on, it jumps there and playback stops. Hold the pad and the song starts from there and keeps playing. Hold Shift and press a pad to remove that cue. If all 8 pads are full, remove one before you add another.
@@ -148,7 +147,7 @@ The first launch follows the tablet language when that language is Hungarian or 
 
 Song titles, artist names, and file names are never translated. If a file has no tags, the file name is the title and the artist is empty.
 
-The app remembers the language, the theme, the screen-awake switch, the last sound output, the playlists, the queue, the auto mix and overlap values, auto sync, smart cue, gate cue, isolator, eject lock, key notation, the deck colors, the mixer positions, the cue points, the beat data, the downloaded files, and the library folders. It remembers the Google account until you disconnect it.
+The app remembers the language, the theme, the screen-awake switch, the last sound output, the playlists, the queue, the auto mix and overlap values, auto sync, smart cue, gate cue, isolator, crossfader curve, eject lock, key notation, the deck colors, the mixer positions, the cue points, the beat data, the downloaded files, and the library folders. It remembers the Google account until you disconnect it.
 
 It does not remember which mode you were in, or which songs were loaded on the decks, after the app is fully closed. A new start is Manual, with empty decks.
 
@@ -351,7 +350,7 @@ A playlist or queue row whose file is gone stays in place and shows that it is u
 
 ### Backup and restore
 
-In **Settings**, under **Backup**, you can save every setting and bring it back. The backup includes the language, theme, keep awake, audio output, mixer, auto mix, overlap, auto sync, smart cue, gate cue, isolator, eject lock, key notation, deck colors, playlists, queue, cue points, beat data, and library folders. It does not copy the music files.
+In **Settings**, under **Backup**, you can save every setting and bring it back. The backup includes the language, theme, keep awake, audio output, mixer, auto mix, overlap, auto sync, smart cue, gate cue, isolator, crossfader curve, eject lock, key notation, deck colors, playlists, queue, cue points, beat data, and library folders. It does not copy the music files.
 
 There are three places:
 
@@ -438,7 +437,7 @@ Trying the app does not need the Lenovo. Do this only when that tablet is in fro
 
 These checks do not need the tablet. They are the tests that run for every pull request:
 
-- **Unit tests** check the rules: overlap is 0 to 30 and starts at 8, a song stops at 8 cues, the crossfader is one straight blend, sync moves position and does not change the speed, a missing song is skipped, and the pitch, tempo, and loop buttons on the FLX-2 do nothing.
+- **Unit tests** check the rules: overlap is 0 to 30 and starts at 8, a song stops at 8 cues, every crossfader curve keeps both decks full in the middle, sync moves position and does not change the speed, a missing song is skipped, and the pitch, tempo, and loop buttons on the FLX-2 do nothing.
 - **Lint** checks the Android project for common mistakes.
 - **Debug build** checks that the app still compiles into an installable package.
 

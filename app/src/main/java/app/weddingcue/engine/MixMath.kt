@@ -1,12 +1,14 @@
 package app.weddingcue.engine
 
+import app.weddingcue.model.CrossfaderCurve
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
  * Mixer math for WeddingCue.
- * The crossfader has one fixed linear law. There is no curve choice.
  * Playback speed is never an input or an output.
  */
 object MixMath {
@@ -28,11 +30,42 @@ object MixMath {
     fun nextFreeSlot(occupied: Set<Int>): Int? =
         (0 until MAX_CUES).firstOrNull { it !in occupied }
 
-    /** Position 0 is full A, position 1 is full B. The law is linear and fixed. */
-    fun crossfadeGain(deckA: Boolean, position: Float): Float {
+    /**
+     * Position 0 is full A, position 1 is full B.
+     * Every curve is full (1) at the center for both decks.
+     */
+    fun crossfadeGain(
+        deckA: Boolean,
+        position: Float,
+        curve: CrossfaderCurve = CrossfaderCurve.SLOW_FADE,
+    ): Float {
         val x = position.coerceIn(0f, 1f)
-        return if (deckA) 1f - x else x
+        val aFullUntil = when (curve) {
+            CrossfaderCurve.SLOW_FADE -> 0.58f
+            CrossfaderCurve.SLOW_CUT -> 0.74f
+            CrossfaderCurve.FAST_CUT -> 0.90f
+            CrossfaderCurve.TRANSITION -> 0.62f
+        }
+        return if (deckA) {
+            channelGain(x, fullUntil = aFullUntil, curve = curve)
+        } else {
+            channelGain(1f - x, fullUntil = aFullUntil, curve = curve)
+        }
     }
+
+    private fun channelGain(x: Float, fullUntil: Float, curve: CrossfaderCurve): Float {
+        if (x <= fullUntil) return 1f
+        if (fullUntil >= 1f) return 1f
+        val t = ((x - fullUntil) / (1f - fullUntil)).coerceIn(0f, 1f)
+        return when (curve) {
+            CrossfaderCurve.SLOW_FADE -> cosineDown(t)
+            CrossfaderCurve.TRANSITION -> cosineDown(t)
+            CrossfaderCurve.SLOW_CUT -> (1f - t).pow(1.7f)
+            CrossfaderCurve.FAST_CUT -> (1f - t).pow(3.2f)
+        }
+    }
+
+    private fun cosineDown(t: Float): Float = ((cos(t * PI) + 1.0) / 2.0).toFloat()
 
     fun knobToLinear(knob: Float): Float {
         val db = (knob.coerceIn(0f, 1f) * 24f) - 12f

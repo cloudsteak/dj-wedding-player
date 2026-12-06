@@ -106,7 +106,13 @@ private fun PlaylistIndex(onOpen: (String) -> Unit, onBack: () -> Unit, onPlayer
                         maxLines = 1,
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    TextButton(onClick = { graph.engine.startPlaylist(playlist.id) }, enabled = playlist.count > 0) {
+                    TextButton(
+                        onClick = {
+                            graph.engine.startPlaylist(playlist.id)
+                            onPlayer()
+                        },
+                        enabled = playlist.count > 0,
+                    ) {
                         Text(stringResource(R.string.autoplay), maxLines = 1)
                     }
                     TextButton(onClick = { scope.launch { graph.lists.addPlaylistToQueue(playlist.id) } }, enabled = playlist.count > 0) {
@@ -174,7 +180,13 @@ private fun PlaylistDetail(
             }
             MixControls(queue = false)
             Row {
-                Button(onClick = { graph.engine.startPlaylist(id) }, enabled = playable) {
+                Button(
+                    onClick = {
+                        graph.engine.startPlaylist(id)
+                        onPlayer()
+                    },
+                    enabled = playable,
+                ) {
                     Text(stringResource(R.string.autoplay))
                 }
                 TextButton(onClick = onAddTracks) { Text(stringResource(R.string.add_tracks)) }

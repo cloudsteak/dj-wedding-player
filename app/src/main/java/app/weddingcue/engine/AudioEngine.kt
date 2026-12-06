@@ -20,6 +20,7 @@ import app.weddingcue.data.PlaylistRepository
 import app.weddingcue.data.ResolvedEntry
 import app.weddingcue.data.SettingsRepository
 import app.weddingcue.data.WaveformStore
+import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.DeckView
 import app.weddingcue.model.EqBand
@@ -567,6 +568,12 @@ class AudioEngine(
         publish()
     }
 
+    fun setCrossfaderCurve(curve: CrossfaderCurve) {
+        settings.setCrossfaderCurve(curve)
+        applyVolumes()
+        publish()
+    }
+
     fun setMaster(value: Float) {
         mixer = mixer.copy(master = value.coerceIn(0f, 1f))
         persistMixer()
@@ -659,6 +666,21 @@ class AudioEngine(
         val index = AutoplayPlanner.firstPlayable(sequence.map { it.available }) ?: return
         program = DeckId.A
         cursor = index
+        deckA.userUnplayed = false
+        deckB.userUnplayed = false
+        armed = null
+        transition = null
+        // Crossfade needs auto mix. Autoplay with an overlap time turns it on.
+        if (currentOverlap() > 0) {
+            when (sequenceKind) {
+                PlayMode.PLAYLIST -> if (!playlistAutoMix) setPlaylistAutoMix(true)
+                PlayMode.QUEUE -> if (!queueAutoMix) setQueueAutoMix(true)
+                PlayMode.MANUAL -> Unit
+            }
+        }
+        setChannel(DeckId.A, 1f, fromUser = false)
+        setCrossfader(0f, fromUser = false)
+        persistMixer()
         loadPrepared(DeckId.A, sequence[index], byUser = false, autoStart = true)
     }
 
@@ -819,6 +841,7 @@ class AudioEngine(
             cursor = mix.index
             transition = null
             armed = null
+            setCrossfader(if (program == DeckId.B) 1f else 0f, fromUser = false)
             persistMixer()
             publish()
             return
@@ -843,6 +866,8 @@ class AudioEngine(
             persistMixer()
         } else {
             cursor = next
+            setCrossfader(if (program == DeckId.B) 1f else 0f, fromUser = false)
+            persistMixer()
             loadPrepared(program, sequence[next], byUser = false, autoStart = true)
         }
     }
@@ -876,16 +901,21 @@ class AudioEngine(
 
     private fun runAutoplay() {
         if (mode == PlayMode.MANUAL || transition != null) return
-        if (!deck(program).player.isPlaying) return
+        val playing = deck(program)
+        if (!playing.player.isPlaying && !playing.pendingStart) return
+        if (!playing.mediaReady) return
         if (!currentAutomix()) return
         val overlap = currentOverlap()
         if (overlap <= 0) return
         if (deck(program.other()).userUnplayed) return
-        val remaining = deck(program).remaining()
+        val remaining = playing.remaining()
+        if (remaining == Long.MAX_VALUE) return
         if (armed == null && AutoplayPlanner.shouldPreload(remaining, overlap)) {
-            val next = AutoplayPlanner.nextPlayable(sequence.map { it.available }, cursor) ?: return
-            armed = next
-            loadPrepared(program.other(), sequence[next], byUser = false, autoStart = false)
+            val next = AutoplayPlanner.nextPlayable(sequence.map { it.available }, cursor)
+            if (next != null) {
+                armed = next
+                loadPrepared(program.other(), sequence[next], byUser = false, autoStart = false)
+            }
         }
         if (armed != null && AutoplayPlanner.shouldBeginMix(remaining, overlap)) {
             beginMix(armed ?: return)
@@ -896,10 +926,9 @@ class AudioEngine(
         val from = program
         val to = from.other()
         val item = sequence.getOrNull(index) ?: return
-        if (deck(to).trackId != item.trackId || deck(to).player.isPlaying) {
-            if (deck(to).trackId != item.trackId) {
-                loadPrepared(to, item, byUser = false, autoStart = false)
-            }
+        val target = deck(to)
+        if (target.trackId != item.trackId) {
+            loadPrepared(to, item, byUser = false, autoStart = false)
         }
         setChannel(to, 1f, fromUser = false)
         transition = MixTransition(
@@ -911,9 +940,10 @@ class AudioEngine(
             fromCross = mixer.crossfader,
             toCross = if (to == DeckId.B) 1f else 0f,
         )
-        if (!deck(to).player.isPlaying && !deck(to).pendingStart) {
+        if (!target.player.isPlaying && !target.pendingStart) {
             play(to, manual = false)
         }
+        ensureTick()
     }
 
     private fun animateTransition() {
@@ -924,6 +954,8 @@ class AudioEngine(
         mixer = mixer.copy(crossfader = mix.fromCross + (mix.toCross - mix.fromCross) * progress)
         applyVolumes()
         if (progress >= 1f && !mix.persisted) {
+            mixer = mixer.copy(crossfader = mix.toCross)
+            applyVolumes()
             mix.persisted = true
             persistMixer()
         }
@@ -993,7 +1025,11 @@ class AudioEngine(
         val deck = deck(deckId)
         val gain = if (gainAuto(deckId)) deck.autoGainLinear else MixMath.knobToLinear(gainKnob(deckId))
         val channel = if (deckId == DeckId.A) mixer.channelA else mixer.channelB
-        val cross = MixMath.crossfadeGain(deckId == DeckId.A, mixer.crossfader)
+        val cross = MixMath.crossfadeGain(
+            deckId == DeckId.A,
+            mixer.crossfader,
+            settings.snapshot().crossfaderCurve,
+        )
         val (volume, boost) = MixMath.playerVolumeAndBoostMb(gain, channel, cross, mixer.master)
         deck.player.volume = volume
         deck.setBoost(boost)
@@ -1084,8 +1120,9 @@ class AudioEngine(
     private fun toUi(): EngineUi {
         val meterA = meter(DeckId.A)
         val meterB = meter(DeckId.B)
-        val masterA = meterA * mixer.channelA * MixMath.crossfadeGain(true, mixer.crossfader) * mixer.master
-        val masterB = meterB * mixer.channelB * MixMath.crossfadeGain(false, mixer.crossfader) * mixer.master
+        val curve = settings.snapshot().crossfaderCurve
+        val masterA = meterA * mixer.channelA * MixMath.crossfadeGain(true, mixer.crossfader, curve) * mixer.master
+        val masterB = meterB * mixer.channelB * MixMath.crossfadeGain(false, mixer.crossfader, curve) * mixer.master
         return EngineUi(
             deckA = deckUi(deckA),
             deckB = deckUi(deckB),

@@ -79,15 +79,22 @@ internal class DeckPlayer(
     init {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) {
-                    mediaReady = true
+                when (playbackState) {
+                    Player.STATE_READY -> mediaReady = true
+                    Player.STATE_IDLE -> mediaReady = false
+                    Player.STATE_ENDED -> {
+                        if (acceptEnd) {
+                            acceptEnd = false
+                            pendingStart = false
+                            onEnded()
+                        }
+                    }
                 }
-                if (playbackState == Player.STATE_ENDED && acceptEnd) {
-                    acceptEnd = false
-                    pendingStart = false
-                    onEnded()
-                }
-                if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
+                if (
+                    playbackState == Player.STATE_READY ||
+                    playbackState == Player.STATE_ENDED ||
+                    playbackState == Player.STATE_BUFFERING
+                ) {
                     handler.post { onPlayingChanged?.invoke() }
                 }
             }
@@ -114,7 +121,15 @@ internal class DeckPlayer(
 
     fun duration(): Long {
         val live = player.duration
-        return if (mediaReady && live > 0) live else storedDuration.coerceAtLeast(0L)
+        // Only trust ExoPlayer after READY. During BUFFERING it can still report
+        // the previous track's length, which breaks autoplay overlap timing.
+        return if (mediaReady && live > 0L) live else storedDuration.coerceAtLeast(0L)
+    }
+
+    fun remaining(): Long {
+        val length = duration()
+        if (length <= 0L) return Long.MAX_VALUE
+        return (length - position()).coerceAtLeast(0L)
     }
 
     fun resetMedia() {
@@ -126,8 +141,6 @@ internal class DeckPlayer(
         player.clearMediaItems()
         player.playWhenReady = false
     }
-
-    fun remaining(): Long = (duration() - position()).coerceAtLeast(0L)
 
     fun cancelPending() {
         token += 1

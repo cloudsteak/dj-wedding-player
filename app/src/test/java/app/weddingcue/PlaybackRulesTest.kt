@@ -7,6 +7,7 @@ import app.weddingcue.engine.MixMath
 import app.weddingcue.engine.SyncMath
 import app.weddingcue.midi.Flx2Decoder
 import app.weddingcue.midi.MidiAction
+import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.EqBand
 import org.junit.Assert.assertEquals
@@ -37,13 +38,17 @@ class PlaybackRulesTest {
     }
 
     @Test
-    fun crossfaderIsOneFixedLinearLaw() {
-        assertEquals(1f, MixMath.crossfadeGain(deckA = true, position = 0f), 0.001f)
-        assertEquals(0f, MixMath.crossfadeGain(deckA = false, position = 0f), 0.001f)
-        assertEquals(0.5f, MixMath.crossfadeGain(deckA = true, position = 0.5f), 0.001f)
-        assertEquals(0.5f, MixMath.crossfadeGain(deckA = false, position = 0.5f), 0.001f)
-        assertEquals(0f, MixMath.crossfadeGain(deckA = true, position = 1f), 0.001f)
-        assertEquals(1f, MixMath.crossfadeGain(deckA = false, position = 1f), 0.001f)
+    fun crossfaderKeepsBothDecksFullInTheMiddle() {
+        for (curve in CrossfaderCurve.entries) {
+            assertEquals(1f, MixMath.crossfadeGain(true, 0f, curve), 0.001f)
+            assertEquals(0f, MixMath.crossfadeGain(false, 0f, curve), 0.001f)
+            assertEquals(1f, MixMath.crossfadeGain(true, 0.5f, curve), 0.001f)
+            assertEquals(1f, MixMath.crossfadeGain(false, 0.5f, curve), 0.001f)
+            assertEquals(0f, MixMath.crossfadeGain(true, 1f, curve), 0.001f)
+            assertEquals(1f, MixMath.crossfadeGain(false, 1f, curve), 0.001f)
+        }
+        assertEquals(CrossfaderCurve.SLOW_FADE, CrossfaderCurve.fromStored(null))
+        assertEquals(CrossfaderCurve.FAST_CUT, CrossfaderCurve.fromStored("FAST_CUT"))
     }
 
     @Test

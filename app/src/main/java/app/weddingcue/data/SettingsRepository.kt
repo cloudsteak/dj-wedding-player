@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import app.weddingcue.engine.MixMath
+import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
@@ -32,6 +33,7 @@ data class PersistedSettings(
     val deckColorB: Int = DeckPalette.DEFAULT_B,
     val ejectLock: Boolean = true,
     val keyNotation: KeyNotation = KeyNotation.CAMELOT,
+    val crossfaderCurve: CrossfaderCurve = CrossfaderCurve.SLOW_FADE,
 )
 
 class SettingsRepository(context: Context) {
@@ -142,6 +144,11 @@ class SettingsRepository(context: Context) {
         emit()
     }
 
+    fun setCrossfaderCurve(curve: CrossfaderCurve) {
+        prefs.edit().putString(KEY_CROSS_CURVE, curve.name).apply()
+        emit()
+    }
+
     fun replace(saved: PersistedSettings) {
         val mixer = saved.mixer
         prefs.edit()
@@ -163,6 +170,7 @@ class SettingsRepository(context: Context) {
             .putInt(KEY_COLOR_B, saved.deckColorB)
             .putBoolean(KEY_EJECT_LOCK, saved.ejectLock)
             .putString(KEY_NOTATION, saved.keyNotation.name)
+            .putString(KEY_CROSS_CURVE, saved.crossfaderCurve.name)
             .putBoolean(KEY_GAIN_AUTO_A, mixer.gainAutoA)
             .putBoolean(KEY_GAIN_AUTO_B, mixer.gainAutoB)
             .putFloat(KEY_GAIN_A, mixer.gainKnobA)
@@ -245,6 +253,9 @@ class SettingsRepository(context: Context) {
             deckColorB = prefs.getInt(KEY_COLOR_B, DeckPalette.DEFAULT_B),
             ejectLock = prefs.getBoolean(KEY_EJECT_LOCK, true),
             keyNotation = KeyNotation.fromStored(prefs.getString(KEY_NOTATION, KeyNotation.CAMELOT.name)),
+            crossfaderCurve = CrossfaderCurve.fromStored(
+                prefs.getString(KEY_CROSS_CURVE, CrossfaderCurve.SLOW_FADE.name),
+            ),
         )
     }
 
@@ -276,6 +287,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_COLOR_B = "deck_color_b"
         private const val KEY_EJECT_LOCK = "eject_lock"
         private const val KEY_NOTATION = "key_notation"
+        private const val KEY_CROSS_CURVE = "crossfader_curve"
         private const val KEY_GAIN_AUTO_A = "gain_auto_a"
         private const val KEY_GAIN_AUTO_B = "gain_auto_b"
         private const val KEY_GAIN_A = "gain_a"
