@@ -2,6 +2,7 @@ package app.weddingcue.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +47,7 @@ import app.weddingcue.data.PlaylistSummary
 import app.weddingcue.data.ResolvedEntry
 import app.weddingcue.engine.LoadPlace
 import app.weddingcue.model.DeckId
+import app.weddingcue.model.PlaylistSort
 import kotlinx.coroutines.launch
 
 @Composable
@@ -180,6 +183,33 @@ private fun PlaylistDetail(
     val summaries by graph.lists.summaries().collectAsState(initial = emptyList())
     val name = summaries.firstOrNull { it.id == id }?.name ?: ""
     val playable = entries.any { it.available }
+    // Default view = drag-editable working order. Date added is a separate sort.
+    var sortMode by remember(id) { mutableStateOf(PlaylistSort.DEFAULT) }
+    var shuffled by remember(id) { mutableStateOf(false) }
+    fun applySort(sort: PlaylistSort) {
+        scope.launch {
+            graph.lists.sortPlaylist(id, sort)
+            graph.engine.onListsChanged()
+            sortMode = sort
+            shuffled = false
+        }
+    }
+    fun applyShuffle() {
+        scope.launch {
+            graph.lists.shufflePlaylist(id)
+            graph.engine.onListsChanged()
+            shuffled = true
+        }
+    }
+    fun applyReset() {
+        scope.launch {
+            graph.lists.resetPlaylistOrder(id)
+            graph.engine.onListsChanged()
+            sortMode = PlaylistSort.DEFAULT
+            shuffled = false
+        }
+    }
+    val canDrag = sortMode == PlaylistSort.DEFAULT && !shuffled
     ScreenColumn(onPlayer) {
         Column(Modifier.fillMaxSize().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -210,6 +240,52 @@ private fun PlaylistDetail(
                     Text(stringResource(R.string.all_to_queue))
                 }
             }
+            if (entries.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlaylistSortChip(
+                        label = stringResource(R.string.playlist_sort_default),
+                        selected = sortMode == PlaylistSort.DEFAULT && !shuffled,
+                        onClick = { applySort(PlaylistSort.DEFAULT) },
+                    )
+                    PlaylistSortChip(
+                        label = stringResource(R.string.playlist_sort_date_added),
+                        selected = sortMode == PlaylistSort.DATE_ADDED && !shuffled,
+                        onClick = { applySort(PlaylistSort.DATE_ADDED) },
+                    )
+                    PlaylistSortChip(
+                        label = stringResource(R.string.playlist_sort_bpm),
+                        selected = sortMode == PlaylistSort.BPM && !shuffled,
+                        onClick = { applySort(PlaylistSort.BPM) },
+                    )
+                    PlaylistSortChip(
+                        label = stringResource(R.string.playlist_sort_key),
+                        selected = sortMode == PlaylistSort.KEY && !shuffled,
+                        onClick = { applySort(PlaylistSort.KEY) },
+                    )
+                    PlaylistSortChip(
+                        label = stringResource(R.string.playlist_sort_duration),
+                        selected = sortMode == PlaylistSort.DURATION && !shuffled,
+                        onClick = { applySort(PlaylistSort.DURATION) },
+                    )
+                    PlaylistSortChip(
+                        label = stringResource(R.string.playlist_sort_random),
+                        selected = shuffled,
+                        onClick = { applyShuffle() },
+                    )
+                    TextButton(
+                        onClick = { applyReset() },
+                        enabled = sortMode != PlaylistSort.DEFAULT || shuffled,
+                    ) {
+                        Text(stringResource(R.string.playlist_sort_reset))
+                    }
+                }
+            }
             if (entries.isEmpty()) {
                 Text(stringResource(R.string.empty_playlist))
             }
@@ -223,9 +299,10 @@ private fun PlaylistDetail(
                             index = index,
                             last = entries.lastIndex,
                             focused = focused,
+                            reorderable = canDrag,
                             onMove = { from, to ->
                                 scope.launch {
-                                    graph.lists.moveEntry(id, from, to)
+                                    graph.lists.moveEntry(id, from, to, editDefault = canDrag)
                                     graph.engine.onListsChanged()
                                 }
                             },
@@ -249,6 +326,15 @@ private fun PlaylistDetail(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlaylistSortChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (selected) {
+        Button(onClick = onClick) { Text(label, maxLines = 1) }
+    } else {
+        OutlinedButton(onClick = onClick) { Text(label, maxLines = 1) }
     }
 }
 

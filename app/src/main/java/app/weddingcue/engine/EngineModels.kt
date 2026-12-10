@@ -44,6 +44,7 @@ data class EngineUi(
     val view: DeckView,
     val playlistAutoMix: Boolean,
     val queueAutoMix: Boolean,
+    val playlistLoop: Boolean = false,
     val playlistOverlap: Int,
     val queueOverlap: Int,
     val autoSync: Boolean,

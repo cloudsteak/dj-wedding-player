@@ -55,7 +55,15 @@ data class PlaylistEntity(
 data class PlaylistEntryEntity(
     @PrimaryKey val entryId: String,
     val playlistId: String,
+    /** Current play / list order (any active sort). */
     val position: Int,
+    /** Original addition time. Never changed by drag or sorts. */
+    val addedOrder: Int = 0,
+    /**
+     * Default view order. Starts as [addedOrder]; drag in default mode updates it.
+     * Reset and "Default" restore [position] from this.
+     */
+    val defaultOrder: Int = 0,
     val trackId: String,
     val title: String,
     val artist: String,

@@ -23,6 +23,7 @@ data class PersistedSettings(
     val autoSync: Boolean,
     val playlistAutoMix: Boolean,
     val queueAutoMix: Boolean,
+    val playlistLoop: Boolean = false,
     val playlistOverlap: Int,
     val queueOverlap: Int,
     val autoGainDb: Int = MixMath.DEFAULT_AUTO_GAIN_DB,
@@ -48,6 +49,7 @@ data class PersistedSettings(
             autoSync = false,
             playlistAutoMix = false,
             queueAutoMix = false,
+            playlistLoop = false,
             playlistOverlap = MixMath.DEFAULT_OVERLAP,
             queueOverlap = MixMath.DEFAULT_OVERLAP,
             autoGainDb = MixMath.DEFAULT_AUTO_GAIN_DB,
@@ -128,6 +130,11 @@ class SettingsRepository(context: Context) {
         emit()
     }
 
+    fun setPlaylistLoop(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PL_LOOP, enabled).apply()
+        emit()
+    }
+
     fun setPlaylistOverlap(seconds: Int) {
         prefs.edit().putInt(KEY_PL_OVERLAP, MixMath.clampOverlap(seconds)).apply()
         emit()
@@ -200,6 +207,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_AUTO_SYNC, saved.autoSync)
             .putBoolean(KEY_PL_MIX, saved.playlistAutoMix)
             .putBoolean(KEY_Q_MIX, saved.queueAutoMix)
+            .putBoolean(KEY_PL_LOOP, saved.playlistLoop)
             .putInt(KEY_PL_OVERLAP, MixMath.clampOverlap(saved.playlistOverlap))
             .putInt(KEY_Q_OVERLAP, MixMath.clampOverlap(saved.queueOverlap))
             .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(saved.autoGainDb))
@@ -284,6 +292,7 @@ class SettingsRepository(context: Context) {
             autoSync = prefs.getBoolean(KEY_AUTO_SYNC, false),
             playlistAutoMix = prefs.getBoolean(KEY_PL_MIX, false),
             queueAutoMix = prefs.getBoolean(KEY_Q_MIX, false),
+            playlistLoop = prefs.getBoolean(KEY_PL_LOOP, false),
             playlistOverlap = MixMath.clampOverlap(prefs.getInt(KEY_PL_OVERLAP, MixMath.DEFAULT_OVERLAP)),
             queueOverlap = MixMath.clampOverlap(prefs.getInt(KEY_Q_OVERLAP, MixMath.DEFAULT_OVERLAP)),
             autoGainDb = MixMath.clampAutoGainDb(prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)),
@@ -321,6 +330,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_AUTO_SYNC = "auto_sync"
         private const val KEY_PL_MIX = "playlist_auto_mix"
         private const val KEY_Q_MIX = "queue_auto_mix"
+        private const val KEY_PL_LOOP = "playlist_loop"
         private const val KEY_PL_OVERLAP = "playlist_overlap"
         private const val KEY_Q_OVERLAP = "queue_overlap"
         private const val KEY_AUTO_GAIN_DB = "auto_gain_db"

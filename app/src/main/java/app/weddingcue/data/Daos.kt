@@ -164,8 +164,14 @@ interface PlaylistDao {
     @Query("UPDATE playlist_entries SET position = :position WHERE entryId = :entryId")
     suspend fun updatePosition(entryId: String, position: Int)
 
+    @Query("UPDATE playlist_entries SET defaultOrder = :defaultOrder WHERE entryId = :entryId")
+    suspend fun updateDefaultOrder(entryId: String, defaultOrder: Int)
+
     @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_entries WHERE playlistId = :playlistId")
     suspend fun maxPosition(playlistId: String): Int
+
+    @Query("SELECT COALESCE(MAX(addedOrder), -1) FROM playlist_entries WHERE playlistId = :playlistId")
+    suspend fun maxAddedOrder(playlistId: String): Int
 
     @Query("SELECT * FROM playlists")
     suspend fun all(): List<PlaylistEntity>

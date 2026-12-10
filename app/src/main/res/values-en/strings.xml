@@ -5,6 +5,8 @@
     <string name="mode_playlist">Playlist</string>
     <string name="mode_queue">Queue</string>
     <string name="auto_mix">Auto mix</string>
+    <string name="playlist_loop">Loop</string>
+    <string name="playlist_loop_hint">When the playlist ends, it starts again from the beginning.</string>
     <string name="overlap">Overlap</string>
     <string name="overlap_less">Less overlap</string>
     <string name="overlap_more">More overlap</string>
@@ -27,11 +29,13 @@
     <string name="master_controls_volume_body">When it is on, Master also controls the tablet media volume. During soundcheck you only need one control. The tablet volume buttons stay in sync with Master. Master fully up is the tablet’s clean maximum output.</string>
     <string name="shift">Shift</string>
     <string name="sync">Sync</string>
+    <string name="sync_hint">Matches the tempo of the other deck.</string>
     <string name="view_waveform">Waveform</string>
     <string name="waveform_zoom_in">Zoom in</string>
     <string name="waveform_zoom_out">Zoom out</string>
     <string name="view_deck">Deck</string>
     <string name="load">Load</string>
+    <string name="load_hint">Loads the song onto this deck.</string>
     <string name="load_choose">Choose where the song comes from.</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
@@ -161,6 +165,13 @@
     <string name="playlist_meta">%1$d tracks · %2$s</string>
     <string name="clear_queue">Clear</string>
     <string name="add_tracks">Add tracks</string>
+    <string name="playlist_sort_default">Default</string>
+    <string name="playlist_sort_date_added">Date added</string>
+    <string name="playlist_sort_bpm">BPM</string>
+    <string name="playlist_sort_key">Key</string>
+    <string name="playlist_sort_duration">Length</string>
+    <string name="playlist_sort_random">Shuffle</string>
+    <string name="playlist_sort_reset">Reset</string>
     <string name="all_to_queue">All tracks to the queue</string>
     <string name="google_account">Google account</string>
     <string name="storage">Storage</string>
@@ -223,6 +234,7 @@
     <string name="icon_queue">Queue</string>
     <string name="icon_auto_mix">Auto mix</string>
     <string name="icon_auto_sync">Sync</string>
+    <string name="icon_playlist_loop">Loop</string>
     <string name="icon_waveform">Wave</string>
     <string name="icon_deck">Deck</string>
     <string name="icon_library">Library</string>

@@ -10,6 +10,7 @@ import app.weddingcue.midi.MidiAction
 import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.EqBand
+import app.weddingcue.model.keySortIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -119,7 +120,9 @@ class PlaybackRulesTest {
         assertEquals(1, AutoplayPlanner.firstPlayable(flags))
         assertEquals(3, AutoplayPlanner.nextPlayable(flags, after = 1))
         assertNull(AutoplayPlanner.nextPlayable(flags, after = 3))
+        assertEquals(1, AutoplayPlanner.nextPlayable(flags, after = 3, loop = true))
         assertNull(AutoplayPlanner.firstPlayable(listOf(false, false)))
+        assertNull(AutoplayPlanner.nextPlayable(listOf(false, false), after = 0, loop = true))
     }
 
     @Test
@@ -169,6 +172,13 @@ class PlaybackRulesTest {
         assertFalse(CuePoints.storesOnShortRelease(positionMs = 40, cueMs = 0))
         assertTrue(CuePoints.storesOnShortRelease(positionMs = 10_000, cueMs = 0))
         assertTrue(CuePoints.HOLD_MS <= 250L)
+    }
+
+    @Test
+    fun keySortPutsCamelotInWheelOrder() {
+        assertTrue(keySortIndex("Am") < keySortIndex("Em"))
+        assertTrue(keySortIndex("C") < keySortIndex("G"))
+        assertTrue(keySortIndex(null) > keySortIndex("Am"))
     }
 
     @Test

@@ -1,5 +1,7 @@
 package app.weddingcue.data
 
+import app.weddingcue.model.PlaylistSort
+import app.weddingcue.model.keySortIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -55,22 +57,68 @@ class PlaylistRepository(
     }
 
     suspend fun addTrack(playlistId: String, track: TrackEntity) = withContext(Dispatchers.IO) {
-        val position = db.playlists().maxPosition(playlistId) + 1
-        db.playlists().insertEntry(entryFrom(playlistId, position, track))
+        val next = maxOf(
+            db.playlists().maxPosition(playlistId),
+            db.playlists().maxAddedOrder(playlistId),
+        ) + 1
+        db.playlists().insertEntry(entryFrom(playlistId, next, next, next, track))
     }
 
     suspend fun removeEntry(entryId: String) = withContext(Dispatchers.IO) {
         db.playlists().deleteEntry(entryId)
     }
 
-    suspend fun moveEntry(playlistId: String, from: Int, to: Int) = withContext(Dispatchers.IO) {
+    suspend fun moveEntry(
+        playlistId: String,
+        from: Int,
+        to: Int,
+        editDefault: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
         val items = db.playlists().entries(playlistId).toMutableList()
         if (from !in items.indices || to !in items.indices || from == to) return@withContext
         val moved = items.removeAt(from)
         items.add(to, moved)
         items.forEachIndexed { index, entry ->
             db.playlists().updatePosition(entry.entryId, index)
+            // Drag in default mode updates the remembered default view.
+            if (editDefault) db.playlists().updateDefaultOrder(entry.entryId, index)
         }
+    }
+
+    suspend fun sortPlaylist(playlistId: String, sort: PlaylistSort) = withContext(Dispatchers.IO) {
+        val resolved = resolvedPlaylist(playlistId)
+        if (resolved.isEmpty()) return@withContext
+        val byId = db.playlists().entries(playlistId).associateBy { it.entryId }
+        val ordered = when (sort) {
+            PlaylistSort.DEFAULT ->
+                resolved.sortedBy { byId[it.entryId]?.defaultOrder ?: Int.MAX_VALUE }
+            PlaylistSort.DATE_ADDED ->
+                resolved.sortedBy { byId[it.entryId]?.addedOrder ?: Int.MAX_VALUE }
+            PlaylistSort.BPM -> resolved.sortedWith(
+                compareBy<ResolvedEntry, Float?>(nullsLast()) { it.bpm }.thenBy { it.title },
+            )
+            PlaylistSort.KEY -> resolved.sortedWith(
+                compareBy<ResolvedEntry> { keySortIndex(it.musicalKey) }.thenBy { it.title },
+            )
+            PlaylistSort.DURATION -> resolved.sortedWith(
+                compareBy<ResolvedEntry> { it.durationMs }.thenBy { it.title },
+            )
+        }
+        ordered.forEachIndexed { index, entry ->
+            db.playlists().updatePosition(entry.entryId, index)
+        }
+    }
+
+    suspend fun shufflePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+        val items = db.playlists().entries(playlistId).shuffled()
+        items.forEachIndexed { index, entry ->
+            db.playlists().updatePosition(entry.entryId, index)
+        }
+    }
+
+    /** Restore play order to the default (drag-editable) view. */
+    suspend fun resetPlaylistOrder(playlistId: String) = withContext(Dispatchers.IO) {
+        sortPlaylist(playlistId, PlaylistSort.DEFAULT)
     }
 
     suspend fun addToQueue(track: TrackEntity) = withContext(Dispatchers.IO) {
@@ -165,10 +213,18 @@ class PlaylistRepository(
         )
     }
 
-    private fun entryFrom(playlistId: String, position: Int, track: TrackEntity) = PlaylistEntryEntity(
+    private fun entryFrom(
+        playlistId: String,
+        position: Int,
+        addedOrder: Int,
+        defaultOrder: Int,
+        track: TrackEntity,
+    ) = PlaylistEntryEntity(
         entryId = UUID.randomUUID().toString(),
         playlistId = playlistId,
         position = position,
+        addedOrder = addedOrder,
+        defaultOrder = defaultOrder,
         trackId = track.id,
         title = track.title,
         artist = track.artist,

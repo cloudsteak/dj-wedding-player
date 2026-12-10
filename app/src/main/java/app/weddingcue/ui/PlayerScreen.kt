@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Queue
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.SportsEsports
@@ -180,6 +181,15 @@ fun PlayerScreen(
                         enabled = !manual,
                     ) {
                         if (ui.mode == PlayMode.QUEUE) graph.engine.setQueueAutoMix(!autoMixOn) else graph.engine.setPlaylistAutoMix(!autoMixOn)
+                    }
+                    IconTool(
+                        Icons.Filled.Repeat,
+                        stringResource(R.string.icon_playlist_loop),
+                        stringResource(R.string.playlist_loop_hint),
+                        ui.mode == PlayMode.PLAYLIST && ui.playlistLoop,
+                        enabled = ui.mode == PlayMode.PLAYLIST,
+                    ) {
+                        graph.engine.setPlaylistLoop(!ui.playlistLoop)
                     }
                     IconTool(
                         Icons.Filled.Sync,
@@ -648,8 +658,21 @@ private fun DeckPane(
                 }
                 CueButton(!deck.empty, atCue, hotCueColor, { engine.cueDown(deck.id) }, { engine.cueUp(deck.id) })
             }
-            DeckAction(Icons.Filled.FileOpen, stringResource(R.string.load), filled = false, enabled = true, onClick = onLoad)
-            DeckAction(Icons.Filled.Sync, stringResource(R.string.sync), filled = false, enabled = deck.syncEnabled) {
+            DeckAction(
+                Icons.Filled.FileOpen,
+                stringResource(R.string.load),
+                filled = false,
+                enabled = true,
+                hint = stringResource(R.string.load_hint),
+                onClick = onLoad,
+            )
+            DeckAction(
+                Icons.Filled.Sync,
+                stringResource(R.string.sync),
+                filled = false,
+                enabled = deck.syncEnabled,
+                hint = stringResource(R.string.sync_hint),
+            ) {
                 engine.sync(deck.id)
             }
         }
@@ -778,13 +801,14 @@ private fun DeckAction(
     filled: Boolean,
     enabled: Boolean,
     wide: Boolean = false,
+    hint: String = label,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val buttonModifier = if (wide) Modifier.fillMaxWidth() else Modifier
     TooltipBox(
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-        tooltip = { PlainTooltip { Text(label) } },
+        tooltip = { PlainTooltip { Text(hint) } },
         state = rememberTooltipState(),
         modifier = modifier,
     ) {

@@ -5,6 +5,8 @@
     <string name="mode_playlist">Lista</string>
     <string name="mode_queue">Várólista</string>
     <string name="auto_mix">Automatikus keverés</string>
+    <string name="playlist_loop">Ismétlés</string>
+    <string name="playlist_loop_hint">Ha a lista végére ér, elölről kezdi.</string>
     <string name="overlap">Átfedés</string>
     <string name="overlap_less">Kevesebb átfedés</string>
     <string name="overlap_more">Több átfedés</string>
@@ -27,11 +29,13 @@
     <string name="master_controls_volume_body">Ha be van kapcsolva, a Master a tablet zene hangerejét is vezérli. Hangpróbán így elég egy vezérlő. A tableten lévő hangerőgombok is a Masterhez igazodnak. A Master teljesen feltekerve a tablet maximális, tiszta kimenete.</string>
     <string name="shift">Shift</string>
     <string name="sync">Szinkron</string>
+    <string name="sync_hint">A másik deck tempójához igazítja.</string>
     <string name="view_waveform">Hullámforma</string>
     <string name="view_deck">Deck</string>
     <string name="waveform_zoom_in">Nagyítás</string>
     <string name="waveform_zoom_out">Kicsinyítés</string>
     <string name="load">Betöltés</string>
+    <string name="load_hint">A számot erre a deckre tölti.</string>
     <string name="load_choose">Válassz, honnan töltöd a számot.</string>
     <string name="play">Lejátszás</string>
     <string name="pause">Szünet</string>
@@ -161,6 +165,13 @@
     <string name="playlist_meta">%1$d szám · %2$s</string>
     <string name="clear_queue">Ürítés</string>
     <string name="add_tracks">Szám hozzáadása</string>
+    <string name="playlist_sort_default">Alap</string>
+    <string name="playlist_sort_date_added">Hozzáadva</string>
+    <string name="playlist_sort_bpm">BPM</string>
+    <string name="playlist_sort_key">Hangnem</string>
+    <string name="playlist_sort_duration">Hossz</string>
+    <string name="playlist_sort_random">Random</string>
+    <string name="playlist_sort_reset">Alaphelyzet</string>
     <string name="all_to_queue">Minden szám a várólistára</string>
     <string name="google_account">Google-fiók</string>
     <string name="storage">Tárhely</string>
@@ -223,6 +234,7 @@
     <string name="icon_queue">Váró</string>
     <string name="icon_auto_mix">Autokeverés</string>
     <string name="icon_auto_sync">Szinkron</string>
+    <string name="icon_playlist_loop">Ismétlés</string>
     <string name="icon_waveform">Hullám</string>
     <string name="icon_deck">Deck</string>
     <string name="icon_library">Könyvtár</string>

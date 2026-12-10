@@ -133,6 +133,7 @@ object BackupCodec {
             .put("autoSync", settings.autoSync)
             .put("playlistAutoMix", settings.playlistAutoMix)
             .put("queueAutoMix", settings.queueAutoMix)
+            .put("playlistLoop", settings.playlistLoop)
             .put("playlistOverlap", settings.playlistOverlap)
             .put("queueOverlap", settings.queueOverlap)
             .put("autoGainDb", settings.autoGainDb)
@@ -177,6 +178,7 @@ object BackupCodec {
             autoSync = json.optBoolean("autoSync", false),
             playlistAutoMix = json.optBoolean("playlistAutoMix", false),
             queueAutoMix = json.optBoolean("queueAutoMix", false),
+            playlistLoop = json.optBoolean("playlistLoop", false),
             playlistOverlap = json.optInt("playlistOverlap", 8),
             queueOverlap = json.optInt("queueOverlap", 8),
             autoGainDb = MixMath.clampAutoGainDb(json.optInt("autoGainDb", MixMath.DEFAULT_AUTO_GAIN_DB)),
@@ -216,6 +218,8 @@ object BackupCodec {
                 JSONObject()
                     .put("entryId", entry.entryId)
                     .put("position", entry.position)
+                    .put("addedOrder", entry.addedOrder)
+                    .put("defaultOrder", entry.defaultOrder)
                     .put("trackId", entry.trackId)
                     .put("title", entry.title)
                     .put("artist", entry.artist)
@@ -231,6 +235,8 @@ object BackupCodec {
 private data class WireEntry(
     val entryId: String,
     val position: Int,
+    val addedOrder: Int,
+    val defaultOrder: Int,
     val trackId: String,
     val title: String,
     val artist: String,
@@ -240,22 +246,31 @@ private data class WireEntry(
     val source: String,
 )
 
-private fun PlaylistEntryEntity.toWire() = WireEntry(entryId, position, trackId, title, artist, fileName, durationMs, playUri, source)
+private fun PlaylistEntryEntity.toWire() =
+    WireEntry(entryId, position, addedOrder, defaultOrder, trackId, title, artist, fileName, durationMs, playUri, source)
 
-private fun QueueEntryEntity.toWire() = WireEntry(entryId, position, trackId, title, artist, fileName, durationMs, playUri, source)
+private fun QueueEntryEntity.toWire() =
+    WireEntry(entryId, position, position, position, trackId, title, artist, fileName, durationMs, playUri, source)
 
-private fun JSONObject.toPlaylistEntry(playlistId: String) = PlaylistEntryEntity(
-    entryId = getString("entryId"),
-    playlistId = playlistId,
-    position = optInt("position"),
-    trackId = getString("trackId"),
-    title = optString("title"),
-    artist = optString("artist"),
-    fileName = optString("fileName"),
-    durationMs = optLong("durationMs"),
-    playUri = optStringOrNull("playUri"),
-    source = optString("source"),
-)
+private fun JSONObject.toPlaylistEntry(playlistId: String): PlaylistEntryEntity {
+    val position = optInt("position")
+    val addedOrder = if (has("addedOrder")) optInt("addedOrder") else position
+    val defaultOrder = if (has("defaultOrder")) optInt("defaultOrder") else position
+    return PlaylistEntryEntity(
+        entryId = getString("entryId"),
+        playlistId = playlistId,
+        position = position,
+        addedOrder = addedOrder,
+        defaultOrder = defaultOrder,
+        trackId = getString("trackId"),
+        title = optString("title"),
+        artist = optString("artist"),
+        fileName = optString("fileName"),
+        durationMs = optLong("durationMs"),
+        playUri = optStringOrNull("playUri"),
+        source = optString("source"),
+    )
+}
 
 private fun JSONObject.toQueueEntry(index: Int) = QueueEntryEntity(
     entryId = getString("entryId"),

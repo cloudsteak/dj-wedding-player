@@ -69,6 +69,7 @@ class AudioEngine(
     private var view: DeckView = DeckView.WAVEFORM
     private var playlistAutoMix: Boolean = settings.snapshot().playlistAutoMix
     private var queueAutoMix: Boolean = settings.snapshot().queueAutoMix
+    private var playlistLoop: Boolean = settings.snapshot().playlistLoop
     private var playlistOverlap: Int = settings.snapshot().playlistOverlap
     private var queueOverlap: Int = settings.snapshot().queueOverlap
     private var autoSync: Boolean = settings.snapshot().autoSync
@@ -196,6 +197,7 @@ class AudioEngine(
         mixer = saved.mixer
         playlistAutoMix = saved.playlistAutoMix
         queueAutoMix = saved.queueAutoMix
+        playlistLoop = saved.playlistLoop
         playlistOverlap = saved.playlistOverlap
         queueOverlap = saved.queueOverlap
         autoSync = saved.autoSync
@@ -273,6 +275,12 @@ class AudioEngine(
     fun setQueueAutoMix(enabled: Boolean) {
         queueAutoMix = enabled
         settings.setQueueAutoMix(enabled)
+        publish()
+    }
+
+    fun setPlaylistLoop(enabled: Boolean) {
+        playlistLoop = enabled
+        settings.setPlaylistLoop(enabled)
         publish()
     }
 
@@ -952,7 +960,7 @@ class AudioEngine(
             publish()
             return
         }
-        val next = AutoplayPlanner.nextPlayable(sequence.map { it.available }, cursor)
+        val next = nextInSequence()
         if (next == null) {
             publish()
             return
@@ -1012,7 +1020,7 @@ class AudioEngine(
         val remaining = playing.remaining()
         if (remaining == Long.MAX_VALUE) return
         if (armed == null && AutoplayPlanner.shouldPreload(remaining, overlap)) {
-            val next = AutoplayPlanner.nextPlayable(sequence.map { it.available }, cursor)
+            val next = nextInSequence()
             if (next != null) {
                 armed = next
                 loadPrepared(program.other(), sequence[next], byUser = false, autoStart = false)
@@ -1253,6 +1261,7 @@ class AudioEngine(
             view = view,
             playlistAutoMix = playlistAutoMix,
             queueAutoMix = queueAutoMix,
+            playlistLoop = playlistLoop,
             playlistOverlap = playlistOverlap,
             queueOverlap = queueOverlap,
             autoSync = autoSync,
@@ -1309,7 +1318,7 @@ class AudioEngine(
                 remainingCount = progress.remaining,
             )
         }
-        val next = AutoplayPlanner.nextPlayable(sequence.map { it.available }, cursor)
+        val next = nextInSequence()
         val nextTitle = next?.let { sequence[it].title }
         val countdown = if (
             deck(program).player.isPlaying &&
@@ -1333,6 +1342,13 @@ class AudioEngine(
             remainingCount = progress.remaining,
         )
     }
+
+    private fun nextInSequence(): Int? =
+        AutoplayPlanner.nextPlayable(
+            available = sequence.map { it.available },
+            after = cursor,
+            loop = mode == PlayMode.PLAYLIST && playlistLoop,
+        )
 
     /** Total · played through current (inclusive) · still after current. */
     private fun sequenceProgress(): TripleCounts {
