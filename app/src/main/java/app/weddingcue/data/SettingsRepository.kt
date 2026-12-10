@@ -9,6 +9,7 @@ import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
+import app.weddingcue.model.QuantizeStep
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -29,6 +30,8 @@ data class PersistedSettings(
     val autoGainDb: Int = MixMath.DEFAULT_AUTO_GAIN_DB,
     val smartCue: Boolean = false,
     val gateCue: Boolean = false,
+    val quantize: Boolean = true,
+    val quantizeStep: QuantizeStep = QuantizeStep.BEAT,
     val isolator: Boolean = false,
     val masterControlsSystemVolume: Boolean = false,
     val mixer: MixerState,
@@ -55,6 +58,8 @@ data class PersistedSettings(
             autoGainDb = MixMath.DEFAULT_AUTO_GAIN_DB,
             smartCue = false,
             gateCue = false,
+            quantize = true,
+            quantizeStep = QuantizeStep.BEAT,
             isolator = false,
             masterControlsSystemVolume = false,
             mixer = MixerState(),
@@ -160,6 +165,16 @@ class SettingsRepository(context: Context) {
         emit()
     }
 
+    fun setQuantize(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_QUANTIZE, enabled).apply()
+        emit()
+    }
+
+    fun setQuantizeStep(step: QuantizeStep) {
+        prefs.edit().putString(KEY_QUANTIZE_STEP, step.name).apply()
+        emit()
+    }
+
     fun setIsolator(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ISOLATOR, enabled).apply()
         emit()
@@ -213,6 +228,8 @@ class SettingsRepository(context: Context) {
             .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(saved.autoGainDb))
             .putBoolean(KEY_SMART_CUE, saved.smartCue)
             .putBoolean(KEY_GATE_CUE, saved.gateCue)
+            .putBoolean(KEY_QUANTIZE, saved.quantize)
+            .putString(KEY_QUANTIZE_STEP, saved.quantizeStep.name)
             .putBoolean(KEY_ISOLATOR, saved.isolator)
             .putBoolean(KEY_MASTER_SYSTEM_VOLUME, saved.masterControlsSystemVolume)
             .putInt(KEY_COLOR_A, saved.deckColorA)
@@ -298,6 +315,8 @@ class SettingsRepository(context: Context) {
             autoGainDb = MixMath.clampAutoGainDb(prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)),
             smartCue = prefs.getBoolean(KEY_SMART_CUE, false),
             gateCue = prefs.getBoolean(KEY_GATE_CUE, false),
+            quantize = prefs.getBoolean(KEY_QUANTIZE, true),
+            quantizeStep = QuantizeStep.fromStored(prefs.getString(KEY_QUANTIZE_STEP, QuantizeStep.BEAT.name)),
             isolator = prefs.getBoolean(KEY_ISOLATOR, false),
             masterControlsSystemVolume = prefs.getBoolean(KEY_MASTER_SYSTEM_VOLUME, false),
             mixer = mixer,
@@ -336,6 +355,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_AUTO_GAIN_DB = "auto_gain_db"
         private const val KEY_SMART_CUE = "smart_cue"
         private const val KEY_GATE_CUE = "gate_cue"
+        private const val KEY_QUANTIZE = "quantize"
+        private const val KEY_QUANTIZE_STEP = "quantize_step"
         private const val KEY_ISOLATOR = "isolator"
         private const val KEY_MASTER_SYSTEM_VOLUME = "master_controls_system_volume"
         private const val KEY_COLOR_A = "deck_color_a"

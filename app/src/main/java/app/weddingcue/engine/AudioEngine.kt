@@ -14,6 +14,7 @@ import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import app.weddingcue.R
@@ -63,6 +64,8 @@ class AudioEngine(
     private val deckB = DeckPlayer(app, DeckId.B, handler, { onDeckEnded(DeckId.B) }, { onDeckError(DeckId.B) })
     private var cueHoldA: Job? = null
     private var cueHoldB: Job? = null
+    private var gridA: Runnable? = null
+    private var gridB: Runnable? = null
 
     private var mixer: MixerState = settings.snapshot().mixer
     private var mode: PlayMode = PlayMode.MANUAL
@@ -385,6 +388,8 @@ class AudioEngine(
 
     fun pause(deckId: DeckId) {
         val deck = deck(deckId)
+        deck.phaseToken += 1
+        deck.player.playbackParameters = PlaybackParameters.DEFAULT
         cancelCueHold(deckId)
         deck.cuePreview = false
         deck.cancelPending()
@@ -400,6 +405,8 @@ class AudioEngine(
 
     fun seek(deckId: DeckId, positionMs: Long) {
         val deck = deck(deckId)
+        deck.phaseToken += 1
+        deck.player.playbackParameters = PlaybackParameters.DEFAULT
         deck.player.seekTo(positionMs.coerceIn(0L, deck.duration()))
         publish()
     }
@@ -413,18 +420,12 @@ class AudioEngine(
         val deck = deck(deckId)
         val other = deck(deckId.other())
         if (!canSync(deck, other)) return
-        val aligned = aligned(deck, other)
-        deck.player.seekTo(aligned)
-        if (!deck.player.isPlaying) {
-            deck.userUnplayed = false
-            val delay = SyncMath.millisUntilNextBeat(
-                other.position(),
-                other.firstBeatMs ?: 0L,
-                other.bpm ?: 0f,
-                other.remaining(),
-            )
-            armStart(deck, delay)
-        }
+        deck.userUnplayed = false
+        deck.acceptEnd = true
+        requestFocus()
+        if (!deck.player.isPlaying) deck.pendingStart = true
+        seekInPhase(deck, other)
+        ensureTick()
         publish()
     }
 
@@ -460,9 +461,12 @@ class AudioEngine(
         val deck = deck(deckId)
         val position = positionMs.coerceIn(0L, deck.duration())
         if (settings.snapshot().gateCue) {
-            pause(deckId)
-            deck.player.seekTo(position)
-            publish()
+            val delay = quantizeDelay(quantizeClock(deck))
+            runOnGrid(deck, delay) {
+                pause(deckId)
+                deck.player.seekTo(position)
+                publish()
+            }
         } else {
             playFrom(deckId, position)
         }
@@ -481,10 +485,14 @@ class AudioEngine(
         if (deck.trackId == null) return
         val playing = deck.player.isPlaying || deck.pendingStart
         if (CuePoints.onPress(playing) == CuePoints.Press.ReturnAndPause) {
-            deck.cuePreview = false
-            pause(deckId)
-            deck.player.seekTo(deck.cueMs.coerceIn(0L, deck.duration()))
-            publish()
+            val cue = deck.cueMs.coerceIn(0L, deck.duration())
+            val delay = quantizeDelay(quantizeClock(deck))
+            runOnGrid(deck, delay) {
+                deck.cuePreview = false
+                pause(deckId)
+                deck.player.seekTo(cue)
+                publish()
+            }
             return
         }
         armCueHold(deckId)
@@ -536,20 +544,30 @@ class AudioEngine(
     private fun playFrom(deckId: DeckId, positionMs: Long) {
         val deck = deck(deckId)
         if (deck.trackId == null) return
+        deck.phaseToken += 1
+        deck.player.playbackParameters = PlaybackParameters.DEFAULT
         cancelCueHold(deckId)
         deck.cuePreview = false
         deck.cancelPending()
-        deck.player.seekTo(positionMs.coerceIn(0L, deck.duration()))
-        deck.acceptEnd = true
-        deck.userUnplayed = false
-        if (!deck.player.isPlaying) {
-            requestFocus()
+        val position = positionMs.coerceIn(0L, deck.duration())
+        val delay = quantizeDelay(quantizeClock(deck))
+        if (delay > 0L && !deck.player.isPlaying) {
             deck.pendingStart = true
-            deck.player.playWhenReady = true
-            deck.player.play()
-            ensureTick()
+            publish()
         }
-        publish()
+        runOnGrid(deck, delay) {
+            deck.player.seekTo(position)
+            deck.acceptEnd = true
+            deck.userUnplayed = false
+            if (!deck.player.isPlaying) {
+                requestFocus()
+                deck.pendingStart = true
+                deck.player.playWhenReady = true
+                deck.player.play()
+                ensureTick()
+            }
+            publish()
+        }
     }
 
     private fun cancelCueHold(deckId: DeckId) {
@@ -703,9 +721,11 @@ class AudioEngine(
         }
     }
 
-    fun onTrackAnalyzed(trackId: String) {
+    fun onTrackAnalyzed(trackId: String, previousFirstBeatMs: Long?) {
         scope.launch {
             val track = library.track(trackId) ?: return@launch
+            val beat = track.firstBeatMs
+            if (beat != null) ensureBeatCue(trackId, beat, previousFirstBeatMs)
             for (deck in listOf(deckA, deckB)) {
                 if (deck.trackId != trackId) continue
                 deck.bpm = track.bpm
@@ -715,6 +735,7 @@ class AudioEngine(
                 if (track.durationMs > 0) deck.storedDuration = track.durationMs
                 if (!deck.player.isPlaying && !deck.pendingStart) applyVolumes()
             }
+            if (beat != null) reloadCues(trackId)
             publish()
         }
     }
@@ -846,6 +867,8 @@ class AudioEngine(
             if (track != null && track.analysisState != "ready" && track.readable) {
                 library.requestAnalysis(item.trackId)
             }
+            val beat = track?.firstBeatMs
+            if (beat != null) ensureBeatCue(item.trackId, beat)
             reloadCues(item.trackId)
             if (!deck.player.isPlaying && !deck.pendingStart) applyVolumes()
             publish()
@@ -879,25 +902,16 @@ class AudioEngine(
         deck.acceptEnd = true
         requestFocus()
         val other = deck(deckId.other())
-        val alignedStart = manual && canSync(deck, other) && autoSync
+        // Quantize locks a manual start to the other deck's beat, so two copies cannot gallop.
+        val phaseLock = manual && canSync(deck, other) && (autoSync || settings.snapshot().quantize)
         val delayedStart = !manual && canSync(deck, other) && autoSync
-        if (alignedStart) {
-            deck.player.seekTo(aligned(deck, other))
-            val delay = SyncMath.millisUntilNextBeat(
-                other.position(),
-                other.firstBeatMs ?: 0L,
-                other.bpm ?: 0f,
-                other.remaining(),
-            )
-            armStart(deck, delay)
+        if (phaseLock) {
+            deck.acceptEnd = true
+            deck.pendingStart = true
+            seekInPhase(deck, other)
+            ensureTick()
         } else if (delayedStart) {
-            val delay = SyncMath.millisUntilNextBeat(
-                other.position(),
-                other.firstBeatMs ?: 0L,
-                other.bpm ?: 0f,
-                other.remaining(),
-            )
-            armStart(deck, delay)
+            armStart(deck, quantizeDelay(other))
         } else {
             deck.pendingStart = !deck.player.isPlaying
             deck.player.playWhenReady = true
@@ -1095,6 +1109,18 @@ class AudioEngine(
         }
     }
 
+    /**
+     * With quantize on, the main cue follows the first kick.
+     * A cue the user placed somewhere else is left alone.
+     */
+    private suspend fun ensureBeatCue(trackId: String, firstBeatMs: Long, previousFirstBeatMs: Long? = null) {
+        if (!settings.snapshot().quantize) return
+        val existing = library.cues(trackId).firstOrNull { it.slot == CuePoints.MAIN_SLOT }
+        val followsGrid = existing == null || existing.positionMs == previousFirstBeatMs
+        if (!followsGrid || existing?.positionMs == firstBeatMs) return
+        library.putCue(trackId, CuePoints.MAIN_SLOT, firstBeatMs.coerceAtLeast(0L))
+    }
+
     private fun canSync(deck: DeckPlayer, other: DeckPlayer): Boolean {
         return deck.trackId != null &&
             other.player.isPlaying &&
@@ -1104,16 +1130,111 @@ class AudioEngine(
             other.firstBeatMs != null
     }
 
-    private fun aligned(deck: DeckPlayer, other: DeckPlayer): Long {
+    /**
+     * How long a running seek takes. The other deck keeps moving during that time,
+     * so the jump aims this far ahead and the tempo never changes.
+     */
+    private var seekLatencyMs = 70L
+
+    /**
+     * Jump the playhead onto the other deck's beat. Playback is not paused and
+     * the tempo is not touched. One correction covers the time the jump itself took.
+     */
+    private fun seekInPhase(deck: DeckPlayer, other: DeckPlayer, attempt: Int = 0) {
+        val token = ++deck.phaseToken
+        deck.player.playbackParameters = PlaybackParameters.DEFAULT
+        if (!canSync(deck, other)) {
+            if (!deck.player.isPlaying) {
+                deck.pendingStart = true
+                deck.player.playWhenReady = true
+                deck.player.play()
+            }
+            return
+        }
+        val before = deck.position()
+        val target = aligned(deck, other, other.position() + seekLatencyMs)
+            .coerceIn(0L, deck.duration().coerceAtLeast(0L))
+        val started = SystemClock.elapsedRealtime()
+        deck.player.seekTo(target)
+        if (!deck.player.isPlaying) {
+            deck.pendingStart = true
+            deck.player.playWhenReady = true
+            deck.player.play()
+        }
+        fun landed() {
+            if (token != deck.phaseToken) return
+            val elapsed = SystemClock.elapsedRealtime() - started
+            val pos = deck.position()
+            val jump = kotlin.math.abs(target - before)
+            val arrived = kotlin.math.abs(pos - target) <= 30L &&
+                (jump <= 30L || kotlin.math.abs(pos - before) >= jump / 2)
+            if (!arrived && elapsed < 500L) {
+                handler.postDelayed({ landed() }, 8L)
+                return
+            }
+            if (!other.player.isPlaying || deck.bpm == null || other.bpm == null) return
+            val slip = SyncMath.phaseSlipMs(
+                thisPositionMs = pos,
+                thisFirstBeatMs = deck.firstBeatMs ?: 0L,
+                thisBpm = deck.bpm ?: 0f,
+                otherPositionMs = other.position(),
+                otherFirstBeatMs = other.firstBeatMs ?: 0L,
+                otherBpm = other.bpm ?: 0f,
+                thisDurationMs = deck.duration(),
+            )
+            if (arrived) seekLatencyMs = (seekLatencyMs + slip).coerceIn(0L, 200L)
+            if (kotlin.math.abs(slip) > 12L && attempt < 1) {
+                seekInPhase(deck, other, attempt + 1)
+            } else {
+                publish()
+            }
+        }
+        handler.postDelayed({ landed() }, 8L)
+    }
+
+    private fun aligned(deck: DeckPlayer, other: DeckPlayer, otherPositionMs: Long = other.position()): Long {
         return SyncMath.alignedPositionMs(
             thisPositionMs = deck.position(),
             thisFirstBeatMs = deck.firstBeatMs ?: 0L,
             thisBpm = deck.bpm ?: 1f,
-            otherPositionMs = other.position(),
+            otherPositionMs = otherPositionMs,
             otherFirstBeatMs = other.firstBeatMs ?: 0L,
             otherBpm = other.bpm ?: 1f,
             thisDurationMs = deck.duration(),
         )
+    }
+
+    /** Clock for cue and hot cue: the playing other deck, otherwise this deck's own grid. */
+    private fun quantizeClock(deck: DeckPlayer): DeckPlayer? {
+        if (!settings.snapshot().quantize) return null
+        val other = deck(deck.id.other())
+        if (other.player.isPlaying && other.bpm != null && other.firstBeatMs != null) return other
+        if (deck.bpm != null && deck.firstBeatMs != null) return deck
+        return null
+    }
+
+    /** Wait until the clock's next quantize line. Off, or no beat grid, means now. */
+    private fun quantizeDelay(clock: DeckPlayer?): Long {
+        val saved = settings.snapshot()
+        if (!saved.quantize || clock == null) return 0L
+        return SyncMath.millisUntilNextGrid(
+            positionMs = clock.position(),
+            firstBeatMs = clock.firstBeatMs ?: 0L,
+            bpm = clock.bpm ?: 0f,
+            remainingMs = clock.remaining(),
+            beats = saved.quantizeStep.beats,
+        )
+    }
+
+    private fun runOnGrid(deck: DeckPlayer, delayMs: Long, block: () -> Unit) {
+        val previous = if (deck.id == DeckId.A) gridA else gridB
+        if (previous != null) handler.removeCallbacks(previous)
+        val runnable = Runnable {
+            if (deck.id == DeckId.A) gridA = null else gridB = null
+            block()
+        }
+        if (deck.id == DeckId.A) gridA = runnable else gridB = runnable
+        if (delayMs <= 0L) runnable.run() else handler.postDelayed(runnable, delayMs)
     }
 
     private fun applyDeckEq(deckId: DeckId) {

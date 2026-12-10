@@ -7,6 +7,7 @@ import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import app.weddingcue.engine.BeatGrid
 import app.weddingcue.engine.TrackAnalyzer
 import app.weddingcue.security.DriveSecurity
 import app.weddingcue.security.StorageGuard
@@ -21,6 +22,7 @@ class LibraryRepository(
     private val analyzer: TrackAnalyzer,
 ) {
     val scanning = MutableStateFlow(false)
+    val analyzing = analyzer.remaining
 
     fun folders(): Flow<List<FolderEntity>> = db.folders().observe()
 
@@ -51,6 +53,17 @@ class LibraryRepository(
             if (folder.treeUri == TABLET_LIBRARY) importTabletMusic(folder.name) else scanFolder(folder.treeUri)
         }
         enqueueMissingKeys()
+        reanalyzeBeatGridIfNeeded()
+    }
+
+    /** Stored grids from the old detector are measured again once. */
+    private suspend fun reanalyzeBeatGridIfNeeded() {
+        val prefs = context.getSharedPreferences("weddingcue_analysis", Context.MODE_PRIVATE)
+        if (prefs.getInt("beat_grid_version", 0) >= BeatGrid.VERSION) return
+        for (track in db.tracks().analyzed()) {
+            if (track.readable && track.playUri != null) analyzer.enqueue(track.id)
+        }
+        prefs.edit().putInt("beat_grid_version", BeatGrid.VERSION).apply()
     }
 
     suspend fun enqueueMissingKeys() {
@@ -192,6 +205,14 @@ class LibraryRepository(
 
     fun requestAnalysis(trackId: String) {
         analyzer.enqueue(trackId)
+    }
+
+    fun reanalyze(trackIds: Collection<String>) {
+        trackIds.distinct().forEach { analyzer.enqueue(it) }
+    }
+
+    suspend fun reanalyzeLibrary() {
+        reanalyze(db.tracks().readableIds())
     }
 
     suspend fun cues(trackId: String): List<CueEntity> = db.cues().forTrack(trackId)

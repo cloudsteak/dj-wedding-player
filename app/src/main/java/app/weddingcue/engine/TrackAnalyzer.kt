@@ -11,12 +11,13 @@ import android.os.Looper
 import android.os.Process
 import app.weddingcue.data.AppDatabase
 import app.weddingcue.data.WaveformStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -29,7 +30,12 @@ class TrackAnalyzer(
     private val context: Context,
     private val db: AppDatabase,
 ) {
-    var onDone: ((String) -> Unit)? = null
+    var onDone: ((trackId: String, previousFirstBeatMs: Long?) -> Unit)? = null
+
+    private val _remaining = MutableStateFlow(0)
+
+    /** Tracks waiting or currently being measured. */
+    val remaining: StateFlow<Int> = _remaining
 
     private val queue = ArrayDeque<String>()
     private val pending = HashSet<String>()
@@ -43,6 +49,7 @@ class TrackAnalyzer(
             if (trackId in pending) return@post
             pending.add(trackId)
             queue.add(trackId)
+            publishRemaining()
             if (!draining) {
                 draining = true
                 handler.post { drain() }
@@ -54,23 +61,30 @@ class TrackAnalyzer(
         while (true) {
             val id = if (queue.isEmpty()) null else queue.removeFirst()
             if (id == null) break
+            val previousBeat = runCatching { analyze(id) }.getOrNull()
             pending.remove(id)
-            runCatching { analyze(id) }
-            main.post { onDone?.invoke(id) }
+            publishRemaining()
+            main.post { onDone?.invoke(id, previousBeat) }
             Thread.yield()
         }
         draining = false
+        publishRemaining()
     }
 
-    private fun analyze(trackId: String) {
-        val track = kotlinx.coroutines.runBlocking { db.tracks().get(trackId) } ?: return
-        val uriValue = track.playUri ?: return
+    private fun publishRemaining() {
+        _remaining.value = pending.size
+    }
+
+    private fun analyze(trackId: String): Long? {
+        val track = kotlinx.coroutines.runBlocking { db.tracks().get(trackId) } ?: return null
+        val previousBeat = track.firstBeatMs
+        val uriValue = track.playUri ?: return previousBeat
         val decoded = decode(Uri.parse(uriValue))
         if (decoded == null) {
             kotlinx.coroutines.runBlocking {
                 db.tracks().updateAnalysis(trackId, null, null, null, "failed", false, 0L, "")
             }
-            return
+            return previousBeat
         }
         val maxBand = maxOf(
             decoded.low.maxOrNull() ?: 0f,
@@ -84,12 +98,12 @@ class TrackAnalyzer(
             bands[index * 3 + 2] = bandByte(decoded.high[index], maxBand)
         }
         WaveformStore.save(context, trackId, bands)
-        val beat = detectBeat(decoded.energy, decoded.hopMs)
+        val beat = BeatGrid.detect(decoded.bass, decoded.hopMs)
         kotlinx.coroutines.runBlocking {
             db.tracks().updateAnalysis(
                 id = trackId,
-                bpm = beat?.first,
-                firstBeatMs = beat?.second,
+                bpm = beat?.bpm,
+                firstBeatMs = beat?.firstBeatMs,
                 rms = decoded.rms,
                 state = "ready",
                 readable = true,
@@ -97,6 +111,7 @@ class TrackAnalyzer(
                 musicalKey = decoded.musicalKey,
             )
         }
+        return previousBeat
     }
 
     private fun decode(uri: Uri): Decoded? {
@@ -152,10 +167,12 @@ class TrackAnalyzer(
         val mid = FloatArray(buckets)
         val high = FloatArray(buckets)
         var split = BandSplit(sampleRate)
-        val hop = max(1, sampleRate / 100)
-        val energy = ArrayList<Float>(8_192)
-        var energyAcc = 0.0
-        var energyCount = 0
+        val hop = max(1, sampleRate / 200)
+        val hopMs = hop * 1000f / sampleRate.coerceAtLeast(1)
+        val bass = ArrayList<Float>(16_384)
+        var bassAcc = 0.0
+        var bassCount = 0
+        var beatLow = Biquad.lowpass(sampleRate, 140.0)
         var sumSq = 0.0
         var sampleCount = 0L
         val key = MusicalKey.Collector()
@@ -196,7 +213,10 @@ class TrackAnalyzer(
                         buffer.limit(info.offset + info.size)
                         buffer.order(ByteOrder.LITTLE_ENDIAN)
                         val durationMs = if (durationUs > 0) durationUs / 1000L else 0L
-                        if (split.sampleRate != sampleRate) split = BandSplit(sampleRate)
+                        if (split.sampleRate != sampleRate) {
+                            split = BandSplit(sampleRate)
+                            beatLow = Biquad.lowpass(sampleRate, 140.0)
+                        }
                         if (encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) {
                             val count = info.size / 4
                             var index = 0
@@ -210,13 +230,13 @@ class TrackAnalyzer(
                                 key.push(sample, sampleRate)
                                 absorb(sample, sampleCount, sampleRate, durationMs, buckets, peaks, low, mid, high, split)
                                 sumSq += (sample * sample).toDouble()
-                                energyAcc += abs(sample).toDouble()
-                                energyCount++
+                                bassAcc += abs(beatLow.process(sample)).toDouble()
+                                bassCount++
                                 sampleCount++
-                                if (energyCount >= hop) {
-                                    energy.add((energyAcc / energyCount).toFloat())
-                                    energyAcc = 0.0
-                                    energyCount = 0
+                                if (bassCount >= hop) {
+                                    bass.add((bassAcc / bassCount).toFloat())
+                                    bassAcc = 0.0
+                                    bassCount = 0
                                 }
                             }
                         } else {
@@ -232,13 +252,13 @@ class TrackAnalyzer(
                                 key.push(sample, sampleRate)
                                 absorb(sample, sampleCount, sampleRate, durationMs, buckets, peaks, low, mid, high, split)
                                 sumSq += (sample * sample).toDouble()
-                                energyAcc += abs(sample).toDouble()
-                                energyCount++
+                                bassAcc += abs(beatLow.process(sample)).toDouble()
+                                bassCount++
                                 sampleCount++
-                                if (energyCount >= hop) {
-                                    energy.add((energyAcc / energyCount).toFloat())
-                                    energyAcc = 0.0
-                                    energyCount = 0
+                                if (bassCount >= hop) {
+                                    bass.add((bassAcc / bassCount).toFloat())
+                                    bassAcc = 0.0
+                                    bassCount = 0
                                 }
                             }
                         }
@@ -255,7 +275,7 @@ class TrackAnalyzer(
         if (sampleCount == 0L) return null
         val durationMs = if (durationUs > 0) durationUs / 1000L else sampleCount * 1000L / sampleRate
         val rms = sqrt(sumSq / sampleCount).toFloat()
-        return Decoded(peaks, low, mid, high, energy.toFloatArray(), rms, durationMs, 10f, key.finish())
+        return Decoded(peaks, low, mid, high, bass.toFloatArray(), rms, durationMs, hopMs, key.finish())
     }
 
     private fun bandByte(value: Float, maxBand: Float): Byte {
@@ -290,54 +310,12 @@ class TrackAnalyzer(
         if (treble > high[bucket]) high[bucket] = treble
     }
 
-    private fun detectBeat(energy: FloatArray, hopMs: Float): Pair<Float, Long>? {
-        if (energy.size < 400) return null
-        val onset = FloatArray(energy.size)
-        for (index in 1 until energy.size) {
-            val delta = energy[index] - energy[index - 1]
-            onset[index] = if (delta > 0f) delta else 0f
-        }
-        val minLag = (60_000f / 180f / hopMs).roundToInt().coerceAtLeast(1)
-        val maxLag = min((60_000f / 70f / hopMs).roundToInt(), onset.size / 2)
-        if (maxLag <= minLag) return null
-        var bestLag = minLag
-        var best = 0.0
-        for (lag in minLag..maxLag) {
-            var score = 0.0
-            var index = 0
-            var count = 0
-            while (index + lag < onset.size) {
-                score += onset[index] * onset[index + lag]
-                index++
-                count++
-            }
-            if (count > 0) score /= count
-            if (score > best) {
-                best = score
-                bestLag = lag
-            }
-        }
-        if (best <= 0.0) return null
-        val bpm = ((60_000f / (bestLag * hopMs)) * 10f).roundToInt() / 10f
-        if (bpm !in 70f..180f) return null
-        var first = 0
-        var firstValue = -1f
-        val search = min(onset.size - 1, bestLag * 2)
-        for (index in 0..search) {
-            if (onset[index] > firstValue) {
-                firstValue = onset[index]
-                first = index
-            }
-        }
-        return bpm to (first * hopMs).toLong()
-    }
-
     private data class Decoded(
         val peaks: FloatArray,
         val low: FloatArray,
         val mid: FloatArray,
         val high: FloatArray,
-        val energy: FloatArray,
+        val bass: FloatArray,
         val rms: Float,
         val durationMs: Long,
         val hopMs: Float,

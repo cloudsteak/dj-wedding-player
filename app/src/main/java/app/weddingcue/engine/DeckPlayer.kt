@@ -3,16 +3,23 @@ package app.weddingcue.engine
 import android.content.Context
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.common.audio.AudioProcessor
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.Waveform
@@ -28,7 +35,16 @@ internal class DeckPlayer(
     var onSession: ((Int) -> Unit)? = null
     var onPlayingChanged: (() -> Unit)? = null
     private val tone = DeckEqualizer()
+
+    /**
+     * VBR MP3 has no sample timestamps. Without an index, a seek lands tens or
+     * hundreds of milliseconds away from the requested beat, so the grids never meet.
+     */
+    private val extractors = DefaultExtractorsFactory()
+        .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+
     val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractors))
         .setRenderersFactory(object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
@@ -50,7 +66,13 @@ internal class DeckPlayer(
             /* handleAudioFocus = */ false,
         )
         .setWakeMode(C.WAKE_MODE_LOCAL)
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBackBuffer(3_000, true)
+                .build(),
+        )
         .build()
+        .also { it.setSeekParameters(SeekParameters.EXACT) }
 
     var trackId: String? = null
     var title: String = ""
@@ -70,11 +92,16 @@ internal class DeckPlayer(
     var acceptEnd: Boolean = false
     var mediaReady: Boolean = false
 
+    /** Bumped to drop a sync that is still waiting to start. */
+    var phaseToken: Int = 0
+
     private var enhancer: LoudnessEnhancer? = null
     private var sessionId: Int = 0
     private var boostMb: Int = 0
     private var pending: Runnable? = null
     private var token: Int = 0
+    private var seekMark = 0L
+    private var seekFollowUp: ((Long) -> Unit)? = null
 
     init {
         player.addListener(object : Player.Listener {
@@ -114,7 +141,29 @@ internal class DeckPlayer(
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 if (audioSessionId != 0) handler.post { onSession?.invoke(audioSessionId) }
             }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+                val follow = seekFollowUp ?: return
+                seekFollowUp = null
+                val took = (SystemClock.elapsedRealtime() - seekMark).coerceIn(0L, 250L)
+                handler.post { follow(took) }
+            }
         })
+    }
+
+    /**
+     * Seek, then report how long the jump took. The other deck keeps playing
+     * during that time, so a beat-aligned seek lands late without this.
+     */
+    fun seekTo(positionMs: Long, onApplied: ((tookMs: Long) -> Unit)? = null) {
+        seekMark = SystemClock.elapsedRealtime()
+        seekFollowUp = onApplied
+        player.seekTo(positionMs.coerceAtLeast(0L))
     }
 
     fun position(): Long = player.currentPosition.coerceAtLeast(0L)
@@ -133,6 +182,8 @@ internal class DeckPlayer(
     }
 
     fun resetMedia() {
+        phaseToken += 1
+        player.playbackParameters = PlaybackParameters.DEFAULT
         cancelPending()
         acceptEnd = false
         mediaReady = false

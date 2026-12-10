@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Cable
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.FileOpen
@@ -108,6 +109,7 @@ import app.weddingcue.model.DeckView
 import app.weddingcue.model.EqBand
 import app.weddingcue.model.OutputKind
 import app.weddingcue.model.PlayMode
+import app.weddingcue.model.QuantizeStep
 
 @Composable
 fun PlayerScreen(
@@ -132,7 +134,6 @@ fun PlayerScreen(
     }
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
             Row(
                 Modifier.weight(1f),
                 horizontalArrangement = Arrangement.Center,
@@ -198,6 +199,23 @@ fun PlayerScreen(
                         ui.autoSync,
                     ) {
                         graph.engine.setAutoSync(!ui.autoSync)
+                    }
+                    val quantizeLabel = if (!settings.quantize) {
+                        stringResource(R.string.icon_quantize)
+                    } else {
+                        when (settings.quantizeStep) {
+                            QuantizeStep.QUARTER -> stringResource(R.string.quantize_quarter)
+                            QuantizeStep.HALF -> stringResource(R.string.quantize_half)
+                            QuantizeStep.BEAT -> stringResource(R.string.quantize_beat)
+                        }
+                    }
+                    IconTool(
+                        Icons.Filled.GridOn,
+                        quantizeLabel,
+                        stringResource(R.string.quantize_body),
+                        settings.quantize,
+                    ) {
+                        graph.settings.setQuantize(!settings.quantize)
                     }
                 }
                 SectionDivider()
@@ -360,7 +378,22 @@ fun PlayerScreen(
                 modifier = Modifier.width(148.dp).fillMaxHeight(),
             )
         }
-        Text(statusText(ui), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                statusText(ui),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                stringResource(R.string.app_name),
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+            Box(Modifier.weight(1f))
+        }
     }
 }
 

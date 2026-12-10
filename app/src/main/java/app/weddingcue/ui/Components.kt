@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +86,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 
 @Composable
@@ -455,6 +457,17 @@ fun BackTitle(title: String, onBack: () -> Unit) {
     }
 }
 
+@Composable
+fun AnalysisProgress() {
+    val count by LocalGraph.current.library.analyzing.collectAsState()
+    if (count <= 0) return
+    Text(
+        pluralStringResource(R.plurals.analyzing_tracks, count, count),
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.titleMedium,
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FocusAnchor(focused: Boolean, highlight: Boolean = true, content: @Composable () -> Unit) {
@@ -510,6 +523,16 @@ private fun DeckLoadButton(deck: DeckId, colorArgb: Int, enabled: Boolean, onLoa
     ) {
         Text(if (deck == DeckId.A) "A" else "B", maxLines = 1)
     }
+}
+
+/** First grid time at or after [fromMs], including beats before the detected first kick. */
+private fun gridStart(firstBeatMs: Long, period: Float, fromMs: Float): Float {
+    if (period <= 0f) return firstBeatMs.toFloat()
+    val origin = firstBeatMs.toFloat()
+    val steps = floor((fromMs - origin) / period).toInt()
+    var at = origin + steps * period
+    if (at < fromMs) at += period
+    return at
 }
 
 private fun deckInk(color: Color): Color {
@@ -628,16 +651,13 @@ fun WaveformView(
                 }
                 if (bpm != null && bpm > 0f && firstBeatMs != null) {
                     val period = 60_000f / bpm
-                    var beatAt = firstBeatMs.toFloat()
-                    if (beatAt < visibleStart) {
-                        val skip = ((visibleStart - beatAt) / period).toInt()
-                        beatAt += skip * period
-                        if (beatAt < visibleStart) beatAt += period
-                    }
+                    var beatAt = gridStart(firstBeatMs, period, visibleStart)
                     while (beatAt <= visibleEnd && beatAt <= durationMs) {
-                        val y = yAt(beatAt)
-                        if (y in 0f..size.height) {
-                            drawLine(beat, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f)
+                        if (beatAt >= 0f) {
+                            val y = yAt(beatAt)
+                            if (y in 0f..size.height) {
+                                drawLine(beat, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f)
+                            }
                         }
                         beatAt += period
                     }
@@ -668,11 +688,13 @@ fun WaveformView(
                 }
                 if (bpm != null && bpm > 0f && firstBeatMs != null) {
                     val period = 60_000f / bpm
-                    var beatAt = firstBeatMs.toFloat()
+                    var beatAt = gridStart(firstBeatMs, period, 0f)
                     var drawn = 0
-                    while (beatAt < durationMs && drawn < 800) {
-                        val x = beatAt / durationMs * size.width
-                        drawLine(beat, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                    while (beatAt < durationMs && drawn < 4_000) {
+                        if (beatAt >= 0f) {
+                            val x = beatAt / durationMs * size.width
+                            drawLine(beat, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                        }
                         beatAt += period
                         drawn++
                     }

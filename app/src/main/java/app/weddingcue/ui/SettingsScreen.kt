@@ -62,6 +62,7 @@ import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.OutputKind
+import app.weddingcue.model.QuantizeStep
 import com.google.android.gms.auth.UserRecoverableAuthException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -317,6 +318,24 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                                 stringResource(R.string.crossfader_transition),
                                 settings.crossfaderCurve == CrossfaderCurve.TRANSITION,
                             ) { graph.engine.setCrossfaderCurve(CrossfaderCurve.TRANSITION) }
+                        }
+                        SettingCard(stringResource(R.string.quantize)) {
+                            Text(stringResource(R.string.quantize_body))
+                            SwitchRow(stringResource(R.string.quantize), settings.quantize, graph.settings::setQuantize)
+                            if (settings.quantize) {
+                                RowChoice(
+                                    stringResource(R.string.quantize_quarter),
+                                    settings.quantizeStep == QuantizeStep.QUARTER,
+                                ) { graph.settings.setQuantizeStep(QuantizeStep.QUARTER) }
+                                RowChoice(
+                                    stringResource(R.string.quantize_half),
+                                    settings.quantizeStep == QuantizeStep.HALF,
+                                ) { graph.settings.setQuantizeStep(QuantizeStep.HALF) }
+                                RowChoice(
+                                    stringResource(R.string.quantize_beat),
+                                    settings.quantizeStep == QuantizeStep.BEAT,
+                                ) { graph.settings.setQuantizeStep(QuantizeStep.BEAT) }
+                            }
                         }
                         SettingCard(stringResource(R.string.smart_cue)) {
                             Text(stringResource(R.string.smart_cue_body))

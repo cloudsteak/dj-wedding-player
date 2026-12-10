@@ -1,6 +1,7 @@
 package app.weddingcue
 
 import app.weddingcue.engine.AutoplayPlanner
+import app.weddingcue.engine.BeatGrid
 import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.EqCurve
 import app.weddingcue.engine.MixMath
@@ -91,6 +92,84 @@ class PlaybackRulesTest {
     }
 
     @Test
+    fun syncAtTheStartJumpsForwardOntoTheSameKick() {
+        val moved = SyncMath.alignedPositionMs(
+            thisPositionMs = 0,
+            thisFirstBeatMs = 400,
+            thisBpm = 120f,
+            otherPositionMs = 2_800,
+            otherFirstBeatMs = 400,
+            otherBpm = 120f,
+            thisDurationMs = 180_000,
+        )
+        assertEquals(300L, moved)
+        val kick = 400.0
+        val period = 500.0
+        val otherPhase = SyncMath.positiveMod(2_800.0 - kick, period)
+        val thisPhase = SyncMath.positiveMod(moved.toDouble() - kick, period)
+        assertEquals(otherPhase, thisPhase, 1.0)
+    }
+
+    @Test
+    fun beatGridFindsTheFirstKickAndIgnoresAnEarlyClick() {
+        val hop = 5f
+        val periodMs = 500f
+        val firstKickMs = 400
+        val samples = (20_000f / hop).toInt()
+        val bass = FloatArray(samples) { 0.02f }
+        val click = (80f / hop).toInt()
+        bass[click] = 1f
+        var at = firstKickMs.toFloat()
+        while (at < 20_000f) {
+            val index = (at / hop).toInt()
+            if (index in bass.indices) bass[index] = 1f
+            at += periodMs
+        }
+        val beat = BeatGrid.detect(bass, hop)
+        assertTrue(beat != null)
+        assertEquals(120f, beat!!.bpm, 0.6f)
+        assertTrue(kotlin.math.abs(beat.firstBeatMs - 400L) <= 15L)
+        val aligned = SyncMath.alignedPositionMs(
+            thisPositionMs = 0,
+            thisFirstBeatMs = beat.firstBeatMs,
+            thisBpm = beat.bpm,
+            otherPositionMs = 3_200,
+            otherFirstBeatMs = beat.firstBeatMs,
+            otherBpm = beat.bpm,
+            thisDurationMs = 20_000,
+        )
+        val truePeriod = 500.0
+        val otherPhase = SyncMath.positiveMod(3_200.0 - firstKickMs, truePeriod)
+        val thisPhase = SyncMath.positiveMod(aligned.toDouble() - firstKickMs, truePeriod)
+        val error = kotlin.math.abs(thisPhase - otherPhase)
+        assertTrue(minOf(error, truePeriod - error) < 20.0)
+    }
+
+    @Test
+    fun samePhaseWaitIsAtMostOneBeat() {
+        assertEquals(
+            0L,
+            SyncMath.millisUntilSamePhase(1_000, 0, 120f, 1_000, 0, 120f),
+        )
+        assertEquals(
+            400L,
+            SyncMath.millisUntilSamePhase(100, 0, 120f, 0, 0, 120f),
+        )
+        assertEquals(
+            200L,
+            SyncMath.millisUntilSamePhase(400, 0, 120f, 100, 0, 120f),
+        )
+        assertEquals(
+            100L,
+            SyncMath.phaseSlipMs(0, 0, 120f, 100, 0, 120f, 180_000),
+        )
+        assertEquals(
+            -100L,
+            SyncMath.phaseSlipMs(100, 0, 120f, 0, 0, 120f, 180_000),
+        )
+    }
+
+    @Test
     fun syncStartIsNeverLaterThanTheOtherTrackEnd() {
         val period = SyncMath.periodMs(60f)
         assertEquals(1_000.0, period, 0.1)
@@ -103,6 +182,9 @@ class PlaybackRulesTest {
                 remainingMs = 20,
             ),
         )
+        assertEquals(400L, SyncMath.millisUntilNextGrid(100, 0, 120f, 10_000, beats = 1f))
+        assertEquals(150L, SyncMath.millisUntilNextGrid(100, 0, 120f, 10_000, beats = 0.5f))
+        assertEquals(25L, SyncMath.millisUntilNextGrid(100, 0, 120f, 10_000, beats = 0.25f))
         assertEquals(
             0L,
             SyncMath.millisUntilNextBeat(

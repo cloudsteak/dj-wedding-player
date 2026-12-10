@@ -10,6 +10,7 @@ import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
+import app.weddingcue.model.QuantizeStep
 import app.weddingcue.security.BoundedRead
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -139,6 +140,8 @@ object BackupCodec {
             .put("autoGainDb", settings.autoGainDb)
             .put("smartCue", settings.smartCue)
             .put("gateCue", settings.gateCue)
+            .put("quantize", settings.quantize)
+            .put("quantizeStep", settings.quantizeStep.name)
             .put("isolator", settings.isolator)
             .put("masterControlsSystemVolume", settings.masterControlsSystemVolume)
             .put("deckColorA", settings.deckColorA)
@@ -184,6 +187,8 @@ object BackupCodec {
             autoGainDb = MixMath.clampAutoGainDb(json.optInt("autoGainDb", MixMath.DEFAULT_AUTO_GAIN_DB)),
             smartCue = json.optBoolean("smartCue", false),
             gateCue = json.optBoolean("gateCue", false),
+            quantize = json.optBoolean("quantize", true),
+            quantizeStep = QuantizeStep.fromStored(json.optString("quantizeStep", QuantizeStep.BEAT.name)),
             isolator = json.optBoolean("isolator", false),
             masterControlsSystemVolume = json.optBoolean("masterControlsSystemVolume", false),
             deckColorA = json.optInt("deckColorA", DeckPalette.DEFAULT_A),

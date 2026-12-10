@@ -50,6 +50,9 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE bpm IS NOT NULL OR firstBeatMs IS NOT NULL OR rms IS NOT NULL")
     suspend fun analyzed(): List<TrackEntity>
 
+    @Query("SELECT id FROM tracks WHERE readable = 1 AND playUri IS NOT NULL")
+    suspend fun readableIds(): List<String>
+
     @Query("SELECT id, bpm, musicalKey FROM tracks")
     fun observeFacts(): Flow<List<TrackFacts>>
 

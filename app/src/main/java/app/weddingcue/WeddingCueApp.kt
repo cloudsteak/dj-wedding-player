@@ -42,7 +42,7 @@ class AppGraph(app: Application) {
     val backup = SettingsBackup(app, database, settings, library, engine, outputs)
 
     init {
-        analyzer.onDone = { trackId -> engine.onTrackAnalyzed(trackId) }
+        analyzer.onDone = { trackId, previousBeat -> engine.onTrackAnalyzed(trackId, previousBeat) }
         drive.onLibraryChanged = { engine.onLibraryChanged() }
         outputs.onRoute = { device -> engine.applyOutput(device) }
         outputs.start()

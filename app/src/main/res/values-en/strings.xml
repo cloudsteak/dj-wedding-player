@@ -21,6 +21,11 @@
     <string name="auto_sync">Auto sync</string>
     <string name="smart_cue">Smart cue</string>
     <string name="smart_cue_body">When it is on, activating a hot cue point makes that point the cue point. The Cue button takes that colour.</string>
+    <string name="quantize">Quantize</string>
+    <string name="quantize_body">When it is on, play and sync jump to the other deck\'s beat, and Cue and Hot Cue land on the next grid line. The step is 1/4, 1/2, or 1 beat.</string>
+    <string name="quantize_quarter">1/4</string>
+    <string name="quantize_half">1/2</string>
+    <string name="quantize_beat">1 beat</string>
     <string name="gate_cue">Gate cue</string>
     <string name="gate_cue_body">When it is on, activating a hot cue point jumps there and playback does not continue. Hold the button and the song starts from there.</string>
     <string name="isolator">Isolator</string>
@@ -41,6 +46,13 @@
     <string name="pause">Pause</string>
     <string name="cue">Cue</string>
     <string name="library">Library</string>
+    <string name="reanalyze_track">Reanalyze</string>
+    <string name="reanalyze_playlist">Reanalyze playlist</string>
+    <string name="reanalyze_library">Reanalyze library</string>
+    <plurals name="analyzing_tracks">
+        <item quantity="one">Analyzing %d track</item>
+        <item quantity="other">Analyzing %d tracks</item>
+    </plurals>
     <string name="playlists">Playlists</string>
     <string name="playlists_title">Playlists</string>
     <string name="settings">Settings</string>
@@ -234,6 +246,7 @@
     <string name="icon_queue">Queue</string>
     <string name="icon_auto_mix">Auto mix</string>
     <string name="icon_auto_sync">Sync</string>
+    <string name="icon_quantize">Quantize</string>
     <string name="icon_playlist_loop">Loop</string>
     <string name="icon_waveform">Wave</string>
     <string name="icon_deck">Deck</string>

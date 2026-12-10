@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,6 +89,7 @@ private fun PlaylistIndex(onOpen: (String) -> Unit, onBack: () -> Unit, onPlayer
     ScreenColumn(onPlayer) {
         Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BackTitle(stringResource(R.string.playlists_title), onBack)
+            AnalysisProgress()
             MixControls(queue = false)
             Button(onClick = { creating = true }) { Text(stringResource(R.string.new_playlist)) }
             if (lists.isEmpty()) Text(stringResource(R.string.empty_playlists))
@@ -128,6 +130,14 @@ private fun PlaylistIndex(onOpen: (String) -> Unit, onBack: () -> Unit, onPlayer
                         enabled = playlist.count > 0,
                     ) {
                         Text(stringResource(R.string.all_to_queue), maxLines = 1)
+                    }
+                    TextButton(
+                        onClick = {
+                            scope.launch { graph.library.reanalyze(graph.lists.trackIds(playlist.id)) }
+                        },
+                        enabled = playlist.count > 0,
+                    ) {
+                        Text(stringResource(R.string.reanalyze_playlist), maxLines = 1)
                     }
                     TextButton(onClick = { renaming = playlist }) { Text(stringResource(R.string.rename), maxLines = 1) }
                     TextButton(onClick = { deleting = playlist }) { Text(stringResource(R.string.delete), maxLines = 1) }
@@ -229,6 +239,12 @@ private fun PlaylistDetail(
                 }
                 TextButton(onClick = onAddTracks) { Text(stringResource(R.string.add_tracks)) }
                 TextButton(
+                    onClick = { scope.launch { graph.library.reanalyze(graph.lists.trackIds(id)) } },
+                    enabled = entries.isNotEmpty(),
+                ) {
+                    Text(stringResource(R.string.reanalyze_playlist))
+                }
+                TextButton(
                     onClick = {
                         scope.launch {
                             graph.lists.addPlaylistToQueue(id)
@@ -240,6 +256,7 @@ private fun PlaylistDetail(
                     Text(stringResource(R.string.all_to_queue))
                 }
             }
+            AnalysisProgress()
             if (entries.isNotEmpty()) {
                 Row(
                     Modifier
@@ -312,6 +329,11 @@ private fun PlaylistDetail(
                                     graph.engine.onListsChanged()
                                 }
                             },
+                            onReanalyze = if (entry.available) {
+                                { graph.library.requestAnalysis(entry.trackId) }
+                            } else {
+                                null
+                            },
                         ) {
                             if (entry.available) {
                                 LoadButtons { deck ->
@@ -372,6 +394,7 @@ fun EntryRow(
     onRemove: () -> Unit,
     focused: Boolean = false,
     reorderable: Boolean = true,
+    onReanalyze: (() -> Unit)? = null,
     removeBody: String = stringResource(R.string.remove_track_body),
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -433,6 +456,11 @@ fun EntryRow(
             )
         }
         actions()
+        if (onReanalyze != null) {
+            IconButton(onClick = onReanalyze) {
+                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reanalyze_track))
+            }
+        }
         IconButton(onClick = { confirmRemove = true }) {
             Icon(
                 Icons.Filled.Delete,

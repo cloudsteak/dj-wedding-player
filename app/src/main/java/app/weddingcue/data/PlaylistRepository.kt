@@ -56,6 +56,10 @@ class PlaylistRepository(
         db.playlists().trackIds(playlistId).contains(trackId)
     }
 
+    suspend fun trackIds(playlistId: String): List<String> = withContext(Dispatchers.IO) {
+        db.playlists().trackIds(playlistId).distinct()
+    }
+
     suspend fun addTrack(playlistId: String, track: TrackEntity) = withContext(Dispatchers.IO) {
         val next = maxOf(
             db.playlists().maxPosition(playlistId),

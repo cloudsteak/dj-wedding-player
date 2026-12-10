@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -127,7 +128,13 @@ fun LibraryScreen(
     }
     ScreenColumn(onOpenPlayer = onPlayer) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BackTitle(stringResource(R.string.library), onBack)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { BackTitle(stringResource(R.string.library), onBack) }
+                TextButton(onClick = { scope.launch { graph.library.reanalyzeLibrary() } }) {
+                    Text(stringResource(R.string.reanalyze_library), maxLines = 1)
+                }
+            }
+            AnalysisProgress()
             if (targetDeck != null) Text(stringResource(R.string.load_on_deck, targetDeck.name))
             if (playlistId != null) {
                 val playlistName = playlists.firstOrNull { it.id == playlistId }?.name
@@ -179,6 +186,7 @@ fun LibraryScreen(
                         }
                     },
                     onPlaylist = { offerPlaylist(listOf(it)) },
+                    onReanalyze = { graph.library.requestAnalysis(it.id) },
                 )
                 LibraryTab.DRIVE -> DrivePane(
                     query = query,
@@ -232,6 +240,7 @@ fun LibraryScreen(
                         }
                     },
                     onPlaylist = { offerPlaylist(it) },
+                    onReanalyze = { graph.library.requestAnalysis(it.id) },
                 )
             }
         }
@@ -342,6 +351,7 @@ private fun ColumnScope.TabletPane(
     onLoad: (TrackEntity, DeckId) -> Unit,
     onQueue: (TrackEntity) -> Unit,
     onPlaylist: (TrackEntity) -> Unit,
+    onReanalyze: (TrackEntity) -> Unit,
 ) {
     val context = LocalContext.current
     val graph = LocalGraph.current
@@ -385,7 +395,7 @@ private fun ColumnScope.TabletPane(
         if (folders.isEmpty()) Text(stringResource(R.string.empty_library_tablet))
         folders.forEach { (uri, name) ->
             key(uri) {
-                FolderBlock(uri, name, query, targetDeck, focusTrackId, { onRemove(uri) }, onLoad, onQueue, onPlaylist)
+                FolderBlock(uri, name, query, targetDeck, focusTrackId, { onRemove(uri) }, onLoad, onQueue, onPlaylist, onReanalyze)
             }
         }
     }
@@ -402,6 +412,7 @@ private fun FolderBlock(
     onLoad: (TrackEntity, DeckId) -> Unit,
     onQueue: (TrackEntity) -> Unit,
     onPlaylist: (TrackEntity) -> Unit,
+    onReanalyze: (TrackEntity) -> Unit,
 ) {
     val tracks by LocalGraph.current.library.tracksIn(uri).collectAsState(initial = emptyList())
     Column {
@@ -419,6 +430,11 @@ private fun FolderBlock(
                     onQueue = onQueue,
                     onPlaylist = onPlaylist,
                     onDelete = null,
+                    onReanalyze = if (track.readable) {
+                        { onReanalyze(track) }
+                    } else {
+                        null
+                    },
                 )
             }
         }
@@ -434,6 +450,7 @@ private fun ColumnScope.DownloadedPane(
     onDelete: (TrackEntity) -> Unit,
     onQueue: (List<TrackEntity>) -> Unit,
     onPlaylist: (List<TrackEntity>) -> Unit,
+    onReanalyze: (TrackEntity) -> Unit,
 ) {
     val graph = LocalGraph.current
     val drive by graph.drive.state.collectAsState()
@@ -525,6 +542,11 @@ private fun ColumnScope.DownloadedPane(
                                     selected = if (on) selected + track.id else selected - track.id
                                 },
                                 onDelete = { onDelete(track) },
+                                onReanalyze = if (available) {
+                                    { onReanalyze(track) }
+                                } else {
+                                    null
+                                },
                                 onLoad = if (available) {
                                     { deck -> onLoad(track, deck) }
                                 } else {
@@ -548,6 +570,7 @@ private fun DownloadedTrackRow(
     available: Boolean,
     onChecked: (Boolean) -> Unit,
     onDelete: () -> Unit,
+    onReanalyze: (() -> Unit)?,
     onLoad: ((DeckId) -> Unit)?,
 ) {
     var confirmRemove by remember { mutableStateOf(false) }
@@ -588,6 +611,11 @@ private fun DownloadedTrackRow(
             )
         }
         if (onLoad != null) LoadButtons(onLoad)
+        if (onReanalyze != null) {
+            IconButton(onClick = onReanalyze) {
+                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reanalyze_track))
+            }
+        }
         IconButton(onClick = { confirmRemove = true }) {
             Icon(
                 Icons.Filled.Delete,
@@ -895,6 +923,7 @@ private fun TrackRow(
     onQueue: (TrackEntity) -> Unit,
     onPlaylist: (TrackEntity) -> Unit,
     onDelete: ((TrackEntity) -> Unit)?,
+    onReanalyze: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -940,6 +969,11 @@ private fun TrackRow(
         if (showLoad) LoadButtons { onLoad(track, it) }
         TextButton(onClick = { onPlaylist(track) }) { Text(stringResource(R.string.to_playlist)) }
         TextButton(onClick = { onQueue(track) }) { Text(stringResource(R.string.to_queue)) }
+        if (onReanalyze != null) {
+            IconButton(onClick = onReanalyze) {
+                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reanalyze_track))
+            }
+        }
         if (onDelete != null) {
             IconButton(onClick = { onDelete(track) }) {
                 Icon(

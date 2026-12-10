@@ -21,6 +21,11 @@
     <string name="auto_sync">Automatikus szinkron</string>
     <string name="smart_cue">Smart cue</string>
     <string name="smart_cue_body">Ha be van kapcsolva, egy hot cue pont aktiválása után az a pont lesz a cue pont. A Cue gomb ennek a színét kapja.</string>
+    <string name="quantize">Kvantálás</string>
+    <string name="quantize_body">Ha be van kapcsolva, az indítás és a szinkron a másik deck ütemére ugrik, a Cue és a Hot Cue pedig a következő rácspontra esik. A lépés 1/4, 1/2 vagy 1 ütem.</string>
+    <string name="quantize_quarter">1/4</string>
+    <string name="quantize_half">1/2</string>
+    <string name="quantize_beat">1 ütem</string>
     <string name="gate_cue">Gate cue</string>
     <string name="gate_cue_body">Ha be van kapcsolva, egy hot cue pont aktiválásakor a szám odaugrik, és a lejátszás nem folytatódik. Ha a gombot nyomva tartod, a szám onnan indul.</string>
     <string name="isolator">Izoláció</string>
@@ -41,6 +46,13 @@
     <string name="pause">Szünet</string>
     <string name="cue">Cue</string>
     <string name="library">Könyvtár</string>
+    <string name="reanalyze_track">Újraelemzés</string>
+    <string name="reanalyze_playlist">Lista újraelemzése</string>
+    <string name="reanalyze_library">Könyvtár újraelemzése</string>
+    <plurals name="analyzing_tracks">
+        <item quantity="one">%d szám elemzése…</item>
+        <item quantity="other">%d szám elemzése…</item>
+    </plurals>
     <string name="playlists">Listák</string>
     <string name="playlists_title">Lejátszási listák</string>
     <string name="settings">Beállítások</string>
@@ -234,6 +246,7 @@
     <string name="icon_queue">Váró</string>
     <string name="icon_auto_mix">Autokeverés</string>
     <string name="icon_auto_sync">Szinkron</string>
+    <string name="icon_quantize">Kvantálás</string>
     <string name="icon_playlist_loop">Ismétlés</string>
     <string name="icon_waveform">Hullám</string>
     <string name="icon_deck">Deck</string>
