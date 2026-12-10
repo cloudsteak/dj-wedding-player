@@ -74,8 +74,18 @@ fun QueueScreen(
                                 index = index,
                                 last = entries.lastIndex,
                                 focused = focused,
-                                onMove = { from, to -> scope.launch { graph.lists.moveQueue(from, to) } },
-                                onRemove = { scope.launch { graph.lists.removeQueue(entry.entryId) } },
+                                onMove = { from, to ->
+                                    scope.launch {
+                                        graph.lists.moveQueue(from, to)
+                                        graph.engine.onListsChanged()
+                                    }
+                                },
+                                onRemove = {
+                                    scope.launch {
+                                        graph.lists.removeQueue(entry.entryId)
+                                        graph.engine.onListsChanged()
+                                    }
+                                },
                             ) {
                                 if (entry.available) {
                                     LoadButtons { deck ->
@@ -96,7 +106,10 @@ fun QueueScreen(
         ConfirmDialog(
             body = stringResource(R.string.clear_queue_body),
             onConfirm = {
-                scope.launch { graph.lists.clearQueue() }
+                scope.launch {
+                    graph.lists.clearQueue()
+                    graph.engine.onListsChanged()
+                }
                 clearing = false
             },
             onDismiss = { clearing = false },

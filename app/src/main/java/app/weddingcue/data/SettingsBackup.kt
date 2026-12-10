@@ -139,6 +139,7 @@ object BackupCodec {
             .put("smartCue", settings.smartCue)
             .put("gateCue", settings.gateCue)
             .put("isolator", settings.isolator)
+            .put("masterControlsSystemVolume", settings.masterControlsSystemVolume)
             .put("deckColorA", settings.deckColorA)
             .put("deckColorB", settings.deckColorB)
             .put("ejectLock", settings.ejectLock)
@@ -182,6 +183,7 @@ object BackupCodec {
             smartCue = json.optBoolean("smartCue", false),
             gateCue = json.optBoolean("gateCue", false),
             isolator = json.optBoolean("isolator", false),
+            masterControlsSystemVolume = json.optBoolean("masterControlsSystemVolume", false),
             deckColorA = json.optInt("deckColorA", DeckPalette.DEFAULT_A),
             deckColorB = json.optInt("deckColorB", DeckPalette.DEFAULT_B),
             ejectLock = json.optBoolean("ejectLock", true),

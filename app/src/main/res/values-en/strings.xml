@@ -23,6 +23,8 @@
     <string name="gate_cue_body">When it is on, activating a hot cue point jumps there and playback does not continue. Hold the button and the song starts from there.</string>
     <string name="isolator">Isolator</string>
     <string name="isolator_body">When it is off, EQ mode: Hi, Mid, and Low run from +6 dB down to −26 dB. When it is on, Isolator mode: they run from full silence up to +6 dB.</string>
+    <string name="master_controls_volume">Master also sets the tablet’s main output volume</string>
+    <string name="master_controls_volume_body">When it is on, Master also controls the tablet media volume. During soundcheck you only need one control. The tablet volume buttons stay in sync with Master. Master fully up is the tablet’s clean maximum output.</string>
     <string name="shift">Shift</string>
     <string name="sync">Sync</string>
     <string name="view_waveform">Waveform</string>
@@ -146,6 +148,8 @@
     <string name="to_a">To A</string>
     <string name="to_b">To B</string>
     <string name="to_playlist">To playlist</string>
+    <string name="add_selected">Add selected</string>
+    <string name="adding_to_playlist">Adding to: %1$s</string>
     <string name="to_queue">To queue</string>
     <string name="select_all">All</string>
     <string name="selected_count">%1$d selected</string>
@@ -163,7 +167,7 @@
     <string name="audio_output">Audio output</string>
     <string name="midi">MIDI</string>
     <string name="name_label">Name</string>
-    <string name="app_version">Version %1$s (%2$d)</string>
+    <string name="app_version">Version %1$s</string>
     <string name="not_connected">Not connected</string>
     <string name="active_controller">Active controller: %1$s</string>
     <string name="delete_playlist_body">Delete this playlist?</string>

@@ -31,6 +31,10 @@ data class StatusInfo(
     val overlapCountdownMs: Long?,
     val needsPlaylist: Boolean,
     val emptyCollection: Boolean,
+    /** Full list size · through current (incl.) · still after current. */
+    val totalCount: Int = 0,
+    val playedCount: Int = 0,
+    val remainingCount: Int = 0,
 )
 
 data class EngineUi(

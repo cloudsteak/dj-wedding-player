@@ -277,15 +277,17 @@ fun RotaryKnob(
     modifier: Modifier = Modifier,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     onReset: (() -> Unit)? = null,
+    accent: Color? = null,
+    faceColor: Color? = null,
 ) {
     val callback = rememberUpdatedState(onChange)
     val latest = rememberUpdatedState(value)
     val reset = rememberUpdatedState(onReset)
     val rangeStart = valueRange.start
     val rangeEnd = valueRange.endInclusive
-    val primary = MaterialTheme.colorScheme.primary
+    val primary = accent ?: MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-    val face = MaterialTheme.colorScheme.surfaceVariant
+    val face = faceColor ?: MaterialTheme.colorScheme.surfaceVariant
     val ink = MaterialTheme.colorScheme.onSurface
     Canvas(
         modifier.pointerInput(rangeStart, rangeEnd, onReset != null) {

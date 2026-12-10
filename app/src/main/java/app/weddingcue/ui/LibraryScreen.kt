@@ -21,11 +21,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -54,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.data.LibraryRepository
-import app.weddingcue.data.ResolvedEntry
 import app.weddingcue.data.TrackEntity
 import app.weddingcue.drive.DriveEntry
 import app.weddingcue.engine.LibraryArea
@@ -96,14 +97,48 @@ fun LibraryScreen(
     var query by remember { mutableStateOf("") }
     var folderToRemove by remember { mutableStateOf<String?>(null) }
     var pickPlaylistFor by remember { mutableStateOf<List<TrackEntity>?>(null) }
-    var pendingDuplicates by remember { mutableStateOf<Pair<String, List<TrackEntity>>?>(null) }
+    var pendingDuplicates by remember { mutableStateOf<PendingDuplicates?>(null) }
     val folders by graph.library.folders().collectAsState(initial = emptyList())
     val scanning by graph.library.scanning.collectAsState()
     val playlists by graph.lists.summaries().collectAsState(initial = emptyList())
+    fun addToPlaylist(id: String, tracks: List<TrackEntity>, popAfter: Boolean) {
+        scope.launch {
+            val fresh = ArrayList<TrackEntity>()
+            val duplicates = ArrayList<TrackEntity>()
+            for (track in tracks) {
+                if (graph.lists.containsTrack(id, track.id)) duplicates.add(track) else fresh.add(track)
+            }
+            fresh.forEach { graph.lists.addTrack(id, it) }
+            if (fresh.isNotEmpty()) graph.engine.onListsChanged()
+            if (duplicates.isNotEmpty()) {
+                pendingDuplicates = PendingDuplicates(id, duplicates, popAfter)
+            } else if (popAfter) {
+                onBack()
+            }
+        }
+    }
+    fun offerPlaylist(tracks: List<TrackEntity>) {
+        val target = playlistId
+        if (target != null) {
+            addToPlaylist(target, tracks, popAfter = true)
+        } else {
+            pickPlaylistFor = tracks
+        }
+    }
     ScreenColumn(onOpenPlayer = onPlayer) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BackTitle(stringResource(R.string.library), onBack)
             if (targetDeck != null) Text(stringResource(R.string.load_on_deck, targetDeck.name))
+            if (playlistId != null) {
+                val playlistName = playlists.firstOrNull { it.id == playlistId }?.name
+                if (playlistName != null) {
+                    Text(
+                        stringResource(R.string.adding_to_playlist, playlistName),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
             val driveState by graph.drive.state.collectAsState()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TabButton(stringResource(R.string.source_tablet), tab == LibraryTab.TABLET) { tab = LibraryTab.TABLET }
@@ -137,13 +172,19 @@ fun LibraryScreen(
                         graph.engine.loadTrack(deck, track.id)
                         onLoaded()
                     },
-                    onQueue = { scope.launch { graph.lists.addToQueue(it) } },
-                    onPlaylist = { pickPlaylistFor = listOf(it) },
+                    onQueue = {
+                        scope.launch {
+                            graph.lists.addToQueue(it)
+                            graph.engine.onListsChanged()
+                        }
+                    },
+                    onPlaylist = { offerPlaylist(listOf(it)) },
                 )
                 LibraryTab.DRIVE -> DrivePane(
                     query = query,
                     targetDeck = targetDeck,
                     focusFileId = focused?.takeIf { it.area == LibraryArea.DRIVE }?.trackId?.removePrefix("drive:"),
+                    playlistTarget = playlistId != null,
                     onLoad = { id, deck ->
                         val folder = graph.drive.currentFolder()
                         graph.engine.rememberLoad(
@@ -158,19 +199,22 @@ fun LibraryScreen(
                                 val track = graph.library.ensureDriveTrack(entry.id, entry.name, entry.sizeBytes, null, entry.downloaded)
                                 graph.lists.addToQueue(track)
                             }
+                            if (entries.isNotEmpty()) graph.engine.onListsChanged()
                         }
                     },
                     onPlaylist = { entries ->
                         scope.launch {
-                            pickPlaylistFor = entries.map { entry ->
+                            val tracks = entries.map { entry ->
                                 graph.library.ensureDriveTrack(entry.id, entry.name, entry.sizeBytes, null, entry.downloaded)
                             }
+                            offerPlaylist(tracks)
                         }
                     },
                 )
                 LibraryTab.DOWNLOADED -> DownloadedPane(
                     query = query,
                     focusTrackId = focused?.takeIf { it.area == LibraryArea.DOWNLOADED }?.trackId,
+                    playlistTarget = playlistId != null,
                     onLoad = { track, deck ->
                         graph.engine.rememberLoad(
                             LoadPlace.Library(track.id, LibraryArea.DOWNLOADED, null, null),
@@ -181,6 +225,13 @@ fun LibraryScreen(
                     onDelete = { track ->
                         scope.launch { graph.library.deleteDownload(track.id) }
                     },
+                    onQueue = { tracks ->
+                        scope.launch {
+                            tracks.forEach { graph.lists.addToQueue(it) }
+                            if (tracks.isNotEmpty()) graph.engine.onListsChanged()
+                        }
+                    },
+                    onPlaylist = { offerPlaylist(it) },
                 )
             }
         }
@@ -198,42 +249,48 @@ fun LibraryScreen(
     pickPlaylistFor?.let { tracks ->
         PlaylistPickDialog(
             tracks = tracks,
-            playlists = if (playlistId != null) playlists.filter { it.id == playlistId } else playlists,
+            playlists = playlists,
             onPick = { id ->
-                scope.launch {
-                    val fresh = ArrayList<TrackEntity>()
-                    val duplicates = ArrayList<TrackEntity>()
-                    for (track in tracks) {
-                        if (graph.lists.containsTrack(id, track.id)) duplicates.add(track) else fresh.add(track)
-                    }
-                    fresh.forEach { graph.lists.addTrack(id, it) }
-                    pickPlaylistFor = null
-                    if (duplicates.isNotEmpty()) pendingDuplicates = id to duplicates
-                }
+                pickPlaylistFor = null
+                addToPlaylist(id, tracks, popAfter = false)
             },
             onCreate = { name ->
                 scope.launch {
                     val id = graph.lists.create(name)
                     tracks.forEach { graph.lists.addTrack(id, it) }
+                    if (tracks.isNotEmpty()) graph.engine.onListsChanged()
                 }
                 pickPlaylistFor = null
             },
             onDismiss = { pickPlaylistFor = null },
         )
     }
-    pendingDuplicates?.let { (playlistId, duplicates) ->
+    pendingDuplicates?.let { pending ->
         ConfirmDialog(
             body = stringResource(
-                if (duplicates.size == 1) R.string.duplicate_track_body else R.string.duplicate_tracks_body,
+                if (pending.tracks.size == 1) R.string.duplicate_track_body else R.string.duplicate_tracks_body,
             ),
             onConfirm = {
-                scope.launch { duplicates.forEach { graph.lists.addTrack(playlistId, it) } }
-                pendingDuplicates = null
+                scope.launch {
+                    pending.tracks.forEach { graph.lists.addTrack(pending.playlistId, it) }
+                    if (pending.tracks.isNotEmpty()) graph.engine.onListsChanged()
+                    pendingDuplicates = null
+                    if (pending.popAfter) onBack()
+                }
             },
-            onDismiss = { pendingDuplicates = null },
+            onDismiss = {
+                pendingDuplicates = null
+                if (pending.popAfter) onBack()
+            },
         )
     }
 }
+
+private data class PendingDuplicates(
+    val playlistId: String,
+    val tracks: List<TrackEntity>,
+    val popAfter: Boolean,
+)
 
 @Composable
 private fun PlaylistPickDialog(
@@ -372,22 +429,77 @@ private fun FolderBlock(
 private fun ColumnScope.DownloadedPane(
     query: String,
     focusTrackId: String?,
+    playlistTarget: Boolean,
     onLoad: (TrackEntity, DeckId) -> Unit,
     onDelete: (TrackEntity) -> Unit,
+    onQueue: (List<TrackEntity>) -> Unit,
+    onPlaylist: (List<TrackEntity>) -> Unit,
 ) {
     val graph = LocalGraph.current
     val drive by graph.drive.state.collectAsState()
     val jobs = drive.jobs.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
     val tracks = graph.library.downloaded().collectAsState(initial = emptyList()).value
         .filter { matches(it, query) }
-    val deleteBody = stringResource(R.string.delete_file_body)
-    Column(Modifier.weight(1f)) {
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    val chosen = tracks.filter { it.id in selected }
+    val selectionState = when {
+        tracks.isEmpty() || chosen.isEmpty() -> ToggleableState.Off
+        chosen.size == tracks.size -> ToggleableState.On
+        else -> ToggleableState.Indeterminate
+    }
+    fun toggleAll() {
+        val ids = tracks.map { it.id }.toSet()
+        selected = if (ids.isNotEmpty() && ids.all { it in selected }) selected - ids else selected + ids
+    }
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             stringResource(R.string.storage_line, formatBytes(graph.library.cacheBytes()), formatBytes(graph.library.freeBytes())),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (tracks.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TriStateCheckbox(state = selectionState, onClick = { toggleAll() })
+                Text(
+                    stringResource(R.string.select_all),
+                    modifier = Modifier.clickable { toggleAll() },
+                )
+                Text(
+                    stringResource(R.string.selected_count, chosen.size),
+                    modifier = Modifier.padding(start = 12.dp).weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = {
+                        onPlaylist(chosen)
+                        selected = emptySet()
+                    },
+                    enabled = chosen.isNotEmpty(),
+                ) {
+                    Text(
+                        stringResource(
+                            if (playlistTarget) R.string.add_selected else R.string.to_playlist,
+                        ),
+                    )
+                }
+                if (!playlistTarget) {
+                    TextButton(onClick = { onQueue(chosen) }, enabled = chosen.isNotEmpty()) {
+                        Text(stringResource(R.string.to_queue))
+                    }
+                }
+                val only = chosen.singleOrNull()
+                if (only != null && only.readable && !only.playUri.isNullOrBlank()) {
+                    LoadButtons { onLoad(only, it) }
+                }
+            }
+        }
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (jobs.isNotEmpty()) {
                 Text(stringResource(R.string.downloads_section), style = MaterialTheme.typography.titleMedium)
                 jobs.forEach { job ->
@@ -400,25 +512,25 @@ private fun ColumnScope.DownloadedPane(
                 if (jobs.isNotEmpty()) {
                     Text(stringResource(R.string.downloaded_section), style = MaterialTheme.typography.titleMedium)
                 }
-                tracks.forEachIndexed { index, track ->
+                tracks.forEach { track ->
                     key(track.id) {
                         val focused = track.id == focusTrackId
                         val available = track.readable && !track.playUri.isNullOrBlank()
                         FocusAnchor(focused = focused, highlight = false) {
-                            EntryRow(
-                                entry = track.toResolvedEntry(available),
-                                index = index,
-                                last = tracks.lastIndex,
-                                focused = focused,
-                                reorderable = false,
-                                removeBody = deleteBody,
-                                onMove = { _, _ -> },
-                                onRemove = { onDelete(track) },
-                            ) {
-                                if (available) {
-                                    LoadButtons { deck -> onLoad(track, deck) }
-                                }
-                            }
+                            DownloadedTrackRow(
+                                track = track,
+                                checked = track.id in selected,
+                                available = available,
+                                onChecked = { on ->
+                                    selected = if (on) selected + track.id else selected - track.id
+                                },
+                                onDelete = { onDelete(track) },
+                                onLoad = if (available) {
+                                    { deck -> onLoad(track, deck) }
+                                } else {
+                                    null
+                                },
+                            )
                         }
                     }
                 }
@@ -426,6 +538,73 @@ private fun ColumnScope.DownloadedPane(
                 Text(stringResource(R.string.empty_downloaded))
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadedTrackRow(
+    track: TrackEntity,
+    checked: Boolean,
+    available: Boolean,
+    onChecked: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+    onLoad: ((DeckId) -> Unit)?,
+) {
+    var confirmRemove by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clickable { onChecked(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = onChecked)
+        Text(
+            track.title,
+            modifier = Modifier.weight(1.4f).padding(end = 8.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        track.bpm?.let { bpm ->
+            Text(
+                stringResource(R.string.bpm_value, bpm),
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+            )
+        }
+        namedArtist(track.artist)?.let { artist ->
+            Text(
+                artist,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Text(formatClock(track.durationMs), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
+        if (!available) {
+            Text(
+                stringResource(R.string.unavailable),
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (onLoad != null) LoadButtons(onLoad)
+        IconButton(onClick = { confirmRemove = true }) {
+            Icon(
+                Icons.Filled.Delete,
+                contentDescription = stringResource(R.string.delete),
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+    if (confirmRemove) {
+        ConfirmDialog(
+            body = stringResource(R.string.delete_file_body),
+            onConfirm = {
+                confirmRemove = false
+                onDelete()
+            },
+            onDismiss = { confirmRemove = false },
+        )
     }
 }
 
@@ -475,23 +654,12 @@ private fun DownloadJobRow(job: app.weddingcue.drive.DownloadJob, onRetry: () ->
     }
 }
 
-private fun TrackEntity.toResolvedEntry(available: Boolean) = ResolvedEntry(
-    entryId = id,
-    trackId = id,
-    title = title,
-    artist = artist,
-    durationMs = durationMs,
-    playUri = playUri,
-    available = available,
-    bpm = bpm,
-    musicalKey = musicalKey,
-)
-
 @Composable
 private fun ColumnScope.DrivePane(
     query: String,
     targetDeck: DeckId?,
     focusFileId: String?,
+    playlistTarget: Boolean,
     onLoad: (String, DeckId) -> Unit,
     onQueue: (List<DriveEntry>) -> Unit,
     onPlaylist: (List<DriveEntry>) -> Unit,
@@ -587,11 +755,23 @@ private fun ColumnScope.DrivePane(
                     onClick = { startDownloads(chosen) },
                     enabled = chosen.any { !it.downloaded },
                 ) { Text(stringResource(R.string.download)) }
-                TextButton(onClick = { onPlaylist(chosen) }, enabled = chosen.isNotEmpty()) {
-                    Text(stringResource(R.string.to_playlist))
+                Button(
+                    onClick = {
+                        onPlaylist(chosen)
+                        selected = emptySet()
+                    },
+                    enabled = chosen.isNotEmpty(),
+                ) {
+                    Text(
+                        stringResource(
+                            if (playlistTarget) R.string.add_selected else R.string.to_playlist,
+                        ),
+                    )
                 }
-                TextButton(onClick = { onQueue(chosen) }, enabled = chosen.isNotEmpty()) {
-                    Text(stringResource(R.string.to_queue))
+                if (!playlistTarget) {
+                    TextButton(onClick = { onQueue(chosen) }, enabled = chosen.isNotEmpty()) {
+                        Text(stringResource(R.string.to_queue))
+                    }
                 }
                 val only = chosen.singleOrNull()
                 if (only != null && only.downloaded) {
@@ -668,26 +848,40 @@ private fun DriveFileRow(
     onChecked: (Boolean) -> Unit,
     onRetry: () -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onChecked(!checked) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = checked, onCheckedChange = onChecked)
-        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-            Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (entry.downloaded) {
-                Text(
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clickable { onChecked(!checked) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = checked, onCheckedChange = onChecked)
+            Text(
+                entry.name,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            when {
+                download?.error != null -> {
+                    Text(
+                        download.error,
+                        modifier = Modifier.padding(end = 8.dp),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                }
+                entry.downloaded -> Text(
                     stringResource(R.string.source_downloaded),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
-            if (download?.error != null) {
-                Text(download.error, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
-            } else if (download != null) {
-                LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth())
-            }
+        }
+        if (download != null && download.error == null) {
+            LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -702,21 +896,58 @@ private fun TrackRow(
     onPlaylist: (TrackEntity) -> Unit,
     onDelete: ((TrackEntity) -> Unit)?,
 ) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val meta = listOfNotNull(
-            namedArtist(track.artist),
-            formatClock(track.durationMs),
-            track.bpm?.let { stringResource(R.string.bpm_value, it) },
-            if (!track.readable) stringResource(R.string.unreadable) else null,
-            if (!showLoad && track.readable) stringResource(R.string.unavailable) else null,
-        ).joinToString(" · ")
-        Text(meta, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Row {
-            if (showLoad) LoadButtons { onLoad(track, it) }
-            TextButton(onClick = { onPlaylist(track) }) { Text(stringResource(R.string.to_playlist)) }
-            TextButton(onClick = { onQueue(track) }) { Text(stringResource(R.string.to_queue)) }
-            if (onDelete != null) TextButton(onClick = { onDelete(track) }) { Text(stringResource(R.string.delete)) }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            track.title,
+            modifier = Modifier.weight(1.4f).padding(end = 8.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        track.bpm?.let { bpm ->
+            Text(
+                stringResource(R.string.bpm_value, bpm),
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+            )
+        }
+        namedArtist(track.artist)?.let { artist ->
+            Text(
+                artist,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Text(formatClock(track.durationMs), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
+        when {
+            !track.readable -> Text(
+                stringResource(R.string.unreadable),
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            !showLoad -> Text(
+                stringResource(R.string.unavailable),
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (showLoad) LoadButtons { onLoad(track, it) }
+        TextButton(onClick = { onPlaylist(track) }) { Text(stringResource(R.string.to_playlist)) }
+        TextButton(onClick = { onQueue(track) }) { Text(stringResource(R.string.to_queue)) }
+        if (onDelete != null) {
+            IconButton(onClick = { onDelete(track) }) {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.delete),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }

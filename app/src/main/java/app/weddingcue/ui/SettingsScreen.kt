@@ -264,6 +264,14 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                             Text(stringResource(R.string.isolator_body))
                             SwitchRow(stringResource(R.string.isolator), settings.isolator, graph.engine::setIsolator)
                         }
+                        SettingCard(stringResource(R.string.master_controls_volume)) {
+                            Text(stringResource(R.string.master_controls_volume_body))
+                            SwitchRow(
+                                stringResource(R.string.master_controls_volume),
+                                settings.masterControlsSystemVolume,
+                                graph.engine::setMasterControlsSystemVolume,
+                            )
+                        }
                         SettingCard(
                             stringResource(R.string.audio_output),
                             modifier = Modifier.bringIntoViewRequester(outputFocus),
@@ -438,7 +446,7 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                         SettingCard(stringResource(R.string.about_title)) {
                             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
                             Text(
-                                stringResource(R.string.app_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+                                stringResource(R.string.app_version, BuildConfig.VERSION_NAME),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }

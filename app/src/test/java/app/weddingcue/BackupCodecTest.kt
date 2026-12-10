@@ -38,6 +38,7 @@ class BackupCodecTest {
                 smartCue = true,
                 gateCue = true,
                 isolator = true,
+                masterControlsSystemVolume = true,
                 mixer = MixerState(gainAutoA = false, gainKnobA = 0.25f, master = 0.4f),
                 deckColorA = 0xFF112233.toInt(),
                 deckColorB = 0xFF445566.toInt(),
@@ -95,6 +96,7 @@ class BackupCodecTest {
         assertEquals(true, restored.settings.smartCue)
         assertEquals(true, restored.settings.gateCue)
         assertEquals(true, restored.settings.isolator)
+        assertEquals(true, restored.settings.masterControlsSystemVolume)
         assertEquals(0xFF112233.toInt(), restored.settings.deckColorA)
         assertEquals(0xFF445566.toInt(), restored.settings.deckColorB)
         assertEquals(true, restored.settings.ejectLock)

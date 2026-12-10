@@ -1,7 +1,10 @@
 package app.weddingcue.engine
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -36,7 +39,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 class AudioEngine(
     private val app: Application,
@@ -80,6 +85,20 @@ class AudioEngine(
     private var ticking = false
     private var handlingEnd = false
     private var serviceNeeded = false
+    private var writingSystemVolume = false
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != VOLUME_CHANGED_ACTION) return
+            if (intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1) != AudioManager.STREAM_MUSIC) return
+            if (!settings.snapshot().masterControlsSystemVolume || writingSystemVolume) return
+            val fraction = systemVolumeFraction()
+            if (abs(fraction - mixer.master) < 0.005f) return
+            mixer = mixer.copy(master = fraction)
+            persistMixer()
+            applyVolumes()
+            publish()
+        }
+    }
     private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(
             android.media.AudioAttributes.Builder()
@@ -132,8 +151,17 @@ class AudioEngine(
         deckB.setIsolator(isolator)
         applyDeckEq(DeckId.A)
         applyDeckEq(DeckId.B)
+        if (settings.snapshot().masterControlsSystemVolume) {
+            applySystemVolume(mixer.master)
+        }
         applyVolumes()
         publish()
+        ContextCompat.registerReceiver(
+            app,
+            volumeReceiver,
+            IntentFilter(VOLUME_CHANGED_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         scope.launch {
             var previous = settings.snapshot().runInBackground
             settings.state.collect { next ->
@@ -180,6 +208,9 @@ class AudioEngine(
         transition = null
         applyDeckEq(DeckId.A)
         applyDeckEq(DeckId.B)
+        if (saved.masterControlsSystemVolume) {
+            applySystemVolume(mixer.master)
+        }
         applyVolumes()
         deckA.trackId?.let { reloadCues(it) }
         deckB.trackId?.let { reloadCues(it) }
@@ -191,6 +222,8 @@ class AudioEngine(
         runCatching { deckA.player.setPreferredAudioDevice(device) }
         runCatching { deckB.player.setPreferredAudioDevice(device) }
     }
+
+    fun hasActivePlaylist(): Boolean = activePlaylistId != null
 
     fun setMode(next: PlayMode) {
         if (mode == next) return
@@ -268,6 +301,16 @@ class AudioEngine(
         settings.setIsolator(enabled)
         deckA.setIsolator(enabled)
         deckB.setIsolator(enabled)
+    }
+
+    fun setMasterControlsSystemVolume(enabled: Boolean) {
+        if (settings.snapshot().masterControlsSystemVolume == enabled) return
+        settings.setMasterControlsSystemVolume(enabled)
+        if (enabled) {
+            applySystemVolume(mixer.master)
+        }
+        applyVolumes()
+        publish()
     }
 
     fun nudgeOverlap(delta: Int) {
@@ -586,6 +629,9 @@ class AudioEngine(
     fun setMaster(value: Float) {
         mixer = mixer.copy(master = value.coerceIn(0f, 1f))
         persistMixer()
+        if (settings.snapshot().masterControlsSystemVolume) {
+            applySystemVolume(mixer.master)
+        }
         applyVolumes()
         publish()
     }
@@ -671,6 +717,11 @@ class AudioEngine(
         }
     }
 
+    /** Reload playlist/queue autoplay after tracks were added, removed, or reordered. */
+    fun onListsChanged() {
+        onLibraryChanged()
+    }
+
     private fun startFirst() {
         val index = AutoplayPlanner.firstPlayable(sequence.map { it.available }) ?: return
         program = DeckId.A
@@ -705,10 +756,49 @@ class AudioEngine(
     }
 
     private suspend fun refreshSequence() {
-        sequence = sequence.map { item ->
-            val uri = library.resolve(item.trackId, item.playUri)
-            item.copy(playUri = uri ?: item.playUri, available = uri != null)
+        when (mode) {
+            PlayMode.PLAYLIST -> {
+                val id = activePlaylistId ?: return
+                val currentId = sequence.getOrNull(cursor)?.entryId
+                val armedId = armed?.let { sequence.getOrNull(it)?.entryId }
+                val mix = transition
+                val mixId = mix?.let { sequence.getOrNull(it.index)?.entryId }
+                loadSequence(PlayMode.PLAYLIST, id)
+                cursor = remapCursor(currentId)
+                armed = indexOfEntry(armedId)
+                if (mix != null) {
+                    val remapped = indexOfEntry(mixId)
+                    transition = if (remapped != null) mix.copy(index = remapped) else null
+                }
+            }
+            PlayMode.QUEUE -> {
+                val currentId = sequence.getOrNull(cursor)?.entryId
+                val armedId = armed?.let { sequence.getOrNull(it)?.entryId }
+                val mix = transition
+                val mixId = mix?.let { sequence.getOrNull(it.index)?.entryId }
+                loadSequence(PlayMode.QUEUE, null)
+                cursor = remapCursor(currentId)
+                armed = indexOfEntry(armedId)
+                if (mix != null) {
+                    val remapped = indexOfEntry(mixId)
+                    transition = if (remapped != null) mix.copy(index = remapped) else null
+                }
+            }
+            PlayMode.MANUAL -> Unit
         }
+    }
+
+    private fun indexOfEntry(entryId: String?): Int? =
+        entryId?.let { id -> sequence.indexOfFirst { it.entryId == id }.takeIf { it >= 0 } }
+
+    private fun remapCursor(currentEntryId: String?): Int {
+        indexOfEntry(currentEntryId)?.let { return it }
+        val playingId = deck(program).trackId
+        if (playingId != null) {
+            val byTrack = sequence.indexOfFirst { it.trackId == playingId }
+            if (byTrack >= 0) return byTrack
+        }
+        return cursor.coerceIn(-1, sequence.lastIndex.coerceAtLeast(-1))
     }
 
     private fun loadPrepared(deckId: DeckId, item: Seq, byUser: Boolean, autoStart: Boolean) {
@@ -1039,9 +1129,30 @@ class AudioEngine(
             mixer.crossfader,
             settings.snapshot().crossfaderCurve,
         )
-        val (volume, boost) = MixMath.playerVolumeAndBoostMb(gain, channel, cross, mixer.master)
+        val (volume, boost) = MixMath.playerVolumeAndBoostMb(gain, channel, cross, digitalMaster())
         deck.player.volume = volume
         deck.setBoost(boost)
+    }
+
+    /** When Master drives tablet volume, keep the app path at unity to avoid double attenuation. */
+    private fun digitalMaster(): Float =
+        if (settings.snapshot().masterControlsSystemVolume) 1f else mixer.master
+
+    private fun systemVolumeFraction(): Float {
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max).coerceIn(0f, 1f)
+    }
+
+    private fun applySystemVolume(master: Float) {
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val target = (master.coerceIn(0f, 1f) * max).roundToInt().coerceIn(0, max)
+        if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == target) return
+        writingSystemVolume = true
+        runCatching {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        }
+        // Broadcast may arrive after setStreamVolume returns; clear on the next loop turn.
+        handler.post { writingSystemVolume = false }
     }
 
     private fun assignAutoGain(deck: DeckPlayer, rms: Float) {
@@ -1182,8 +1293,19 @@ class AudioEngine(
         if (mode == PlayMode.PLAYLIST && activePlaylistId == null) {
             return StatusInfo(PlayMode.PLAYLIST, null, null, null, true, false)
         }
+        val progress = sequenceProgress()
         if (sequence.isEmpty() || sequence.none { it.available }) {
-            return StatusInfo(mode, activePlaylistName, null, null, false, true)
+            return StatusInfo(
+                mode,
+                activePlaylistName,
+                null,
+                null,
+                false,
+                true,
+                totalCount = progress.total,
+                playedCount = progress.played,
+                remainingCount = progress.remaining,
+            )
         }
         val next = AutoplayPlanner.nextPlayable(sequence.map { it.available }, cursor)
         val nextTitle = next?.let { sequence[it].title }
@@ -1197,8 +1319,28 @@ class AudioEngine(
         } else {
             null
         }
-        return StatusInfo(mode, activePlaylistName, nextTitle, countdown, false, false)
+        return StatusInfo(
+            mode,
+            activePlaylistName,
+            nextTitle,
+            countdown,
+            false,
+            false,
+            totalCount = progress.total,
+            playedCount = progress.played,
+            remainingCount = progress.remaining,
+        )
     }
+
+    /** Total · played through current (inclusive) · still after current. */
+    private fun sequenceProgress(): TripleCounts {
+        val total = sequence.size
+        val played = if (cursor < 0) 0 else (cursor + 1).coerceAtMost(total)
+        val remaining = (total - played).coerceAtLeast(0)
+        return TripleCounts(total, played, remaining)
+    }
+
+    private data class TripleCounts(val total: Int, val played: Int, val remaining: Int)
 
     private fun noteAutomaticLoad(item: Seq) {
         val place = when (sequenceKind) {
@@ -1280,4 +1422,9 @@ class AudioEngine(
         var handedOff: Boolean = false,
         var persisted: Boolean = false,
     )
+
+    companion object {
+        private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
+        private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+    }
 }

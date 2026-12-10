@@ -115,7 +115,15 @@ private fun PlaylistIndex(onOpen: (String) -> Unit, onBack: () -> Unit, onPlayer
                     ) {
                         Text(stringResource(R.string.autoplay), maxLines = 1)
                     }
-                    TextButton(onClick = { scope.launch { graph.lists.addPlaylistToQueue(playlist.id) } }, enabled = playlist.count > 0) {
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                graph.lists.addPlaylistToQueue(playlist.id)
+                                graph.engine.onListsChanged()
+                            }
+                        },
+                        enabled = playlist.count > 0,
+                    ) {
                         Text(stringResource(R.string.all_to_queue), maxLines = 1)
                     }
                     TextButton(onClick = { renaming = playlist }) { Text(stringResource(R.string.rename), maxLines = 1) }
@@ -190,7 +198,15 @@ private fun PlaylistDetail(
                     Text(stringResource(R.string.autoplay))
                 }
                 TextButton(onClick = onAddTracks) { Text(stringResource(R.string.add_tracks)) }
-                TextButton(onClick = { scope.launch { graph.lists.addPlaylistToQueue(id) } }, enabled = entries.isNotEmpty()) {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            graph.lists.addPlaylistToQueue(id)
+                            graph.engine.onListsChanged()
+                        }
+                    },
+                    enabled = entries.isNotEmpty(),
+                ) {
                     Text(stringResource(R.string.all_to_queue))
                 }
             }
@@ -207,8 +223,18 @@ private fun PlaylistDetail(
                             index = index,
                             last = entries.lastIndex,
                             focused = focused,
-                            onMove = { from, to -> scope.launch { graph.lists.moveEntry(id, from, to) } },
-                            onRemove = { scope.launch { graph.lists.removeEntry(entry.entryId) } },
+                            onMove = { from, to ->
+                                scope.launch {
+                                    graph.lists.moveEntry(id, from, to)
+                                    graph.engine.onListsChanged()
+                                }
+                            },
+                            onRemove = {
+                                scope.launch {
+                                    graph.lists.removeEntry(entry.entryId)
+                                    graph.engine.onListsChanged()
+                                }
+                            },
                         ) {
                             if (entry.available) {
                                 LoadButtons { deck ->

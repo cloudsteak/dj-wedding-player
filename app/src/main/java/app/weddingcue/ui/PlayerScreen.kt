@@ -152,7 +152,12 @@ fun PlayerScreen(
                         stringResource(R.string.mode_playlist),
                         ui.mode == PlayMode.PLAYLIST,
                     ) {
-                        graph.engine.setMode(PlayMode.PLAYLIST)
+                        if (ui.mode != PlayMode.PLAYLIST) {
+                            graph.engine.setMode(PlayMode.PLAYLIST)
+                        }
+                        if (!graph.engine.hasActivePlaylist()) {
+                            onPlaylists()
+                        }
                     }
                     IconTool(
                         Icons.Filled.Queue,
@@ -248,7 +253,12 @@ fun PlayerScreen(
                     BatteryHelpStack(onHelp = onHelp)
                 }
             }
-            MasterControl(ui.mixer.master, ui.masterMeter, graph.engine::setMaster)
+            MasterControl(
+                value = ui.mixer.master,
+                meter = ui.masterMeter,
+                linkedToSystemVolume = settings.masterControlsSystemVolume,
+                onChange = graph.engine::setMaster,
+            )
         }
         val banner = ui.banner ?: output.message
         if (banner != null) {
@@ -791,7 +801,14 @@ private fun DeckAction(
 }
 
 @Composable
-private fun MasterControl(value: Float, meter: Float, onChange: (Float) -> Unit) {
+private fun MasterControl(
+    value: Float,
+    meter: Float,
+    linkedToSystemVolume: Boolean,
+    onChange: (Float) -> Unit,
+) {
+    // Linked mode: same knob, but the normally blue arc/pointer turns red.
+    val linkedAccent = Color(0xFFE35D5D)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(stringResource(R.string.master), style = MaterialTheme.typography.labelMedium)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -799,6 +816,7 @@ private fun MasterControl(value: Float, meter: Float, onChange: (Float) -> Unit)
                 value = value,
                 onChange = onChange,
                 modifier = Modifier.size(64.dp),
+                accent = if (linkedToSystemVolume) linkedAccent else null,
             )
             StereoMeter(meter, Modifier.height(64.dp))
         }
@@ -882,5 +900,8 @@ private fun statusText(ui: EngineUi): String {
     }
     val next = ui.status.nextTitle?.let { stringResource(R.string.next_track, it) } ?: stringResource(R.string.last_track)
     val countdown = ui.status.overlapCountdownMs?.let { stringResource(R.string.overlap_in, formatClock(it)) }
-    return listOfNotNull(name, next, countdown).joinToString(" · ")
+    val progress = ui.status.totalCount.takeIf { it > 0 }?.let {
+        "(${ui.status.totalCount} - ${ui.status.playedCount} - ${ui.status.remainingCount})"
+    }
+    return listOfNotNull(name, next, countdown, progress).joinToString(" · ")
 }
