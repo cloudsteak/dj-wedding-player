@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
@@ -88,8 +90,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.core.content.ContextCompat
 import app.weddingcue.LocalGraph
@@ -110,7 +114,7 @@ fun PlayerScreen(
     onBrowse: (DeckId) -> Unit,
     onPlaylists: () -> Unit,
     onQueue: () -> Unit,
-    onSettings: () -> Unit,
+    onSettings: (section: String?) -> Unit,
     onHelp: () -> Unit,
 ) {
     val graph = LocalGraph.current
@@ -134,13 +138,28 @@ fun PlayerScreen(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 ToolSection(stringResource(R.string.section_mode)) {
-                    IconTool(Icons.Filled.TouchApp, stringResource(R.string.mode_manual), ui.mode == PlayMode.MANUAL) {
+                    IconTool(
+                        Icons.Filled.TouchApp,
+                        stringResource(R.string.icon_manual),
+                        stringResource(R.string.mode_manual),
+                        ui.mode == PlayMode.MANUAL,
+                    ) {
                         graph.engine.setMode(PlayMode.MANUAL)
                     }
-                    IconTool(Icons.AutoMirrored.Filled.PlaylistPlay, stringResource(R.string.mode_playlist), ui.mode == PlayMode.PLAYLIST) {
+                    IconTool(
+                        Icons.AutoMirrored.Filled.PlaylistPlay,
+                        stringResource(R.string.icon_playlist),
+                        stringResource(R.string.mode_playlist),
+                        ui.mode == PlayMode.PLAYLIST,
+                    ) {
                         graph.engine.setMode(PlayMode.PLAYLIST)
                     }
-                    IconTool(Icons.Filled.Queue, stringResource(R.string.mode_queue), ui.mode == PlayMode.QUEUE) {
+                    IconTool(
+                        Icons.Filled.Queue,
+                        stringResource(R.string.icon_queue),
+                        stringResource(R.string.mode_queue),
+                        ui.mode == PlayMode.QUEUE,
+                    ) {
                         graph.engine.setMode(PlayMode.QUEUE)
                     }
                 }
@@ -148,43 +167,85 @@ fun PlayerScreen(
                 ToolSection(stringResource(R.string.section_mix)) {
                     val manual = ui.mode == PlayMode.MANUAL
                     val autoMixOn = if (ui.mode == PlayMode.QUEUE) ui.queueAutoMix else ui.playlistAutoMix
-                    IconTool(Icons.Filled.SwapHoriz, stringResource(R.string.auto_mix), !manual && autoMixOn, enabled = !manual) {
+                    IconTool(
+                        Icons.Filled.SwapHoriz,
+                        stringResource(R.string.icon_auto_mix),
+                        stringResource(R.string.auto_mix),
+                        !manual && autoMixOn,
+                        enabled = !manual,
+                    ) {
                         if (ui.mode == PlayMode.QUEUE) graph.engine.setQueueAutoMix(!autoMixOn) else graph.engine.setPlaylistAutoMix(!autoMixOn)
                     }
-                    IconTool(Icons.Filled.Sync, stringResource(R.string.auto_sync), ui.autoSync) {
+                    IconTool(
+                        Icons.Filled.Sync,
+                        stringResource(R.string.icon_auto_sync),
+                        stringResource(R.string.auto_sync),
+                        ui.autoSync,
+                    ) {
                         graph.engine.setAutoSync(!ui.autoSync)
                     }
                 }
                 SectionDivider()
                 ToolSection(stringResource(R.string.section_view)) {
-                    IconTool(Icons.Filled.GraphicEq, stringResource(R.string.view_waveform), ui.view == DeckView.WAVEFORM) {
+                    IconTool(
+                        Icons.Filled.GraphicEq,
+                        stringResource(R.string.icon_waveform),
+                        stringResource(R.string.view_waveform),
+                        ui.view == DeckView.WAVEFORM,
+                    ) {
                         graph.engine.setView(DeckView.WAVEFORM)
                     }
-                    IconTool(Icons.Filled.Album, stringResource(R.string.view_deck), ui.view == DeckView.DECK) {
+                    IconTool(
+                        Icons.Filled.Album,
+                        stringResource(R.string.icon_deck),
+                        stringResource(R.string.view_deck),
+                        ui.view == DeckView.DECK,
+                    ) {
                         graph.engine.setView(DeckView.DECK)
                     }
                 }
                 SectionDivider()
                 ToolSection(stringResource(R.string.section_music)) {
-                    IconTool(Icons.Filled.LibraryMusic, stringResource(R.string.library)) { onLibrary(null) }
-                    IconTool(Icons.AutoMirrored.Filled.FormatListBulleted, stringResource(R.string.playlists)) { onPlaylists() }
-                    IconTool(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.mode_queue)) { onQueue() }
+                    IconTool(
+                        Icons.Filled.LibraryMusic,
+                        stringResource(R.string.icon_library),
+                        stringResource(R.string.library),
+                    ) { onLibrary(null) }
+                    IconTool(
+                        Icons.AutoMirrored.Filled.FormatListBulleted,
+                        stringResource(R.string.icon_playlists),
+                        stringResource(R.string.playlists),
+                    ) { onPlaylists() }
+                    IconTool(
+                        Icons.AutoMirrored.Filled.QueueMusic,
+                        stringResource(R.string.icon_queue),
+                        stringResource(R.string.mode_queue),
+                    ) { onQueue() }
                 }
                 SectionDivider()
                 ToolSection(stringResource(R.string.section_settings)) {
-                    IconTool(Icons.Filled.Settings, stringResource(R.string.settings)) { onSettings() }
+                    IconTool(
+                        Icons.Filled.Settings,
+                        stringResource(R.string.icon_settings),
+                        stringResource(R.string.settings),
+                    ) { onSettings(null) }
                 }
                 SectionDivider()
                 ToolSection(stringResource(R.string.section_info)) {
-                    StatusIcon(outputIcon(output.kind), output.label.ifBlank { stringResource(R.string.output_tablet) })
+                    StatusIcon(
+                        outputIcon(output.kind),
+                        stringResource(R.string.icon_output),
+                        output.label.ifBlank { stringResource(R.string.output_tablet) },
+                        onClick = { onSettings("output") },
+                    )
                     ControllerStatus(midi.link, midiLabel(midi.link, midi.activeName))
                     StatusIcon(
                         Icons.Filled.LightMode,
+                        stringResource(R.string.icon_awake),
                         if (settings.keepAwake) stringResource(R.string.awake_short) else stringResource(R.string.keep_awake),
                         settings.keepAwake,
                     )
-                    BatteryPercent()
-                    IconTool(Icons.Filled.HelpOutline, stringResource(R.string.help)) { onHelp() }
+                    BatteryHelpStack(onHelp = onHelp)
                 }
             }
             MasterControl(ui.mixer.master, ui.masterMeter, graph.engine::setMaster)
@@ -287,9 +348,11 @@ fun PlayerScreen(
 @Composable
 private fun IconTool(
     icon: ImageVector,
-    tooltip: String,
+    label: String,
+    tooltip: String = label,
     selected: Boolean = false,
     enabled: Boolean = true,
+    showLabel: Boolean = true,
     onClick: () -> Unit,
 ) {
     TooltipBox(
@@ -297,32 +360,50 @@ private fun IconTool(
         tooltip = { PlainTooltip { Text(tooltip) } },
         state = rememberTooltipState(),
     ) {
-        if (selected) {
-            FilledTonalIconButton(onClick = onClick, enabled = enabled) {
-                Icon(icon, contentDescription = tooltip)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(min = 40.dp, max = 64.dp)) {
+            if (selected) {
+                FilledTonalIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(40.dp)) {
+                    Icon(icon, contentDescription = tooltip, modifier = Modifier.size(22.dp))
+                }
+            } else {
+                IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(40.dp)) {
+                    Icon(icon, contentDescription = tooltip, modifier = Modifier.size(22.dp))
+                }
             }
-        } else {
-            IconButton(onClick = onClick, enabled = enabled) {
-                Icon(icon, contentDescription = tooltip)
-            }
+            if (showLabel) IconCaption(label)
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StatusIcon(icon: ImageVector, tooltip: String, active: Boolean = true) {
+private fun StatusIcon(
+    icon: ImageVector,
+    label: String,
+    tooltip: String = label,
+    active: Boolean = true,
+    onClick: (() -> Unit)? = null,
+) {
     TooltipBox(
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
         tooltip = { PlainTooltip { Text(tooltip) } },
         state = rememberTooltipState(),
     ) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            Icon(
-                icon,
-                contentDescription = tooltip,
-                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .widthIn(min = 52.dp, max = 64.dp)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        ) {
+            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    icon,
+                    contentDescription = tooltip,
+                    modifier = Modifier.size(22.dp),
+                    tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconCaption(label)
         }
     }
 }
@@ -341,34 +422,68 @@ private fun ControllerStatus(link: MidiLink, detail: String) {
         MidiLink.BLUETOOTH -> stringResource(R.string.midi_bluetooth)
         MidiLink.NONE -> stringResource(R.string.midi_none)
     }
-    MarkedIcon(Icons.Filled.SportsEsports, detail, connected, slash = !connected)
-    MarkedIcon(method, methodTip, connected, slash = false)
+    MarkedIcon(
+        Icons.Filled.SportsEsports,
+        stringResource(R.string.icon_controller),
+        detail,
+        connected,
+        slash = !connected,
+    )
+    MarkedIcon(
+        method,
+        stringResource(R.string.icon_link),
+        methodTip,
+        connected,
+        slash = false,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MarkedIcon(icon: ImageVector, tooltip: String, connected: Boolean, slash: Boolean) {
+private fun MarkedIcon(
+    icon: ImageVector,
+    label: String,
+    tooltip: String,
+    connected: Boolean,
+    slash: Boolean,
+) {
     val tint = if (connected) Color(0xFF3DDC84) else Color(0xFFE35D5D)
     TooltipBox(
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
         tooltip = { PlainTooltip { Text(tooltip) } },
         state = rememberTooltipState(),
     ) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = tooltip, tint = tint)
-            if (slash) {
-                Canvas(Modifier.size(26.dp)) {
-                    drawLine(
-                        color = Color(0xFFE35D5D),
-                        start = Offset(size.width * 0.08f, size.height * 0.92f),
-                        end = Offset(size.width * 0.92f, size.height * 0.08f),
-                        strokeWidth = 2.5.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(min = 52.dp, max = 64.dp)) {
+            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = tooltip, tint = tint, modifier = Modifier.size(22.dp))
+                if (slash) {
+                    Canvas(Modifier.size(22.dp)) {
+                        drawLine(
+                            color = Color(0xFFE35D5D),
+                            start = Offset(size.width * 0.08f, size.height * 0.92f),
+                            end = Offset(size.width * 0.92f, size.height * 0.08f),
+                            strokeWidth = 2.5.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
                 }
             }
+            IconCaption(label)
         }
     }
+}
+
+@Composable
+private fun IconCaption(label: String) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(top = 1.dp),
+    )
 }
 
 private fun outputIcon(kind: OutputKind): ImageVector = when (kind) {
@@ -379,8 +494,9 @@ private fun outputIcon(kind: OutputKind): ImageVector = when (kind) {
     OutputKind.USB_C -> Icons.Filled.Cable
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BatteryPercent() {
+private fun BatteryHelpStack(onHelp: () -> Unit) {
     val context = LocalContext.current
     var percent by remember { mutableStateOf(readBatteryPercent(context)) }
     DisposableEffect(context) {
@@ -396,12 +512,32 @@ private fun BatteryPercent() {
         )
         onDispose { context.unregisterReceiver(receiver) }
     }
-    Box(Modifier.width(56.dp).height(48.dp), contentAlignment = Alignment.Center) {
-        Text(
-            text = percent?.let { stringResource(R.string.battery_percent, it) }
-                ?: stringResource(R.string.battery_unknown),
-            style = MaterialTheme.typography.titleMedium,
-        )
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(min = 40.dp, max = 48.dp)) {
+        Box(Modifier.height(20.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text = percent?.let { stringResource(R.string.battery_percent, it) }
+                    ?: stringResource(R.string.battery_unknown),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        TooltipBox(
+            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+            tooltip = { PlainTooltip { Text(stringResource(R.string.help)) } },
+            state = rememberTooltipState(),
+        ) {
+            IconButton(
+                onClick = onHelp,
+                modifier = Modifier.padding(top = 4.dp).size(36.dp),
+            ) {
+                Icon(
+                    Icons.Filled.HelpOutline,
+                    contentDescription = stringResource(R.string.help),
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
     }
 }
 
@@ -433,7 +569,7 @@ private fun ToolSection(title: String, content: @Composable RowScope.() -> Unit)
 private fun SectionDivider() {
     Box(
         Modifier
-            .padding(start = 8.dp, end = 8.dp, bottom = 10.dp)
+            .padding(horizontal = 6.dp, vertical = 18.dp)
             .width(1.dp)
             .height(28.dp)
             .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),

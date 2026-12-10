@@ -1,6 +1,9 @@
 package app.weddingcue
 
 import android.app.Application
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import app.weddingcue.audio.OutputRouter
 import app.weddingcue.data.AppDatabase
 import app.weddingcue.data.LibraryRepository
@@ -35,7 +38,7 @@ class AppGraph(app: Application) {
     val engine = AudioEngine(app, database, settings, library, lists)
     val outputs = OutputRouter(app, settings)
     val midi = MidiController(app, engine)
-    val drive = DriveClient(app, library)
+    val drive = DriveClient(app, library, settings)
     val backup = SettingsBackup(app, database, settings, library, engine, outputs)
 
     init {
@@ -44,6 +47,21 @@ class AppGraph(app: Application) {
         outputs.onRoute = { device -> engine.applyOutput(device) }
         outputs.start()
         midi.start()
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> {
+                        if (!settings.snapshot().runInBackground) {
+                            engine.pauseAudible()
+                            drive.pauseOutsideApp()
+                        }
+                    }
+                    Lifecycle.Event.ON_START -> drive.resumeOutsideApp()
+                    else -> Unit
+                }
+            },
+        )
+        drive.restoreDownloads()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching { library.rescanAll() }
         }

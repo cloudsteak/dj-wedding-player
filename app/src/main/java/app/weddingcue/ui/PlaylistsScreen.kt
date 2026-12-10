@@ -259,6 +259,8 @@ fun EntryRow(
     onMove: (Int, Int) -> Unit,
     onRemove: () -> Unit,
     focused: Boolean = false,
+    reorderable: Boolean = true,
+    removeBody: String = stringResource(R.string.remove_track_body),
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -274,14 +276,16 @@ fun EntryRow(
             .background(listRowColor(index, focused)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DragHandle(
-            onDelta = { dragY += it },
-            onEnd = {
-                val steps = (dragY / rowHeight).roundToInt()
-                dragY = 0f
-                if (steps != 0) onMove(index, (index + steps).coerceIn(0, last))
-            },
-        )
+        if (reorderable) {
+            DragHandle(
+                onDelta = { dragY += it },
+                onEnd = {
+                    val steps = (dragY / rowHeight).roundToInt()
+                    dragY = 0f
+                    if (steps != 0) onMove(index, (index + steps).coerceIn(0, last))
+                },
+            )
+        }
         Text(
             entry.title,
             modifier = Modifier.weight(1.4f).padding(end = 8.dp),
@@ -327,7 +331,7 @@ fun EntryRow(
     }
     if (confirmRemove) {
         ConfirmDialog(
-            body = stringResource(R.string.remove_track_body),
+            body = removeBody,
             onConfirm = {
                 confirmRemove = false
                 onRemove()

@@ -17,6 +17,7 @@ data class PersistedSettings(
     val language: String,
     val darkTheme: Boolean,
     val keepAwake: Boolean,
+    val runInBackground: Boolean = true,
     val outputKind: OutputKind,
     val outputDeviceId: Int,
     val autoSync: Boolean,
@@ -34,7 +35,33 @@ data class PersistedSettings(
     val ejectLock: Boolean = true,
     val keyNotation: KeyNotation = KeyNotation.CAMELOT,
     val crossfaderCurve: CrossfaderCurve = CrossfaderCurve.SLOW_FADE,
-)
+) {
+    companion object {
+        fun factory(language: String = "system"): PersistedSettings = PersistedSettings(
+            language = language,
+            darkTheme = true,
+            keepAwake = false,
+            runInBackground = true,
+            outputKind = OutputKind.TABLET,
+            outputDeviceId = -1,
+            autoSync = false,
+            playlistAutoMix = false,
+            queueAutoMix = false,
+            playlistOverlap = MixMath.DEFAULT_OVERLAP,
+            queueOverlap = MixMath.DEFAULT_OVERLAP,
+            autoGainDb = MixMath.DEFAULT_AUTO_GAIN_DB,
+            smartCue = false,
+            gateCue = false,
+            isolator = false,
+            mixer = MixerState(),
+            deckColorA = DeckPalette.DEFAULT_A,
+            deckColorB = DeckPalette.DEFAULT_B,
+            ejectLock = true,
+            keyNotation = KeyNotation.CAMELOT,
+            crossfaderCurve = CrossfaderCurve.SLOW_FADE,
+        )
+    }
+}
 
 class SettingsRepository(context: Context) {
     private val prefs = context.getSharedPreferences("weddingcue", Context.MODE_PRIVATE)
@@ -68,6 +95,11 @@ class SettingsRepository(context: Context) {
 
     fun setKeepAwake(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AWAKE, enabled).apply()
+        emit()
+    }
+
+    fun setRunInBackground(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BACKGROUND, enabled).apply()
         emit()
     }
 
@@ -155,6 +187,7 @@ class SettingsRepository(context: Context) {
             .putString(KEY_LANG, saved.language)
             .putBoolean(KEY_DARK, saved.darkTheme)
             .putBoolean(KEY_AWAKE, saved.keepAwake)
+            .putBoolean(KEY_BACKGROUND, saved.runInBackground)
             .putString(KEY_OUTPUT, saved.outputKind.name)
             .putInt(KEY_OUTPUT_ID, saved.outputDeviceId)
             .putBoolean(KEY_AUTO_SYNC, saved.autoSync)
@@ -237,6 +270,7 @@ class SettingsRepository(context: Context) {
             language = prefs.getString(KEY_LANG, "system") ?: "system",
             darkTheme = prefs.getBoolean(KEY_DARK, true),
             keepAwake = prefs.getBoolean(KEY_AWAKE, false),
+            runInBackground = prefs.getBoolean(KEY_BACKGROUND, true),
             outputKind = kind,
             outputDeviceId = prefs.getInt(KEY_OUTPUT_ID, -1),
             autoSync = prefs.getBoolean(KEY_AUTO_SYNC, false),
@@ -272,6 +306,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_LANG = "language"
         private const val KEY_DARK = "dark_theme"
         private const val KEY_AWAKE = "keep_awake"
+        private const val KEY_BACKGROUND = "run_in_background"
         private const val KEY_OUTPUT = "output_kind"
         private const val KEY_OUTPUT_ID = "output_id"
         private const val KEY_AUTO_SYNC = "auto_sync"

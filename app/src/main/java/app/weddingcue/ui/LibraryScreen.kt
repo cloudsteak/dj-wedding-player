@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.data.LibraryRepository
+import app.weddingcue.data.ResolvedEntry
 import app.weddingcue.data.TrackEntity
 import app.weddingcue.drive.DriveEntry
 import app.weddingcue.engine.LibraryArea
@@ -81,8 +82,8 @@ fun LibraryScreen(
         mutableStateOf(
             when (focused?.area) {
                 LibraryArea.DRIVE -> LibraryTab.DRIVE
-                LibraryArea.DOWNLOADED -> LibraryTab.DOWNLOADED
-                else -> LibraryTab.TABLET
+                LibraryArea.TABLET -> LibraryTab.TABLET
+                else -> LibraryTab.DOWNLOADED
             },
         )
     }
@@ -93,7 +94,6 @@ fun LibraryScreen(
         }
     }
     var query by remember { mutableStateOf("") }
-    var pendingDelete by remember { mutableStateOf<TrackEntity?>(null) }
     var folderToRemove by remember { mutableStateOf<String?>(null) }
     var pickPlaylistFor by remember { mutableStateOf<List<TrackEntity>?>(null) }
     var pendingDuplicates by remember { mutableStateOf<Pair<String, List<TrackEntity>>?>(null) }
@@ -104,10 +104,16 @@ fun LibraryScreen(
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BackTitle(stringResource(R.string.library), onBack)
             if (targetDeck != null) Text(stringResource(R.string.load_on_deck, targetDeck.name))
+            val driveState by graph.drive.state.collectAsState()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TabButton(stringResource(R.string.source_tablet), tab == LibraryTab.TABLET) { tab = LibraryTab.TABLET }
                 TabButton(stringResource(R.string.source_drive), tab == LibraryTab.DRIVE) { tab = LibraryTab.DRIVE }
-                TabButton(stringResource(R.string.source_downloaded), tab == LibraryTab.DOWNLOADED) { tab = LibraryTab.DOWNLOADED }
+                val downloadedLabel = if (driveState.jobs.isNotEmpty()) {
+                    stringResource(R.string.source_downloaded) + " (" + driveState.jobs.size + ")"
+                } else {
+                    stringResource(R.string.source_downloaded)
+                }
+                TabButton(downloadedLabel, tab == LibraryTab.DOWNLOADED) { tab = LibraryTab.DOWNLOADED }
             }
             OutlinedTextField(
                 value = query,
@@ -164,7 +170,6 @@ fun LibraryScreen(
                 )
                 LibraryTab.DOWNLOADED -> DownloadedPane(
                     query = query,
-                    targetDeck = targetDeck,
                     focusTrackId = focused?.takeIf { it.area == LibraryArea.DOWNLOADED }?.trackId,
                     onLoad = { track, deck ->
                         graph.engine.rememberLoad(
@@ -173,22 +178,12 @@ fun LibraryScreen(
                         graph.engine.loadTrack(deck, track.id)
                         onLoaded()
                     },
-                    onQueue = { scope.launch { graph.lists.addToQueue(it) } },
-                    onPlaylist = { pickPlaylistFor = listOf(it) },
-                    onDelete = { pendingDelete = it },
+                    onDelete = { track ->
+                        scope.launch { graph.library.deleteDownload(track.id) }
+                    },
                 )
             }
         }
-    }
-    pendingDelete?.let { track ->
-        ConfirmDialog(
-            body = stringResource(R.string.delete_file_body),
-            onConfirm = {
-                scope.launch { graph.library.deleteDownload(track.id) }
-                pendingDelete = null
-            },
-            onDismiss = { pendingDelete = null },
-        )
     }
     folderToRemove?.let { uri ->
         ConfirmDialog(
@@ -376,32 +371,121 @@ private fun FolderBlock(
 @Composable
 private fun ColumnScope.DownloadedPane(
     query: String,
-    targetDeck: DeckId?,
     focusTrackId: String?,
     onLoad: (TrackEntity, DeckId) -> Unit,
-    onQueue: (TrackEntity) -> Unit,
-    onPlaylist: (TrackEntity) -> Unit,
     onDelete: (TrackEntity) -> Unit,
 ) {
     val graph = LocalGraph.current
-    val tracks by graph.library.downloaded().collectAsState(initial = emptyList())
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-        Text(stringResource(R.string.storage_line, formatBytes(graph.library.cacheBytes()), formatBytes(graph.library.freeBytes())))
-        tracks.filter { matches(it, query) }.forEach { track ->
-            FocusAnchor(focused = track.id == focusTrackId) {
-            TrackRow(
-                track = track,
-                targetDeck = targetDeck,
-                showLoad = track.readable && !track.playUri.isNullOrBlank(),
-                onLoad = onLoad,
-                onQueue = onQueue,
-                onPlaylist = onPlaylist,
-                onDelete = onDelete,
-            )
+    val drive by graph.drive.state.collectAsState()
+    val jobs = drive.jobs.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+    val tracks = graph.library.downloaded().collectAsState(initial = emptyList()).value
+        .filter { matches(it, query) }
+    val deleteBody = stringResource(R.string.delete_file_body)
+    Column(Modifier.weight(1f)) {
+        Text(
+            stringResource(R.string.storage_line, formatBytes(graph.library.cacheBytes()), formatBytes(graph.library.freeBytes())),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (jobs.isNotEmpty()) {
+                Text(stringResource(R.string.downloads_section), style = MaterialTheme.typography.titleMedium)
+                jobs.forEach { job ->
+                    key(job.id) {
+                        DownloadJobRow(job = job, onRetry = { graph.drive.retryDownload(job.id) })
+                    }
+                }
+            }
+            if (tracks.isNotEmpty()) {
+                if (jobs.isNotEmpty()) {
+                    Text(stringResource(R.string.downloaded_section), style = MaterialTheme.typography.titleMedium)
+                }
+                tracks.forEachIndexed { index, track ->
+                    key(track.id) {
+                        val focused = track.id == focusTrackId
+                        val available = track.readable && !track.playUri.isNullOrBlank()
+                        FocusAnchor(focused = focused, highlight = false) {
+                            EntryRow(
+                                entry = track.toResolvedEntry(available),
+                                index = index,
+                                last = tracks.lastIndex,
+                                focused = focused,
+                                reorderable = false,
+                                removeBody = deleteBody,
+                                onMove = { _, _ -> },
+                                onRemove = { onDelete(track) },
+                            ) {
+                                if (available) {
+                                    LoadButtons { deck -> onLoad(track, deck) }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (jobs.isEmpty()) {
+                Text(stringResource(R.string.empty_downloaded))
             }
         }
     }
 }
+
+@Composable
+private fun DownloadJobRow(job: app.weddingcue.drive.DownloadJob, onRetry: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                job.name,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            when {
+                job.error != null -> Text(
+                    job.error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                job.active -> Text(
+                    stringResource(R.string.download_progress_pct, (job.progress * 100).toInt().coerceIn(0, 100)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> Text(
+                    stringResource(R.string.download_waiting_short),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (job.error != null) {
+            TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+        } else {
+            LinearProgressIndicator(
+                progress = { if (job.active) job.progress.coerceIn(0f, 1f) else 0f },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+private fun TrackEntity.toResolvedEntry(available: Boolean) = ResolvedEntry(
+    entryId = id,
+    trackId = id,
+    title = title,
+    artist = artist,
+    durationMs = durationMs,
+    playUri = playUri,
+    available = available,
+    bpm = bpm,
+    musicalKey = musicalKey,
+)
 
 @Composable
 private fun ColumnScope.DrivePane(
@@ -413,10 +497,21 @@ private fun ColumnScope.DrivePane(
     onPlaylist: (List<DriveEntry>) -> Unit,
 ) {
     val graph = LocalGraph.current
+    val context = LocalContext.current
+    val settings by graph.settings.state.collectAsState()
     val drive by graph.drive.state.collectAsState()
     var selected by remember { mutableStateOf(setOf<String>()) }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         graph.drive.onSignInResult(result.data)
+    }
+    fun startDownloads(entries: List<DriveEntry>) {
+        if (settings.runInBackground) {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!granted) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        entries.filter { !it.downloaded }.forEach { graph.drive.download(it) }
     }
     LaunchedEffect(Unit) { graph.drive.refreshAccount() }
     val auth = drive.authIntent
@@ -489,7 +584,7 @@ private fun ColumnScope.DrivePane(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
-                    onClick = { chosen.filter { !it.downloaded }.forEach { graph.drive.download(it) } },
+                    onClick = { startDownloads(chosen) },
                     enabled = chosen.any { !it.downloaded },
                 ) { Text(stringResource(R.string.download)) }
                 TextButton(onClick = { onPlaylist(chosen) }, enabled = chosen.isNotEmpty()) {
@@ -557,7 +652,7 @@ private fun ColumnScope.DrivePane(
                     onChecked = { on ->
                         selected = if (on) selected + entry.id else selected - entry.id
                     },
-                    onRetry = { graph.drive.download(entry) },
+                    onRetry = { startDownloads(listOf(entry)) },
                 )
                 }
             }

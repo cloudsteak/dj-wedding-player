@@ -100,6 +100,9 @@ interface CueDao {
     @Query("DELETE FROM cues WHERE trackId = :trackId AND slot = :slot")
     suspend fun delete(trackId: String, slot: Int)
 
+    @Query("DELETE FROM cues WHERE trackId = :trackId")
+    suspend fun deleteTrack(trackId: String)
+
     @Query("SELECT * FROM cues")
     suspend fun all(): List<CueEntity>
 
@@ -149,6 +152,12 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_entries WHERE entryId = :entryId")
     suspend fun deleteEntry(entryId: String)
 
+    @Query("DELETE FROM playlist_entries WHERE trackId = :trackId")
+    suspend fun deleteEntriesForTrack(trackId: String)
+
+    @Query("SELECT DISTINCT playlistId FROM playlist_entries WHERE trackId = :trackId")
+    suspend fun playlistIdsWithTrack(trackId: String): List<String>
+
     @Query("DELETE FROM playlist_entries WHERE playlistId = :playlistId")
     suspend fun deleteEntries(playlistId: String)
 
@@ -181,6 +190,9 @@ interface QueueDao {
 
     @Query("DELETE FROM queue_entries WHERE entryId = :entryId")
     suspend fun delete(entryId: String)
+
+    @Query("DELETE FROM queue_entries WHERE trackId = :trackId")
+    suspend fun deleteForTrack(trackId: String)
 
     @Query("DELETE FROM queue_entries")
     suspend fun clear()

@@ -34,14 +34,9 @@ class PlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val engine = (application as WeddingCueApp).graph.engine
-        if (intent?.action == ACTION_PAUSE) engine.pauseAudible()
-        val snapshot = engine.ui.value
-        startForegroundCompat(renderNotification(snapshot))
-        if (!audible(snapshot)) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        }
+        val graph = (application as WeddingCueApp).graph
+        if (intent?.action == ACTION_PAUSE) graph.engine.pauseAudible()
+        render(graph.engine.ui.value)
         return START_NOT_STICKY
     }
 
@@ -54,10 +49,12 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun render(snapshot: EngineUi) {
-        if (!audible(snapshot)) {
+        val background = (application as WeddingCueApp).graph.settings.snapshot().runInBackground
+        if (!background || !audible(snapshot)) {
             if (foreground) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
+                foreground = false
             }
             return
         }

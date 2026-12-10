@@ -26,6 +26,7 @@ class BackupCodecTest {
                 language = "hu",
                 darkTheme = false,
                 keepAwake = true,
+                runInBackground = false,
                 outputKind = OutputKind.USB,
                 outputDeviceId = 4,
                 autoSync = true,
@@ -85,6 +86,8 @@ class BackupCodecTest {
 
         assertEquals("hu", restored.settings.language)
         assertEquals(false, restored.settings.darkTheme)
+        assertEquals(true, restored.settings.keepAwake)
+        assertEquals(false, restored.settings.runInBackground)
         assertEquals(OutputKind.USB, restored.settings.outputKind)
         assertEquals(12, restored.settings.playlistOverlap)
         assertEquals(3, restored.settings.queueOverlap)

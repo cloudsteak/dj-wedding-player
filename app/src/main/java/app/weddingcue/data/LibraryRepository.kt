@@ -35,7 +35,8 @@ class LibraryRepository(
     }
 
     suspend fun removeFolder(treeUri: String) {
-        db.tracks().deleteFolder(treeUri)
+        val ids = db.tracks().idsInFolder(treeUri)
+        forgetTracks(ids)
         db.folders().delete(treeUri)
         runCatching {
             context.contentResolver.releasePersistableUriPermission(
@@ -144,6 +145,7 @@ class LibraryRepository(
     suspend fun deleteDownload(trackId: String) {
         val track = db.tracks().get(trackId) ?: return
         deletePlayFile(track.playUri)
+        WaveformStore.file(context, trackId).delete()
         db.tracks().updateDownload(
             id = trackId,
             downloaded = false,
@@ -151,11 +153,14 @@ class LibraryRepository(
             readable = false,
             sizeBytes = track.sizeBytes,
         )
+        removeTrackFromLists(trackId)
     }
 
     suspend fun clearCache() {
-        for (track in db.tracks().downloaded()) {
+        val downloaded = db.tracks().downloaded()
+        for (track in downloaded) {
             deletePlayFile(track.playUri)
+            WaveformStore.file(context, track.id).delete()
             db.tracks().updateDownload(
                 id = track.id,
                 downloaded = false,
@@ -165,6 +170,7 @@ class LibraryRepository(
             )
         }
         cacheDir().listFiles()?.forEach { it.delete() }
+        forgetListEntries(downloaded.map { it.id })
     }
 
     fun cacheBytes(): Long {
@@ -240,11 +246,51 @@ class LibraryRepository(
             if (track.readable && (existing?.analysisState != "ready" || needsKey)) analyzer.enqueue(track.id)
         }
         if (!dropMissingMedia) return
+        val gone = ArrayList<String>()
         for (id in db.tracks().idsInFolder(folderUri)) {
             if (id in keep) continue
             val uri = db.tracks().get(id)?.playUri
             val picked = uri != null && !uri.startsWith("content://media/") && uriExists(uri)
-            if (!picked) db.tracks().delete(id)
+            if (!picked) gone += id
+        }
+        forgetTracks(gone)
+    }
+
+    private suspend fun forgetTracks(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        forgetListEntries(ids)
+        for (id in ids) {
+            db.cues().deleteTrack(id)
+            WaveformStore.file(context, id).delete()
+            db.tracks().delete(id)
+        }
+    }
+
+    private suspend fun forgetListEntries(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val playlists = LinkedHashSet<String>()
+        for (id in ids) {
+            playlists.addAll(db.playlists().playlistIdsWithTrack(id))
+            db.playlists().deleteEntriesForTrack(id)
+            db.queue().deleteForTrack(id)
+        }
+        for (playlistId in playlists) reindexPlaylist(playlistId)
+        reindexQueue()
+    }
+
+    private suspend fun removeTrackFromLists(trackId: String) {
+        forgetListEntries(listOf(trackId))
+    }
+
+    private suspend fun reindexPlaylist(playlistId: String) {
+        db.playlists().entries(playlistId).forEachIndexed { index, entry ->
+            if (entry.position != index) db.playlists().updatePosition(entry.entryId, index)
+        }
+    }
+
+    private suspend fun reindexQueue() {
+        db.queue().entries().forEachIndexed { index, entry ->
+            if (entry.position != index) db.queue().updatePosition(entry.entryId, index)
         }
     }
 

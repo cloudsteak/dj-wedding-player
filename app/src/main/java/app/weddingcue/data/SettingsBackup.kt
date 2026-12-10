@@ -127,6 +127,7 @@ object BackupCodec {
             .put("language", settings.language)
             .put("darkTheme", settings.darkTheme)
             .put("keepAwake", settings.keepAwake)
+            .put("runInBackground", settings.runInBackground)
             .put("outputKind", settings.outputKind.name)
             .put("outputDeviceId", settings.outputDeviceId)
             .put("autoSync", settings.autoSync)
@@ -169,6 +170,7 @@ object BackupCodec {
             language = json.optString("language", "system"),
             darkTheme = json.optBoolean("darkTheme", true),
             keepAwake = json.optBoolean("keepAwake", false),
+            runInBackground = json.optBoolean("runInBackground", true),
             outputKind = OutputKind.entries.firstOrNull { it.name == json.optString("outputKind") } ?: OutputKind.TABLET,
             outputDeviceId = json.optInt("outputDeviceId", -1),
             autoSync = json.optBoolean("autoSync", false),
@@ -309,6 +311,15 @@ class SettingsBackup(
         withContext(Dispatchers.Main) { settings.replace(document.settings) }
         withContext(Dispatchers.IO) { writeLibrary(document) }
         withContext(Dispatchers.Main) {
+            engine.reloadSavedSettings()
+            outputs.restoreSaved()
+        }
+    }
+
+    suspend fun resetToFactory() {
+        val language = settings.snapshot().language
+        withContext(Dispatchers.Main) {
+            settings.replace(PersistedSettings.factory(language = language))
             engine.reloadSavedSettings()
             outputs.restoreSaved()
         }

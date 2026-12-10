@@ -134,6 +134,15 @@ class AudioEngine(
         applyDeckEq(DeckId.B)
         applyVolumes()
         publish()
+        scope.launch {
+            var previous = settings.snapshot().runInBackground
+            settings.state.collect { next ->
+                if (next.runInBackground == previous) return@collect
+                previous = next.runInBackground
+                serviceNeeded = false
+                publish()
+            }
+        }
     }
 
     fun addListener(listener: (EngineUi) -> Unit) {
@@ -1109,11 +1118,12 @@ class AudioEngine(
         uiFlow.value = snapshot
         val audible = snapshot.deckA.playing || snapshot.deckB.playing ||
             snapshot.deckA.pendingStart || snapshot.deckB.pendingStart
-        if (audible && !serviceNeeded) {
+        val background = settings.snapshot().runInBackground
+        if (audible && background && !serviceNeeded) {
             serviceNeeded = true
             ContextCompat.startForegroundService(app, Intent(app, PlaybackService::class.java))
         }
-        if (!audible) serviceNeeded = false
+        if (!audible || !background) serviceNeeded = false
         listeners.forEach { it(snapshot) }
     }
 

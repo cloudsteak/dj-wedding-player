@@ -35,7 +35,10 @@ fun WeddingCueNav() {
                     onBrowse = { deck -> nav.openLoad(graph.engine.loadPlace.value, deck) },
                     onPlaylists = { nav.navigate("playlists") },
                     onQueue = { nav.navigate("queue") },
-                    onSettings = { nav.navigate("settings") },
+                    onSettings = { section ->
+                        if (section.isNullOrBlank()) nav.navigate("settings")
+                        else nav.navigate("settings/$section")
+                    },
                     onHelp = { nav.navigate("help") },
                 )
             }
@@ -108,7 +111,13 @@ fun WeddingCueNav() {
                 )
             }
             composable("settings") {
-                SettingsScreen(onBack = { nav.popBackStack() })
+                SettingsScreen(onBack = { nav.popBackStack() }, focusSection = null)
+            }
+            composable("settings/{section}") { entry ->
+                SettingsScreen(
+                    onBack = { nav.popBackStack() },
+                    focusSection = pathOrNull(entry.arguments?.getString("section")),
+                )
             }
             composable("help") {
                 HelpScreen(onBack = { nav.popBackStack() })
