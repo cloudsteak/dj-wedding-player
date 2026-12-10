@@ -101,6 +101,8 @@ internal class DeckPlayer(
     private var pending: Runnable? = null
     private var token: Int = 0
     private var seekMark = 0L
+    private var seekSerial = 0
+    private var seekFollowSerial = 0
     private var seekFollowUp: ((Long) -> Unit)? = null
 
     init {
@@ -149,9 +151,13 @@ internal class DeckPlayer(
             ) {
                 if (reason != Player.DISCONTINUITY_REASON_SEEK) return
                 val follow = seekFollowUp ?: return
+                val serial = seekFollowSerial
                 seekFollowUp = null
                 val took = (SystemClock.elapsedRealtime() - seekMark).coerceIn(0L, 250L)
-                handler.post { follow(took) }
+                handler.post {
+                    if (serial != seekSerial) return@post
+                    follow(took)
+                }
             }
         })
     }
@@ -161,6 +167,8 @@ internal class DeckPlayer(
      * during that time, so a beat-aligned seek lands late without this.
      */
     fun seekTo(positionMs: Long, onApplied: ((tookMs: Long) -> Unit)? = null) {
+        seekSerial += 1
+        seekFollowSerial = seekSerial
         seekMark = SystemClock.elapsedRealtime()
         seekFollowUp = onApplied
         player.seekTo(positionMs.coerceAtLeast(0L))

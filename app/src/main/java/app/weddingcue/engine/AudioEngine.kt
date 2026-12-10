@@ -1131,14 +1131,15 @@ class AudioEngine(
     }
 
     /**
-     * How long a running seek takes. The other deck keeps moving during that time,
-     * so the jump aims this far ahead and the tempo never changes.
+     * How long a playing seek takes. The jump aims this far ahead of the other
+     * deck so both reported positions land on the same beat. Tempo stays put.
      */
-    private var seekLatencyMs = 70L
+    private var seekLatencyMs = 50L
 
     /**
-     * Jump the playhead onto the other deck's beat. Playback is not paused and
-     * the tempo is not touched. One correction covers the time the jump itself took.
+     * Jump onto the other deck's beat while both keep playing.
+     * A normal playhead advance is not treated as the jump landing: only the
+     * seek callback counts, and only once the reported position is actually there.
      */
     private fun seekInPhase(deck: DeckPlayer, other: DeckPlayer, attempt: Int = 0) {
         val token = ++deck.phaseToken
@@ -1151,45 +1152,60 @@ class AudioEngine(
             }
             return
         }
-        val before = deck.position()
-        val target = aligned(deck, other, other.position() + seekLatencyMs)
-            .coerceIn(0L, deck.duration().coerceAtLeast(0L))
-        val started = SystemClock.elapsedRealtime()
-        deck.player.seekTo(target)
-        if (!deck.player.isPlaying) {
-            deck.pendingStart = true
-            deck.player.playWhenReady = true
-            deck.player.play()
+        val slipNow = phaseSlip(deck, other)
+        if (kotlin.math.abs(slipNow) <= 8L && deck.player.isPlaying) {
+            publish()
+            return
         }
-        fun landed() {
-            if (token != deck.phaseToken) return
-            val elapsed = SystemClock.elapsedRealtime() - started
-            val pos = deck.position()
-            val jump = kotlin.math.abs(target - before)
-            val arrived = kotlin.math.abs(pos - target) <= 30L &&
-                (jump <= 30L || kotlin.math.abs(pos - before) >= jump / 2)
-            if (!arrived && elapsed < 500L) {
-                handler.postDelayed({ landed() }, 8L)
-                return
-            }
+        val lead = seekLatencyMs
+        val target = aligned(deck, other, other.position() + lead)
+            .coerceIn(0L, deck.duration().coerceAtLeast(0L))
+        var settled = false
+        fun finish(near: Boolean) {
+            if (settled || token != deck.phaseToken) return
+            settled = true
             if (!other.player.isPlaying || deck.bpm == null || other.bpm == null) return
-            val slip = SyncMath.phaseSlipMs(
-                thisPositionMs = pos,
-                thisFirstBeatMs = deck.firstBeatMs ?: 0L,
-                thisBpm = deck.bpm ?: 0f,
-                otherPositionMs = other.position(),
-                otherFirstBeatMs = other.firstBeatMs ?: 0L,
-                otherBpm = other.bpm ?: 0f,
-                thisDurationMs = deck.duration(),
-            )
-            if (arrived) seekLatencyMs = (seekLatencyMs + slip).coerceIn(0L, 200L)
-            if (kotlin.math.abs(slip) > 12L && attempt < 1) {
+            val slip = phaseSlip(deck, other)
+            if (near) seekLatencyMs = (lead + slip).coerceIn(0L, 180L)
+            if (kotlin.math.abs(slip) > 8L && attempt < 3) {
                 seekInPhase(deck, other, attempt + 1)
             } else {
                 publish()
             }
         }
-        handler.postDelayed({ landed() }, 8L)
+        deck.seekTo(target) {
+            if (token != deck.phaseToken) return@seekTo
+            fun confirm(tries: Int) {
+                if (settled || token != deck.phaseToken) return
+                val near = kotlin.math.abs(deck.position() - target) <= 35L
+                if (!near && tries < 25) {
+                    handler.postDelayed({ confirm(tries + 1) }, 8L)
+                    return
+                }
+                finish(near)
+            }
+            confirm(0)
+        }
+        if (!deck.player.isPlaying) {
+            deck.pendingStart = true
+            deck.player.playWhenReady = true
+            deck.player.play()
+        }
+        handler.postDelayed({
+            if (!settled) finish(kotlin.math.abs(deck.position() - target) <= 35L)
+        }, 400L)
+    }
+
+    private fun phaseSlip(deck: DeckPlayer, other: DeckPlayer): Long {
+        return SyncMath.phaseSlipMs(
+            thisPositionMs = deck.position(),
+            thisFirstBeatMs = deck.firstBeatMs ?: 0L,
+            thisBpm = deck.bpm ?: 0f,
+            otherPositionMs = other.position(),
+            otherFirstBeatMs = other.firstBeatMs ?: 0L,
+            otherBpm = other.bpm ?: 0f,
+            thisDurationMs = deck.duration(),
+        )
     }
 
     private fun aligned(deck: DeckPlayer, other: DeckPlayer, otherPositionMs: Long = other.position()): Long {
