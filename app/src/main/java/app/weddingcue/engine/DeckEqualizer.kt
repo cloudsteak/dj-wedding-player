@@ -42,9 +42,13 @@ internal class DeckEqualizer : BaseAudioProcessor() {
     private var state = FloatArray(0)
 
     fun setBands(hi: Float, mid: Float, low: Float) {
-        highKnob = hi
-        midKnob = mid
-        lowKnob = low
+        highKnob = hi.coerceIn(-1f, 1f)
+        midKnob = mid.coerceIn(-1f, 1f)
+        lowKnob = low.coerceIn(-1f, 1f)
+        // Gains do not need a sample rate — keep them live even between configures.
+        lowGain = EqCurve.isolatorGain(lowKnob)
+        midGain = EqCurve.isolatorGain(midKnob)
+        highGain = EqCurve.isolatorGain(highKnob)
         publish()
     }
 
@@ -52,6 +56,7 @@ internal class DeckEqualizer : BaseAudioProcessor() {
         if (isolator == enabled) return
         isolator = enabled
         clearState = true
+        publish()
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -75,7 +80,8 @@ internal class DeckEqualizer : BaseAudioProcessor() {
     override fun onReset() {
         state = FloatArray(0)
         channels = 0
-        rate = 0
+        // Keep the last sample rate so band changes still rebuild filters if
+        // configure is delayed after a reset between tracks.
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -143,7 +149,8 @@ internal class DeckEqualizer : BaseAudioProcessor() {
     private fun publish() {
         val sampleRate = rate
         if (sampleRate <= 0) return
-        low = Biquad.shelf(EqCurve.db(lowKnob), sampleRate, 180f, highShelf = false)
+        // Wider/higher Low shelf so tablet speakers and small PAs still hear it.
+        low = Biquad.shelf(EqCurve.db(lowKnob), sampleRate, LOW_SHELF_HZ, highShelf = false)
         mid = Biquad.peak(EqCurve.db(midKnob), sampleRate, 1_000f)
         high = Biquad.shelf(EqCurve.db(highKnob), sampleRate, 4_000f, highShelf = true)
         lowGain = EqCurve.isolatorGain(lowKnob)
@@ -157,7 +164,9 @@ internal class DeckEqualizer : BaseAudioProcessor() {
 
     companion object {
         private const val STATE_PER_CHANNEL = 32
-        private const val LOW_CROSSOVER_HZ = 200f
+        /** DJ-style Low band — owns kick/body, not only sub-bass. */
+        private const val LOW_CROSSOVER_HZ = 310f
+        private const val LOW_SHELF_HZ = 280f
         private const val HIGH_CROSSOVER_HZ = 4_000f
     }
 

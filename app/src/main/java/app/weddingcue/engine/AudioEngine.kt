@@ -301,6 +301,8 @@ class AudioEngine(
         settings.setIsolator(enabled)
         deckA.setIsolator(enabled)
         deckB.setIsolator(enabled)
+        applyDeckEq(DeckId.A)
+        applyDeckEq(DeckId.B)
     }
 
     fun setMasterControlsSystemVolume(enabled: Boolean) {
