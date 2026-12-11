@@ -188,13 +188,12 @@ class TrackAnalyzer(
         var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1)
         var encoding = format.getInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
         val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
-        val encoderDelay = if (format.containsKey(MediaFormat.KEY_ENCODER_DELAY)) {
-            format.getInteger(MediaFormat.KEY_ENCODER_DELAY)
-        } else {
-            0
-        }
+        val encoderDelay = encoderFramesToSkip(
+            format.containsKey(MediaFormat.KEY_ENCODER_DELAY),
+            if (format.containsKey(MediaFormat.KEY_ENCODER_DELAY)) format.getInteger(MediaFormat.KEY_ENCODER_DELAY) else 0,
+        )
         Log.i(TAG, "decoder ${codec.name} encoderDelay=$encoderDelay")
-        var framesToSkip = encoderDelay.coerceAtLeast(0)
+        var framesToSkip = encoderDelay
         var buckets = WaveformBuckets(sampleRate)
         var split = BandSplit(sampleRate)
         var hop = max(1, sampleRate / 200)
