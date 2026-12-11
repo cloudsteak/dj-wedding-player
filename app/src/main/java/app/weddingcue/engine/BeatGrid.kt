@@ -15,7 +15,7 @@ import kotlin.math.sqrt
  */
 object BeatGrid {
     /** Bump when the detector changes, so stored grids are measured again. */
-    const val VERSION = 4
+    const val VERSION = 5
 
     /**
      * The bass onset peaks after the kick. Subtracted once, after the fit.

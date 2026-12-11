@@ -19,6 +19,12 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
 
+data class FileMeasure(
+    val firstBeatMs: Long?,
+    val bpm: Float?,
+    val decoderName: String,
+)
+
 /**
  * Offline waveform and beat analysis. One background thread, so a playing deck
  * is not blocked by decoding the next file.
@@ -192,7 +198,6 @@ class TrackAnalyzer(
             format.containsKey(MediaFormat.KEY_ENCODER_DELAY),
             if (format.containsKey(MediaFormat.KEY_ENCODER_DELAY)) format.getInteger(MediaFormat.KEY_ENCODER_DELAY) else 0,
         )
-        Log.i(TAG, "decoder ${codec.name} encoderDelay=$encoderDelay")
         var framesToSkip = encoderDelay
         var buckets = WaveformBuckets(sampleRate)
         var split = BandSplit(sampleRate)
@@ -211,6 +216,8 @@ class TrackAnalyzer(
         var sumSq = 0.0
         var sampleCount = 0L
         val key = MusicalKey.Collector()
+        val decoderName = codec.name
+        Log.i(TAG, "decoder $decoderName encoderDelay=$encoderDelay")
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         var outputDone = false
@@ -329,6 +336,18 @@ class TrackAnalyzer(
             durationMs,
             hopMs,
             key.finish(),
+            decoderName,
+        )
+    }
+
+    /** Same decode and grid the library uses. No offset is applied. */
+    fun measureFile(uri: Uri): FileMeasure? {
+        val decoded = decode(uri) ?: return null
+        val beat = if (decoded.bass.isEmpty()) null else BeatGrid.detect(decoded.bass, decoded.hopMs)
+        return FileMeasure(
+            firstBeatMs = beat?.firstBeatMs,
+            bpm = beat?.bpm,
+            decoderName = decoded.decoderName,
         )
     }
 
@@ -342,6 +361,7 @@ class TrackAnalyzer(
         val durationMs: Long,
         val hopMs: Float,
         val musicalKey: String,
+        val decoderName: String,
     )
 
     companion object {
