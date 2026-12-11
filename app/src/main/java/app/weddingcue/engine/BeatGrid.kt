@@ -18,10 +18,13 @@ object BeatGrid {
     const val VERSION = 4
 
     /**
-     * The bass onset peaks a little after the kick. Measured on the synthetic
-     * T1 tracks; subtracted so the grid sits on the transient.
+     * The bass onset peaks after the kick. Subtracted once, after the fit.
+     * Calibrated with the offset at 0 on clean 4-minute tracks that are not in
+     * the test: 90 BPM at 0.27 s, 110 at 0.64 s, 126 at 0.18 s, 150 at 1.05 s.
+     * Median signed error (nearest grid line minus the true beat) was
+     * +1.000, +1.455, +1.000 and +1.000 ms. This constant is the median of those four.
      */
-    private const val ODF_LATENCY_MS = 1.25
+    private const val ODF_LATENCY_MS = 1.0
 
     data class Result(
         val bpm: Float,

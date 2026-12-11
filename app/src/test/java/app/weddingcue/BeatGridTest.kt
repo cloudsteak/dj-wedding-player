@@ -11,6 +11,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -26,9 +27,50 @@ import kotlin.math.sqrt
  */
 class BeatGridTest {
     @Test(timeout = 300_000)
+    fun legacyDetectorOnTheEightTemposShowsLargeError() {
+        val rows = CASES.map { (bpm, firstBeatSec) ->
+            measure(bpm, firstBeatSec, detect = LEGACY)
+        }
+        val report = formatReport("LegacyBeatGrid from 33d51ba, clean 4 min", rows)
+        println(report)
+        val octaveAt174 = rows.first { it.trueBpm == 174.0 }.octaveOk
+        val worst = rows.mapNotNull { it.maxAbsMs }.maxOrNull() ?: 0.0
+        if (octaveAt174 || worst < 30.0) {
+            fail(
+                "LegacyBeatGrid did not show the old error (want an octave miss at 174 " +
+                    "and max grid error in the tens of ms). The measurement may be wrong.\n$report",
+            )
+        }
+    }
+
+    @Test(timeout = 300_000)
+    fun stressedTracksStayWithinTolerance() {
+        val setups = listOf(
+            "noise -20 dB" to TrackSetup(noiseDb = -20.0),
+            "humanize ±4 ms" to TrackSetup(humanizeMs = 4.0),
+            "intro 16 + break 8" to TrackSetup(kickFreeIntroBeats = 16, kickFreeMiddleBeats = 8),
+            "two kicks ±6 dB" to TrackSetup(alternateKicks = true),
+            "48 kHz" to TrackSetup(sampleRate = 48_000),
+        )
+        val failed = StringBuilder()
+        for ((name, setup) in setups) {
+            val rows = CASES.map { (bpm, firstBeatSec) -> measure(bpm, firstBeatSec, setup) }
+            val report = formatReport(name, rows)
+            println(report)
+            val bad = rows.filter { !it.passesHard }
+            if (bad.isNotEmpty()) {
+                failed.append(report).append('\n')
+            }
+        }
+        if (failed.isNotEmpty()) {
+            fail("Stressed tracks outside tolerance.\n$failed")
+        }
+    }
+
+    @Test(timeout = 300_000)
     fun t1SyntheticKickGridStaysWithinTolerance() {
         val rows = CASES.map { (bpm, firstBeatSec) -> measure(bpm, firstBeatSec) }
-        val report = formatReport(rows)
+        val report = formatReport("T1 clean, 4 min, current BeatGrid.detect", rows)
         println(report)
         val failed = rows.count { !it.passes }
         if (failed > 0) {
@@ -36,23 +78,37 @@ class BeatGridTest {
         }
     }
 
-    private fun measure(trueBpm: Double, firstBeatSec: Double): Row {
-        val pcm = SyntheticKickTrack.synth(trueBpm, firstBeatSec)
-        val (bass, hopMs) = SyntheticKickTrack.bassEnvelope(pcm)
-        val detected = BeatGrid.detect(bass, hopMs)
+    private fun measure(
+        trueBpm: Double,
+        firstBeatSec: Double,
+        setup: TrackSetup = TrackSetup(),
+        detect: (FloatArray, Float) -> Pair<Float, Long>? = CURRENT,
+    ): Row {
+        val pcm = SyntheticKickTrack.synth(
+            bpm = trueBpm,
+            firstBeatSec = firstBeatSec,
+            seed = 0L,
+            sampleRate = setup.sampleRate,
+            noiseDb = setup.noiseDb,
+            humanizeMs = setup.humanizeMs,
+            kickFreeIntroBeats = setup.kickFreeIntroBeats,
+            kickFreeMiddleBeats = setup.kickFreeMiddleBeats,
+            alternateKicks = setup.alternateKicks,
+        )
+        val (bass, hopMs) = SyntheticKickTrack.bassEnvelope(pcm, setup.sampleRate)
+        val detected = detect(bass, hopMs)
         if (detected == null) {
             return Row(trueBpm, null, null, null, null, null, octaveOk = false)
         }
-        val truePeriodMs = 60_000.0 / trueBpm
-        val detectedPeriodMs = SyncMath.periodMs(detected.bpm)
-        val beatCount = ((DURATION_SEC - firstBeatSec - 0.3) * 1000.0 / truePeriodMs).toInt()
-        val errors = DoubleArray(beatCount)
-        for (index in 0 until beatCount) {
-            val truthMs = firstBeatSec * 1000.0 + index * truePeriodMs
-            val k = ((truthMs - detected.firstBeatMs) / detectedPeriodMs).roundToLong()
-            errors[index] = detected.firstBeatMs + k * detectedPeriodMs - truthMs
-        }
+        val detectedPeriodMs = SyncMath.periodMs(detected.first)
+        val errors = errorsToNearestGridLine(
+            trueBpm = trueBpm,
+            firstBeatSec = firstBeatSec,
+            detectedFirstBeatMs = detected.second,
+            detectedPeriodMs = detectedPeriodMs,
+        )
         val absolute = errors.map { abs(it) }.sorted()
+        val signedMedian = medianOf(errors.toList())
         val median = if (absolute.isEmpty()) {
             null
         } else if (absolute.size % 2 == 1) {
@@ -66,21 +122,62 @@ class BeatGridTest {
         } else {
             100.0 * absolute.count { it <= 10.0 } / absolute.size
         }
-        val ratio = detected.bpm.toDouble() / trueBpm
+        val ratio = detected.first.toDouble() / trueBpm
         val octaveOk = ratio > 1.0 / sqrt(2.0) && ratio < sqrt(2.0)
         return Row(
             trueBpm = trueBpm,
-            detectedBpm = detected.bpm.toDouble(),
-            deltaBpm = detected.bpm.toDouble() - trueBpm,
+            detectedBpm = detected.first.toDouble(),
+            deltaBpm = detected.first.toDouble() - trueBpm,
             medianAbsMs = median,
             maxAbsMs = maxError,
             within10MsPercent = within10,
             octaveOk = octaveOk,
+            signedMedianMs = signedMedian,
         )
     }
 
-    private fun formatReport(rows: List<Row>): String = buildString {
-        appendLine("T1 synthetic kick tracks, 4 min, BeatGrid.detect as it is now")
+    /**
+     * Signed distance, in milliseconds, from every true beat to the nearest line of the
+     * detected grid, over the whole 4 minutes.
+     *
+     * A true beat is `firstBeatSec + n / bpm`, for every n whose time is inside
+     * `[0, 240s)`. The detected grid is the set of lines
+     * `firstBeatMs + k * (60000 / detectedBpm)` for every integer k, including lines
+     * before the stored first beat. `k` is rounded, so each true beat is compared with
+     * the closest line, not with the detected first beat itself.
+     * Positive means the grid line is later than the true beat.
+     */
+    private fun errorsToNearestGridLine(
+        trueBpm: Double,
+        firstBeatSec: Double,
+        detectedFirstBeatMs: Long,
+        detectedPeriodMs: Double,
+    ): DoubleArray {
+        val truePeriodMs = 60_000.0 / trueBpm
+        val firstMs = firstBeatSec * 1000.0
+        if (truePeriodMs <= 0.0 || detectedPeriodMs <= 0.0) return DoubleArray(0)
+        val count = ((DURATION_SEC * 1000.0 - firstMs) / truePeriodMs).toInt()
+        val errors = DoubleArray(count.coerceAtLeast(0))
+        for (index in errors.indices) {
+            val truthMs = firstMs + index * truePeriodMs
+            val k = ((truthMs - detectedFirstBeatMs) / detectedPeriodMs).roundToLong()
+            errors[index] = detectedFirstBeatMs + k * detectedPeriodMs - truthMs
+        }
+        return errors
+    }
+
+    private fun medianOf(values: List<Double>): Double? {
+        if (values.isEmpty()) return null
+        val sorted = values.sorted()
+        return if (sorted.size % 2 == 1) {
+            sorted[sorted.size / 2]
+        } else {
+            (sorted[sorted.size / 2 - 1] + sorted[sorted.size / 2]) / 2.0
+        }
+    }
+
+    private fun formatReport(title: String, rows: List<Row>): String = buildString {
+        appendLine(title)
         appendLine(
             String.format(
                 Locale.US,
@@ -110,7 +207,6 @@ class BeatGridTest {
             )
         }
         val octaveHits = rows.count { it.octaveOk }
-        appendLine("threshold: |dBPM| <= 0.01, max|err| <= 3 ms over 4 min, octave ${rows.size}/${rows.size}")
         appendLine("octave hits: $octaveHits/${rows.size}")
     }
 
@@ -122,6 +218,7 @@ class BeatGridTest {
         val maxAbsMs: Double?,
         val within10MsPercent: Double?,
         val octaveOk: Boolean,
+        val signedMedianMs: Double? = null,
     ) {
         val passes: Boolean =
             deltaBpm != null &&
@@ -129,9 +226,34 @@ class BeatGridTest {
                 abs(deltaBpm) <= 0.01 &&
                 maxAbsMs <= 3.0 &&
                 octaveOk
+
+        /** Hard cases: median ≤ 3 ms, max ≤ 8 ms. The 8 ms cap sits above the ±4 ms kick jitter. */
+        val passesHard: Boolean =
+            deltaBpm != null &&
+                medianAbsMs != null &&
+                maxAbsMs != null &&
+                abs(deltaBpm) <= 0.01 &&
+                medianAbsMs <= 3.0 &&
+                maxAbsMs <= 8.0 &&
+                octaveOk
     }
 
+    private data class TrackSetup(
+        val sampleRate: Int = SyntheticKickTrack.SAMPLE_RATE,
+        val noiseDb: Double? = null,
+        val humanizeMs: Double = 0.0,
+        val kickFreeIntroBeats: Int = 0,
+        val kickFreeMiddleBeats: Int = 0,
+        val alternateKicks: Boolean = false,
+    )
+
     private companion object {
+        val CURRENT: (FloatArray, Float) -> Pair<Float, Long>? = { bass, hopMs ->
+            BeatGrid.detect(bass, hopMs)?.let { it.bpm to it.firstBeatMs }
+        }
+        val LEGACY: (FloatArray, Float) -> Pair<Float, Long>? = { bass, hopMs ->
+            LegacyBeatGrid.detect(bass, hopMs)?.let { it.bpm to it.firstBeatMs }
+        }
         const val DURATION_SEC = 240.0
 
         /** The eight tempos measured in kódelemzés chapter 1, including 122.37, 87.5, and 174. */
@@ -160,29 +282,69 @@ internal object SyntheticKickTrack {
         firstBeatSec: Double,
         durationSec: Double = 240.0,
         seed: Long = 0L,
+        sampleRate: Int = SAMPLE_RATE,
+        noiseDb: Double? = null,
+        humanizeMs: Double = 0.0,
+        kickFreeIntroBeats: Int = 0,
+        kickFreeMiddleBeats: Int = 0,
+        alternateKicks: Boolean = false,
     ): FloatArray {
         val random = java.util.Random(seed)
-        val sampleCount = (durationSec * SAMPLE_RATE).toInt()
+        val stress = java.util.Random(seed xor 0x9E3779B97F4A7C15uL.toLong())
+        val sampleCount = (durationSec * sampleRate).toInt()
         val mix = DoubleArray(sampleCount)
         val periodSec = 60.0 / bpm
-        val kick = kick(SAMPLE_RATE)
-        val hat = burst(random, (0.04 * SAMPLE_RATE).toInt(), decay = 120.0, gain = 0.25)
-        val snare = burst(random, (0.15 * SAMPLE_RATE).toInt(), decay = 25.0, gain = 0.5)
+        val lowKick = kick(sampleRate, bright = false)
+        val highKick = if (alternateKicks) kick(sampleRate, bright = true) else lowKick
+        val hat = burst(random, (0.04 * sampleRate).toInt(), sampleRate, decay = 120.0, gain = 0.25)
+        val snare = burst(random, (0.15 * sampleRate).toInt(), sampleRate, decay = 25.0, gain = 0.5)
+        val beatTimes = ArrayList<Double>()
         var beat = 0
         while (true) {
             val time = firstBeatSec + beat * periodSec
             if (time >= durationSec - 0.3) break
-            val at = nearestSample(time)
-            add(mix, at, kick)
-            if (beat % 2 == 1) add(mix, at, snare)
-            add(mix, nearestSample(time + periodSec / 2.0), hat)
+            beatTimes += time
             beat++
+        }
+        val middleStart = if (kickFreeMiddleBeats > 0) {
+            (beatTimes.size / 2 - kickFreeMiddleBeats / 2).coerceAtLeast(0)
+        } else {
+            -1
+        }
+        for (index in beatTimes.indices) {
+            val kickFree = index < kickFreeIntroBeats ||
+                (middleStart >= 0 && index in middleStart until middleStart + kickFreeMiddleBeats)
+            val shiftSec = if (humanizeMs > 0.0) {
+                (stress.nextDouble() * 2.0 - 1.0) * (humanizeMs / 1000.0)
+            } else {
+                0.0
+            }
+            val time = beatTimes[index] + shiftSec
+            if (!kickFree) {
+                val drum = if (alternateKicks && index % 2 == 1) highKick else lowKick
+                val gain = if (alternateKicks) {
+                    val db = (stress.nextDouble() * 2.0 - 1.0) * 6.0
+                    10.0.pow(db / 20.0)
+                } else {
+                    1.0
+                }
+                add(mix, nearestSample(time, sampleRate), drum, gain)
+            }
+            if (index % 2 == 1) add(mix, nearestSample(beatTimes[index], sampleRate), snare)
+            add(mix, nearestSample(beatTimes[index] + periodSec / 2.0, sampleRate), hat)
         }
         val gatePeriod = periodSec * 4.0
         for (index in mix.indices) {
-            val t = index.toDouble() / SAMPLE_RATE
+            val t = index.toDouble() / sampleRate
             val gate = sin(2.0 * PI * t / gatePeriod) > 0.0
             if (gate) mix[index] += 0.05 * sin(2.0 * PI * 110.0 * t)
+        }
+        if (noiseDb != null) {
+            var sumSq = 0.0
+            for (sample in mix) sumSq += sample * sample
+            val rms = sqrt(sumSq / mix.size).coerceAtLeast(1e-12)
+            val noiseRms = rms * 10.0.pow(noiseDb / 20.0)
+            for (index in mix.indices) mix[index] += stress.nextGaussian() * noiseRms
         }
         var peak = 0.0
         for (sample in mix) peak = max(peak, abs(sample))
@@ -214,15 +376,20 @@ internal object SyntheticKickTrack {
         return bass to hopMs
     }
 
-    private fun kick(sampleRate: Int): DoubleArray {
+    /** [bright] is a second timbre: higher start, faster sweep. The dull kick matches `synth()`. */
+    private fun kick(sampleRate: Int, bright: Boolean): DoubleArray {
         val length = (0.25 * sampleRate).toInt()
         val out = DoubleArray(length)
         var phase = 0.0
+        val base = if (bright) 90.0 else 50.0
+        val sweep = if (bright) 160.0 else 70.0
+        val sweepRate = if (bright) 70.0 else 40.0
+        val ampRate = if (bright) 22.0 else 14.0
         for (index in 0 until length) {
             val t = index.toDouble() / sampleRate
-            val frequency = 50.0 + 70.0 * exp(-t * 40.0)
+            val frequency = base + sweep * exp(-t * sweepRate)
             phase += frequency
-            out[index] = sin(2.0 * PI * phase / sampleRate) * exp(-t * 14.0)
+            out[index] = sin(2.0 * PI * phase / sampleRate) * exp(-t * ampRate)
         }
         return out
     }
@@ -230,20 +397,21 @@ internal object SyntheticKickTrack {
     private fun burst(
         random: java.util.Random,
         length: Int,
+        sampleRate: Int,
         decay: Double,
         gain: Double,
     ): DoubleArray {
         val out = DoubleArray(length)
         for (index in 0 until length) {
-            val t = index.toDouble() / SAMPLE_RATE
+            val t = index.toDouble() / sampleRate
             out[index] = random.nextGaussian() * exp(-t * decay) * gain
         }
         return out
     }
 
     /** Python 3 `round` (half to even) then truncate toward zero, for a non-negative sample index. */
-    private fun nearestSample(timeSec: Double): Int {
-        val exact = timeSec * SAMPLE_RATE
+    private fun nearestSample(timeSec: Double, sampleRate: Int): Int {
+        val exact = timeSec * sampleRate
         val base = floor(exact)
         val fraction = exact - base
         val rounded = when {
@@ -254,11 +422,11 @@ internal object SyntheticKickTrack {
         return rounded.toInt()
     }
 
-    private fun add(dest: DoubleArray, start: Int, src: DoubleArray) {
+    private fun add(dest: DoubleArray, start: Int, src: DoubleArray, gain: Double = 1.0) {
         if (start >= dest.size) return
         val from = max(start, 0)
         val count = minOf(src.size - (from - start), dest.size - from)
-        for (index in 0 until count) dest[from + index] += src[index + (from - start)]
+        for (index in 0 until count) dest[from + index] += src[index + (from - start)] * gain
     }
 }
 
