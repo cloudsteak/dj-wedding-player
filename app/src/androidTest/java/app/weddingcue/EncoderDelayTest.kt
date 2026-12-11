@@ -1,7 +1,11 @@
 package app.weddingcue
 
 import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.util.Log
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -118,42 +122,94 @@ class EncoderDelayTest {
     }
 
     private fun playClickMs(uri: Uri): Double? {
+        val thread = HandlerThread("t2-player")
+        thread.start()
+        val handler = Handler(thread.looper)
         val capture = ClickCapture()
-        val player = ExoPlayer.Builder(context)
-            .setRenderersFactory(object : DefaultRenderersFactory(context) {
-                override fun buildAudioSink(
-                    context: android.content.Context,
-                    enableFloatOutput: Boolean,
-                    enableAudioTrackPlaybackParams: Boolean,
-                ): AudioSink {
-                    return DefaultAudioSink.Builder(context)
-                        .setEnableFloatOutput(false)
-                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                        .setAudioProcessors(arrayOf<AudioProcessor>(capture))
-                        .build()
-                }
-            })
-            .build()
         val ended = CountDownLatch(1)
         val error = AtomicReference<String?>(null)
-        player.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) ended.countDown()
-            }
+        var player: ExoPlayer? = null
+        var released = false
+        try {
+            player = onLooper(handler) {
+                ExoPlayer.Builder(context)
+                    .setLooper(thread.looper)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                            .build(),
+                        /* handleAudioFocus = */ false,
+                    )
+                    .setRenderersFactory(object : DefaultRenderersFactory(context) {
+                        override fun buildAudioSink(
+                            context: android.content.Context,
+                            enableFloatOutput: Boolean,
+                            enableAudioTrackPlaybackParams: Boolean,
+                        ): AudioSink {
+                            return DefaultAudioSink.Builder(context)
+                                .setEnableFloatOutput(false)
+                                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                                .setAudioProcessors(arrayOf<AudioProcessor>(capture))
+                                .build()
+                        }
+                    })
+                    .build()
+                    .also { built ->
+                        built.addListener(object : Player.Listener {
+                            override fun onPlaybackStateChanged(playbackState: Int) {
+                                if (playbackState == Player.STATE_ENDED) ended.countDown()
+                            }
 
-            override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
-                error.set(playbackError.errorCodeName)
-                ended.countDown()
+                            override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
+                                error.set(playbackError.errorCodeName)
+                                ended.countDown()
+                            }
+                        })
+                        built.setMediaItem(MediaItem.fromUri(uri))
+                        built.prepare()
+                        built.play()
+                    }
             }
-        })
-        player.setMediaItem(MediaItem.fromUri(uri))
-        player.prepare()
-        player.play()
-        val ready = ended.await(8, TimeUnit.SECONDS) || capture.frames.get() > 44_100
-        player.pause()
-        player.release()
-        if (!ready && error.get() != null) return null
-        return capture.firstClickMs()
+            // The latch and the frame poll stay on the test thread. They must not run on the player looper.
+            val ready = ended.await(8, TimeUnit.SECONDS) || capture.frames.get() > 44_100
+            val playing = checkNotNull(player)
+            // pause() stops the renderer. release() resets the processor and would drop the click.
+            onLooper(handler) { playing.pause() }
+            val clickMs = capture.firstClickMs()
+            val heardFrames = capture.frames.get()
+            Log.i(TAG, "player frames=$heardFrames clickMs=${clickMs ?: "null"} error=${error.get()}")
+            onLooper(handler) { playing.release() }
+            val drained = CountDownLatch(1)
+            handler.post { drained.countDown() }
+            drained.await(2, TimeUnit.SECONDS)
+            released = true
+            if (!ready && error.get() != null) return null
+            if (heardFrames == 0) return null
+            return clickMs
+        } finally {
+            if (!released) {
+                player?.let { built ->
+                    runCatching {
+                        onLooper(handler) { built.release() }
+                    }
+                }
+            }
+            thread.quitSafely()
+        }
+    }
+
+    /** Posts [block] to the player looper and waits for it on the calling thread. */
+    private fun <T> onLooper(handler: Handler, block: () -> T): T {
+        if (Looper.myLooper() == handler.looper) return block()
+        val value = AtomicReference<Result<T>>()
+        val done = CountDownLatch(1)
+        handler.post {
+            value.set(runCatching(block))
+            done.countDown()
+        }
+        check(done.await(20, TimeUnit.SECONDS)) { "player looper did not run the call" }
+        return checkNotNull(value.get()) { "player call produced no result" }.getOrThrow()
     }
 
     private fun nearestGridLine(firstBeatMs: Long?, bpm: Float?): Double? {
@@ -172,13 +228,14 @@ class EncoderDelayTest {
     )
 
     private class ClickCapture : AudioProcessor {
-        private var rate = 44_100
+        @Volatile private var rate = 44_100
         private var channels = 2
         private var encoding = C.ENCODING_PCM_16BIT
         private var ended = false
         private var pending = AudioProcessor.EMPTY_BUFFER
         val frames = java.util.concurrent.atomic.AtomicInteger(0)
         private val loud = ArrayList<Int>()
+        private val loudLock = Any()
 
         override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
             rate = inputAudioFormat.sampleRate
@@ -227,11 +284,13 @@ class EncoderDelayTest {
             val edge = abs(peak - previous)
             previous = peak
             // The 3 kHz tick is a sharp edge on the same sample as the kick.
-            if (edge >= 0.02f && loud.size < 8) loud += frame
+            synchronized(loudLock) {
+                if (edge >= 0.02f && loud.size < 8) loud += frame
+            }
         }
 
         fun firstClickMs(): Double? {
-            val frame = loud.firstOrNull() ?: return null
+            val frame = synchronized(loudLock) { loud.firstOrNull() } ?: return null
             return frame * 1000.0 / rate
         }
 
@@ -255,7 +314,7 @@ class EncoderDelayTest {
         override fun reset() {
             flush()
             frames.set(0)
-            loud.clear()
+            synchronized(loudLock) { loud.clear() }
             previous = 0f
         }
     }

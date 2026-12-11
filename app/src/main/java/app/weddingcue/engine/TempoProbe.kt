@@ -18,6 +18,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.max
@@ -96,10 +97,10 @@ object TempoProbe {
                 }
                 val reaction = waitUntilRate(deck, TARGET_RATE, started, 2_000L)
                 samples[index] = reaction
-                Log.i(TAG2, "path=$path repeat=${index + 1} reactionMs=${format(reaction)}")
+                report(TAG2, "path=$path repeat=${index + 1} reactionMs=${format(reaction)}")
             }
             val result = Tempo2Result(path, median(samples), percentile(samples, 0.95), samples.toList())
-            Log.i(
+            report(
                 TAG2,
                 "path=$path medianMs=${format(result.medianMs)} p95Ms=${format(result.p95Ms)} " +
                     "band=max(0.5% of target, 1 ms/window)",
@@ -122,17 +123,19 @@ object TempoProbe {
         val deck = open(context, file, DeckId.A, audioTrack = false, masterTempo = masterTempo, rate = rate)
         try {
             awaitMoving(deck)
-            val startNanos = System.nanoTime()
-            val startPos = deck.position().toDouble()
+            val start = onMain { System.nanoTime() to deck.position().toDouble() }
+            val startNanos = start.first
+            val startPos = start.second
             val errors = ArrayList<Double>(minutes)
             for (minute in 1..minutes) {
                 sleepUntil(startNanos, minute * 60_000L)
-                val error = clockError(deck.position().toDouble(), startPos, startNanos, rate)
+                val sample = onMain { System.nanoTime() to deck.position().toDouble() }
+                val error = clockError(sample.second, startPos, startNanos, rate, sample.first)
                 errors += error
-                Log.i(TAG3, "path=sonic mode=$mode minute=$minute error=${format(error)}")
+                report(TAG3, "path=sonic mode=$mode minute=$minute error=${format(error)}")
             }
             val result = Tempo3Result(mode, errors.last(), errors)
-            Log.i(TAG3, "path=sonic mode=$mode endError=${format(result.endError)} minutes=$minutes")
+            report(TAG3, "path=sonic mode=$mode endError=${format(result.endError)} minutes=$minutes")
             return result
         } finally {
             release(deck)
@@ -191,7 +194,7 @@ object TempoProbe {
                     val slip = slipMs(follower, leader)
                     val minute = elapsedMs(started) / 60_000.0
                     samples += minute to slip
-                    Log.i(TAG5, "tSec=$second slipMs=${format(slip)}")
+                    report(TAG5, "tSec=$second slipMs=${format(slip)}")
                 }
                 Thread.sleep(50)
             }
@@ -202,7 +205,7 @@ object TempoProbe {
                 maxAbsMs = slips.maxOfOrNull { abs(it) } ?: 0.0,
                 trendMsPerMin = trend(scored),
             )
-            Log.i(
+            report(
                 TAG5,
                 "medianMs=${format(result.medianMs)} maxAbsMs=${format(result.maxAbsMs)} " +
                     "trendMsPerMin=${format(result.trendMsPerMin)} scoredFromSec=2",
@@ -245,7 +248,8 @@ object TempoProbe {
     private fun awaitMoving(deck: DeckPlayer) {
         val deadline = SystemClock.elapsedRealtime() + 8_000L
         while (SystemClock.elapsedRealtime() < deadline) {
-            if (deck.player.isPlaying && deck.position() > 100L) return
+            val started = onMain { deck.player.isPlaying && deck.position() > 100L }
+            if (started) return
             Thread.sleep(20)
         }
         error("playback did not start")
@@ -255,8 +259,9 @@ object TempoProbe {
         val history = ArrayDeque<Pair<Long, Long>>()
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (System.nanoTime() < deadline) {
-            val now = System.nanoTime()
-            val position = deck.position()
+            val sample = onMain { System.nanoTime() to deck.position() }
+            val now = sample.first
+            val position = sample.second
             history.addLast(now to position)
             val cutoff = now - 100_000_000L
             while (history.size > 2 && history.first().first < cutoff) history.removeFirst()
@@ -271,12 +276,18 @@ object TempoProbe {
         return timeoutMs.toDouble()
     }
 
-    private fun clockError(position: Double, startPos: Double, startNanos: Long, rate: Double): Double {
-        val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000.0
+    private fun clockError(
+        position: Double,
+        startPos: Double,
+        startNanos: Long,
+        rate: Double,
+        nowNanos: Long = System.nanoTime(),
+    ): Double {
+        val elapsedMs = (nowNanos - startNanos) / 1_000_000.0
         return (position - startPos) / (elapsedMs * rate) - 1.0
     }
 
-    private fun slipMs(follower: DeckPlayer, leader: DeckPlayer): Double {
+    private fun slipMs(follower: DeckPlayer, leader: DeckPlayer): Double = onMain {
         val media = SyncMath.phaseSlipMs(
             thisPositionMs = follower.position(),
             thisFirstBeatMs = follower.firstBeatMs ?: 0L,
@@ -286,11 +297,11 @@ object TempoProbe {
             otherBpm = leader.bpm ?: 120f,
             thisDurationMs = follower.duration(),
         )
-        return TempoMath.heardSlipMs(media, follower.tempo.rate)
+        TempoMath.heardSlipMs(media, follower.tempo.rate)
     }
 
-    private fun aligned(follower: DeckPlayer, leader: DeckPlayer): Long {
-        return SyncMath.alignedPositionMs(
+    private fun aligned(follower: DeckPlayer, leader: DeckPlayer): Long = onMain {
+        SyncMath.alignedPositionMs(
             thisPositionMs = follower.position(),
             thisFirstBeatMs = follower.firstBeatMs ?: 0L,
             thisBpm = follower.bpm ?: 126f,
@@ -354,6 +365,10 @@ object TempoProbe {
 
     private fun elapsedMs(startNanos: Long): Long = (System.nanoTime() - startNanos) / 1_000_000L
 
+    /**
+     * The probe players are created on the main looper, and DeckPlayer posts its
+     * delayed tempo callbacks there too. The measurement thread only waits.
+     */
     private fun <T> onMain(block: () -> T): T {
         if (Looper.myLooper() == Looper.getMainLooper()) return block()
         val value = AtomicReference<T>()
@@ -368,9 +383,15 @@ object TempoProbe {
                 latch.countDown()
             }
         }
-        latch.await()
+        check(latch.await(30, TimeUnit.SECONDS)) { "player call on the main looper timed out" }
         failure.get()?.let { throw it }
         return value.get()
+    }
+
+    /** Logcat plus stdout, so a long run keeps producing instrumentation output. */
+    private fun report(tag: String, message: String) {
+        Log.i(tag, message)
+        println("$tag $message")
     }
 
     private fun median(values: DoubleArray): Double {
