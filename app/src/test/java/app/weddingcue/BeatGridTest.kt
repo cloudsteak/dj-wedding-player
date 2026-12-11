@@ -1,6 +1,8 @@
 package app.weddingcue
 
+import app.weddingcue.engine.BandSplit
 import app.weddingcue.engine.BeatGrid
+import app.weddingcue.engine.Biquad
 import app.weddingcue.engine.SyncMath
 import org.junit.Assert.fail
 import org.junit.Test
@@ -371,6 +373,9 @@ internal object SyntheticKickTrack {
         kickFreeMiddleBeats: Int = 0,
         alternateKicks: Boolean = false,
         secondKickDb: Double? = null,
+        barAccentDb: Double? = null,
+        barAccentPhase: Int = 0,
+        bassGate: Boolean = true,
     ): FloatArray {
         val random = java.util.Random(seed)
         val stress = java.util.Random(seed xor 0x9E3779B97F4A7C15uL.toLong())
@@ -405,21 +410,27 @@ internal object SyntheticKickTrack {
             val time = beatTimes[index] + shiftSec
             if (!kickFree) {
                 val drum = if (alternateKicks && index % 2 == 1) highKick else lowKick
-                val gain = when {
+                var gain = when {
                     alternateKicks && secondKickDb != null && index % 2 == 1 -> 10.0.pow(secondKickDb / 20.0)
                     alternateKicks && secondKickDb == null -> 10.0.pow(((stress.nextDouble() * 2.0 - 1.0) * 6.0) / 20.0)
                     else -> 1.0
+                }
+                if (barAccentDb != null && index % 4 == floorMod(barAccentPhase, 4)) {
+                    gain *= 10.0.pow(barAccentDb / 20.0)
+                    add(mix, nearestSample(time, sampleRate), hat, 4.0)
                 }
                 add(mix, nearestSample(time, sampleRate), drum, gain)
             }
             if (index % 2 == 1) add(mix, nearestSample(beatTimes[index], sampleRate), snare)
             add(mix, nearestSample(beatTimes[index] + periodSec / 2.0, sampleRate), hat)
         }
-        val gatePeriod = periodSec * 4.0
-        for (index in mix.indices) {
-            val t = index.toDouble() / sampleRate
-            val gate = sin(2.0 * PI * t / gatePeriod) > 0.0
-            if (gate) mix[index] += 0.05 * sin(2.0 * PI * 110.0 * t)
+        if (bassGate) {
+            val gatePeriod = periodSec * 4.0
+            for (index in mix.indices) {
+                val t = index.toDouble() / sampleRate
+                val gate = sin(2.0 * PI * t / gatePeriod) > 0.0
+                if (gate) mix[index] += 0.05 * sin(2.0 * PI * 110.0 * t)
+            }
         }
         if (noiseDb != null) {
             var sumSq = 0.0
@@ -432,6 +443,46 @@ internal object SyntheticKickTrack {
         for (sample in mix) peak = max(peak, abs(sample))
         val scale = if (peak == 0.0) 0.0 else 0.9 / peak
         return FloatArray(mix.size) { (mix[it] * scale).toFloat() }
+    }
+
+    /**
+     * Kicks on a tempo that moves linearly from [startBpm] to [endBpm].
+     * Beat 0 is at [firstBeatSec].
+     */
+    fun synthDrifting(
+        startBpm: Double,
+        endBpm: Double,
+        firstBeatSec: Double,
+        durationSec: Double = 240.0,
+        sampleRate: Int = SAMPLE_RATE,
+    ): FloatArray {
+        val sampleCount = (durationSec * sampleRate).toInt()
+        val mix = DoubleArray(sampleCount)
+        val drum = kick(sampleRate, bright = false)
+        val slope = (endBpm - startBpm) / durationSec
+        var beat = 0
+        while (true) {
+            val time = beatTime(beat, firstBeatSec, startBpm, slope)
+            if (time >= durationSec - 0.3) break
+            add(mix, nearestSample(time, sampleRate), drum)
+            beat++
+        }
+        var peak = 0.0
+        for (sample in mix) peak = max(peak, abs(sample))
+        val scale = if (peak == 0.0) 0.0 else 0.9 / peak
+        return FloatArray(mix.size) { (mix[it] * scale).toFloat() }
+    }
+
+    private fun beatTime(beat: Int, firstBeatSec: Double, startBpm: Double, slopePerSec: Double): Double {
+        if (beat == 0) return firstBeatSec
+        if (abs(slopePerSec) < 1e-9) return firstBeatSec + beat * 60.0 / startBpm
+        val discriminant = startBpm * startBpm + 2.0 * slopePerSec * 60.0 * beat
+        return firstBeatSec + (-startBpm + sqrt(discriminant)) / slopePerSec
+    }
+
+    private fun floorMod(value: Int, modulo: Int): Int {
+        val mod = value % modulo
+        return if (mod < 0) mod + modulo else mod
     }
 
     /** 140 Hz low-pass, absolute value, mean over `sampleRate/200` samples. Same chain as analysis. */
@@ -456,6 +507,54 @@ internal object SyntheticKickTrack {
             }
         }
         return bass to hopMs
+    }
+
+    data class Bands(
+        val bass: FloatArray,
+        val low: FloatArray,
+        val mid: FloatArray,
+        val high: FloatArray,
+        val hopMs: Float,
+    )
+
+    /** Same hop and band split the analyzer stores for downbeat scoring. */
+    fun bands(pcm: FloatArray, sampleRate: Int = SAMPLE_RATE): Bands {
+        val hop = max(1, sampleRate / 200)
+        val hopMs = hop * 1000f / sampleRate.coerceAtLeast(1)
+        val split = BandSplit(sampleRate)
+        val beatLow = Biquad.lowpass(sampleRate, 140.0)
+        val frames = pcm.size / hop
+        val bass = FloatArray(frames)
+        val low = FloatArray(frames)
+        val mid = FloatArray(frames)
+        val high = FloatArray(frames)
+        var bassSum = 0.0
+        var lowSum = 0.0
+        var midSum = 0.0
+        var highSum = 0.0
+        var count = 0
+        var frame = 0
+        for (sample in pcm) {
+            bassSum += abs(beatLow.process(sample)).toDouble()
+            lowSum += abs(split.low(sample)).toDouble()
+            midSum += abs(split.mid(sample)).toDouble()
+            highSum += abs(split.high(sample)).toDouble()
+            count++
+            if (count >= hop) {
+                bass[frame] = (bassSum / count).toFloat()
+                low[frame] = (lowSum / count).toFloat()
+                mid[frame] = (midSum / count).toFloat()
+                high[frame] = (highSum / count).toFloat()
+                frame++
+                bassSum = 0.0
+                lowSum = 0.0
+                midSum = 0.0
+                highSum = 0.0
+                count = 0
+                if (frame == frames) break
+            }
+        }
+        return Bands(bass, low, mid, high, hopMs)
     }
 
     /** [bright] is a second timbre: higher start, faster sweep. The dull kick matches `synth()`. */

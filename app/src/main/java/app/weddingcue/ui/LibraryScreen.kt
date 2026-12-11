@@ -587,7 +587,7 @@ private fun DownloadedTrackRow(
         )
         track.bpm?.let { bpm ->
             Text(
-                stringResource(R.string.bpm_value, bpm),
+                stringResource(if (track.tempoStable) R.string.bpm_value else R.string.bpm_unstable, bpm),
                 modifier = Modifier.padding(end = 8.dp),
                 maxLines = 1,
             )
@@ -937,7 +937,7 @@ private fun TrackRow(
         )
         track.bpm?.let { bpm ->
             Text(
-                stringResource(R.string.bpm_value, bpm),
+                stringResource(if (track.tempoStable) R.string.bpm_value else R.string.bpm_unstable, bpm),
                 modifier = Modifier.padding(end = 8.dp),
                 maxLines = 1,
             )

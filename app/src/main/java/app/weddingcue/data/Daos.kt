@@ -90,6 +90,9 @@ interface TrackDao {
         gridLocked: Boolean,
     )
 
+    @Query("UPDATE tracks SET gridLocked = 0 WHERE id = :id")
+    suspend fun unlockGrid(id: String)
+
     @Query(
         """
         UPDATE tracks

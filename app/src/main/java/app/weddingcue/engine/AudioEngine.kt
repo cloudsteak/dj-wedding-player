@@ -416,6 +416,43 @@ class AudioEngine(
         seek(deckId, deck(deckId).position() + steps * 25L)
     }
 
+    fun editGrid(deckId: DeckId, edit: (EditableGrid) -> EditableGrid) {
+        val deck = deck(deckId)
+        val trackId = deck.trackId ?: return
+        val bpm = deck.bpm ?: return
+        val first = deck.firstBeatMs ?: return
+        val next = edit(EditableGrid(bpm.toDouble(), first, deck.downbeatBeatIndex))
+        deck.bpm = next.bpm.toFloat()
+        deck.firstBeatMs = next.firstBeatMs
+        deck.downbeatBeatIndex = next.downbeatBeatIndex
+        deck.downbeatConfident = true
+        deck.gridLocked = true
+        deck.syncLockHeld = deck.syncLockHeld && SyncPolicy.holdLock(deck.tempoStable)
+        publish()
+        scope.launch {
+            db.tracks().updateGrid(
+                trackId,
+                next.bpm.toFloat(),
+                next.firstBeatMs,
+                next.downbeatBeatIndex,
+                true,
+                deck.tempoStable,
+            )
+        }
+    }
+
+    /** Drop the lock and measure the file again. */
+    fun resetGrid(deckId: DeckId) {
+        val deck = deck(deckId)
+        val trackId = deck.trackId ?: return
+        deck.gridLocked = false
+        publish()
+        scope.launch {
+            db.tracks().unlockGrid(trackId)
+            library.requestAnalysis(trackId)
+        }
+    }
+
     fun sync(deckId: DeckId) {
         val deck = deck(deckId)
         val other = deck(deckId.other())
@@ -730,6 +767,11 @@ class AudioEngine(
                 if (deck.trackId != trackId) continue
                 deck.bpm = track.bpm
                 deck.firstBeatMs = track.firstBeatMs
+                deck.downbeatBeatIndex = track.downbeatBeatIndex
+                deck.downbeatConfident = track.downbeatConfident
+                deck.tempoStable = track.tempoStable
+                deck.gridLocked = track.gridLocked
+                deck.syncLockHeld = deck.syncLockHeld && SyncPolicy.holdLock(track.tempoStable)
                 assignAutoGain(deck, track.rms ?: 0f)
                 deck.waveform = loadWaveform(trackId)
                 if (track.durationMs > 0) deck.storedDuration = track.durationMs
@@ -845,6 +887,11 @@ class AudioEngine(
         deck.userUnplayed = byUser && !autoStart
         deck.bpm = null
         deck.firstBeatMs = null
+        deck.downbeatBeatIndex = 0
+        deck.downbeatConfident = true
+        deck.tempoStable = true
+        deck.gridLocked = false
+        deck.syncLockHeld = false
         deck.rms = 0f
         deck.autoGainLinear = 1f
         deck.waveform = null
@@ -861,6 +908,11 @@ class AudioEngine(
             if (deck.trackId != item.trackId) return@launch
             deck.bpm = track?.bpm
             deck.firstBeatMs = track?.firstBeatMs
+            deck.downbeatBeatIndex = track?.downbeatBeatIndex ?: 0
+            deck.downbeatConfident = track?.downbeatConfident ?: true
+            deck.tempoStable = track?.tempoStable ?: true
+            deck.gridLocked = track?.gridLocked ?: false
+            deck.syncLockHeld = false
             assignAutoGain(deck, track?.rms ?: 0f)
             if ((track?.durationMs ?: 0L) > 0) deck.storedDuration = track?.durationMs ?: deck.storedDuration
             deck.waveform = loadWaveform(item.trackId)
@@ -905,6 +957,8 @@ class AudioEngine(
         // Quantize locks a manual start to the other deck's beat, so two copies cannot gallop.
         val phaseLock = manual && canSync(deck, other) && (autoSync || settings.snapshot().quantize)
         val delayedStart = !manual && canSync(deck, other) && autoSync
+        // One alignment is allowed on a drifting grid. A held lock is not.
+        deck.syncLockHeld = (phaseLock || delayedStart) && SyncPolicy.holdLock(deck.tempoStable) && autoSync
         if (phaseLock) {
             deck.acceptEnd = true
             deck.pendingStart = true
@@ -1435,6 +1489,9 @@ class AudioEngine(
             cueMs = deck.cueMs,
             waveform = deck.waveform,
             syncEnabled = canSync(deck, other),
+            tempoStable = deck.tempoStable,
+            downbeatBeatIndex = deck.downbeatBeatIndex,
+            gridLocked = deck.gridLocked,
         )
     }
 

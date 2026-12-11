@@ -97,7 +97,7 @@ class TrackAnalyzer(
         WaveformStore.save(context, trackId, WaveformAnalysis.encode(decoded.waveform))
         val beat = if (track.gridLocked) null else BeatGrid.detect(decoded.bass, decoded.hopMs)
         val downbeat = if (beat == null) {
-            track.downbeatBeatIndex to track.downbeatConfident
+            null
         } else {
             GridQuality.downbeat(
                 decoded.bass,
@@ -109,19 +109,32 @@ class TrackAnalyzer(
                 beat.firstBeatMs,
             )
         }
+        val stored = StoredGrid(
+            track.bpm,
+            track.firstBeatMs,
+            track.downbeatBeatIndex,
+            track.downbeatConfident,
+            track.tempoStable,
+        )
+        val measured = if (beat == null || downbeat == null) {
+            null
+        } else {
+            StoredGrid(beat.bpm, beat.firstBeatMs, downbeat.first, downbeat.second, beat.tempoStable)
+        }
+        val kept = mergeAnalysis(track.gridLocked, stored, measured)
         kotlinx.coroutines.runBlocking {
             db.tracks().updateAnalysis(
                 id = trackId,
-                bpm = if (track.gridLocked) track.bpm else beat?.bpm,
-                firstBeatMs = if (track.gridLocked) track.firstBeatMs else beat?.firstBeatMs,
+                bpm = kept?.bpm,
+                firstBeatMs = kept?.firstBeatMs,
                 rms = decoded.rms,
                 state = "ready",
                 readable = true,
                 durationMs = decoded.durationMs,
                 musicalKey = decoded.musicalKey,
-                downbeatBeatIndex = if (track.gridLocked) track.downbeatBeatIndex else downbeat.first,
-                downbeatConfident = if (track.gridLocked) track.downbeatConfident else downbeat.second,
-                tempoStable = if (track.gridLocked) track.tempoStable else (beat?.tempoStable ?: true),
+                downbeatBeatIndex = kept?.downbeatBeatIndex ?: 0,
+                downbeatConfident = kept?.downbeatConfident ?: false,
+                tempoStable = kept?.tempoStable ?: true,
                 gridLocked = track.gridLocked,
             )
         }

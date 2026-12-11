@@ -13,18 +13,19 @@ data class EditableGrid(
 )
 
 object GridEdit {
+    private const val BPM_MIN = 40.0
+    private const val BPM_MAX = 400.0
+
     fun timesTwo(grid: EditableGrid): EditableGrid {
-        val bpm = (grid.bpm * 2.0).coerceAtMost(180.0)
         return grid.copy(
-            bpm = bpm,
+            bpm = (grid.bpm * 2.0).coerceIn(BPM_MIN, BPM_MAX),
             downbeatBeatIndex = floorMod(grid.downbeatBeatIndex * 2, 4),
         )
     }
 
     fun half(grid: EditableGrid): EditableGrid {
-        val bpm = (grid.bpm / 2.0).coerceAtLeast(70.0)
         return grid.copy(
-            bpm = bpm,
+            bpm = (grid.bpm / 2.0).coerceIn(BPM_MIN, BPM_MAX),
             downbeatBeatIndex = floorMod(grid.downbeatBeatIndex / 2, 4),
         )
     }
@@ -49,7 +50,7 @@ object GridEdit {
 
     fun setBpm(grid: EditableGrid, bpm: Double): EditableGrid {
         val snapped = round(bpm * 100.0) / 100.0
-        return grid.copy(bpm = snapped.coerceIn(70.0, 180.0))
+        return grid.copy(bpm = snapped.coerceIn(BPM_MIN, BPM_MAX))
     }
 
     fun beatTimes(grid: EditableGrid, count: Int): List<Long> {
@@ -61,6 +62,26 @@ object GridEdit {
         val mod = value % modulo
         return if (mod < 0) mod + modulo else mod
     }
+}
+
+data class StoredGrid(
+    val bpm: Float?,
+    val firstBeatMs: Long?,
+    val downbeatBeatIndex: Int,
+    val downbeatConfident: Boolean,
+    val tempoStable: Boolean,
+)
+
+/**
+ * A locked grid is the user's. Reanalysis keeps it. A failed measurement
+ * (null) does not invent a grid, except while the lock is on.
+ */
+fun mergeAnalysis(locked: Boolean, stored: StoredGrid, measured: StoredGrid?): StoredGrid? =
+    if (locked) stored else measured
+
+/** Drifting tempo may be aligned once. It must not stay in sync lock. */
+object SyncPolicy {
+    fun holdLock(tempoStable: Boolean): Boolean = tempoStable
 }
 
 object GridQuality {

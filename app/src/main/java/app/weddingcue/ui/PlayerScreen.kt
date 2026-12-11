@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Queue
@@ -54,7 +55,11 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -101,6 +106,7 @@ import androidx.core.content.ContextCompat
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.engine.CuePoints
+import app.weddingcue.engine.GridEdit
 import app.weddingcue.engine.DeckUi
 import app.weddingcue.engine.EngineUi
 import app.weddingcue.midi.MidiLink
@@ -631,6 +637,96 @@ private fun SectionDivider() {
 }
 
 @Composable
+private fun BpmReadout(deck: DeckUi) {
+    val bpm = deck.bpm
+    val engine = LocalGraph.current.engine
+    var menu by remember { mutableStateOf(false) }
+    var bpmDialog by remember { mutableStateOf(false) }
+    var bpmText by remember { mutableStateOf("") }
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text(
+            bpm?.let {
+                stringResource(if (deck.tempoStable) R.string.bpm_value else R.string.bpm_unstable, it)
+            } ?: "",
+            style = MaterialTheme.typography.labelMedium,
+        )
+        if (bpm != null && deck.firstBeatMs != null) {
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.MoreVert, stringResource(R.string.grid_menu))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.grid_double)) },
+                    onClick = { menu = false; engine.editGrid(deck.id) { GridEdit.timesTwo(it) } },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.grid_half)) },
+                    onClick = { menu = false; engine.editGrid(deck.id) { GridEdit.half(it) } },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.grid_shift_plus_1)) },
+                    onClick = { menu = false; engine.editGrid(deck.id) { GridEdit.shift(it, 1L) } },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.grid_shift_minus_1)) },
+                    onClick = { menu = false; engine.editGrid(deck.id) { GridEdit.shift(it, -1L) } },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.grid_shift_plus_10)) },
+                    onClick = { menu = false; engine.editGrid(deck.id) { GridEdit.shift(it, 10L) } },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.grid_shift_minus_10)) },
+                    onClick = { menu = false; engine.editGrid(deck.id) { GridEdit.shift(it, -10L) } },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.grid_downbeat_here)) },
+                    onClick = {
+                        menu = false
+                        engine.editGrid(deck.id) { GridEdit.downbeatHere(it, deck.positionMs) }
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.grid_bpm)) },
+                    onClick = {
+                        menu = false
+                        bpmText = String.format(java.util.Locale.US, "%.2f", bpm)
+                        bpmDialog = true
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.grid_reset)) },
+                    onClick = { menu = false; engine.resetGrid(deck.id) },
+                )
+            }
+        }
+    }
+    if (bpmDialog) {
+        AlertDialog(
+            onDismissRequest = { bpmDialog = false },
+            title = { Text(stringResource(R.string.grid_bpm_title)) },
+            text = {
+                OutlinedTextField(
+                    value = bpmText,
+                    onValueChange = { bpmText = it },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val parsed = bpmText.replace(',', '.').toDoubleOrNull()
+                    if (parsed != null) engine.editGrid(deck.id) { GridEdit.setBpm(it, parsed) }
+                    bpmDialog = false
+                }) { Text(stringResource(R.string.grid_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { bpmDialog = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
 private fun DeckPane(
     deck: DeckUi,
     ui: EngineUi,
@@ -675,7 +771,7 @@ private fun DeckPane(
         }
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Text(formatClock(deck.positionMs), style = MaterialTheme.typography.labelMedium)
-            Text(deck.bpm?.let { stringResource(R.string.bpm_value, it) } ?: "", style = MaterialTheme.typography.labelMedium)
+            BpmReadout(deck)
             Text("−${formatClock((deck.durationMs - deck.positionMs).coerceAtLeast(0L))}", style = MaterialTheme.typography.labelMedium)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

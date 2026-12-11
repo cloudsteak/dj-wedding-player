@@ -22,6 +22,9 @@ data class DeckUi(
     val cueMs: Long,
     val waveform: Waveform?,
     val syncEnabled: Boolean,
+    val tempoStable: Boolean = true,
+    val downbeatBeatIndex: Int = 0,
+    val gridLocked: Boolean = false,
 )
 
 data class StatusInfo(

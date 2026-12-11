@@ -80,6 +80,12 @@ internal class DeckPlayer(
     var storedDuration: Long = 0L
     var bpm: Float? = null
     var firstBeatMs: Long? = null
+    var downbeatBeatIndex: Int = 0
+    var downbeatConfident: Boolean = true
+    var tempoStable: Boolean = true
+    var gridLocked: Boolean = false
+    /** True only while a stable grid is allowed to stay in sync lock. */
+    var syncLockHeld: Boolean = false
     var rms: Float = 0f
     var autoGainLinear: Float = 1f
     var waveform: Waveform? = null
