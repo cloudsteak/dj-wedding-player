@@ -156,10 +156,6 @@ class WaveformBuckets(val sampleRate: Int) {
     }
 }
 
-/** Frames named by KEY_ENCODER_DELAY. Missing or negative means nothing to skip. */
-fun encoderFramesToSkip(present: Boolean, frames: Int): Int =
-    if (!present) 0 else frames.coerceAtLeast(0)
-
 object WaveformAnalysis {
     fun bucketOf(sampleIndex: Long, sampleRate: Int): Int {
         val samplesPerBucket = (sampleRate / 150).coerceAtLeast(1)

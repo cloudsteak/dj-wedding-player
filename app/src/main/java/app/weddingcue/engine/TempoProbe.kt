@@ -83,19 +83,20 @@ object TempoProbe {
         val deck = open(context, file, DeckId.A, audioTrack, masterTempo = false, rate = 1.0)
         try {
             awaitMoving(deck)
+            checkBaseline(deck, path)
             val samples = DoubleArray(REPEATS)
             for (index in samples.indices) {
                 onMain {
                     deck.tempo = deck.tempo.copy(rate = 1.0, masterTempo = false)
                     deck.applyTempo()
                 }
-                waitUntilRate(deck, 1.0, System.nanoTime(), 1_500L)
+                waitUntilRate(deck, 1.0, System.nanoTime(), 1_500L, path)
                 val started = onMain {
                     deck.tempo = deck.tempo.copy(rate = TARGET_RATE, masterTempo = false)
                     deck.applyTempo()
                     System.nanoTime()
                 }
-                val reaction = waitUntilRate(deck, TARGET_RATE, started, 2_000L)
+                val reaction = waitUntilRate(deck, TARGET_RATE, started, 2_000L, path)
                 samples[index] = reaction
                 report(TAG2, "path=$path repeat=${index + 1} reactionMs=${format(reaction)}")
             }
@@ -255,24 +256,70 @@ object TempoProbe {
         error("playback did not start")
     }
 
-    private fun waitUntilRate(deck: DeckPlayer, target: Double, startedNanos: Long, timeoutMs: Long): Double {
+    /**
+     * Two seconds at rate 1.00. A clock that is already outside 2% cannot time the later steps.
+     */
+    private fun checkBaseline(deck: DeckPlayer, path: String) {
+        onMain {
+            deck.tempo = deck.tempo.copy(rate = 1.0, masterTempo = false)
+            deck.applyTempo()
+        }
+        val start = onMain { System.nanoTime() to deck.position() }
+        Thread.sleep(2_000)
+        val end = onMain { System.nanoTime() to deck.position() }
+        val elapsedMs = (end.first - start.first) / 1_000_000.0
+        val raw = if (elapsedMs <= 0.0) 0.0 else (end.second - start.second) / elapsedMs
+        report(
+            TAG2,
+            "path=$path baseline elapsedMs=${format(elapsedMs)} raw=${format(raw)} target=1.00 band=0.02",
+        )
+        if (abs(raw - 1.0) > 0.02) {
+            error("mérés érvénytelen: path=$path raw=${format(raw)} target=1.00 band=0.02")
+        }
+    }
+
+    private fun waitUntilRate(
+        deck: DeckPlayer,
+        target: Double,
+        startedNanos: Long,
+        timeoutMs: Long,
+        path: String,
+    ): Double {
         val history = ArrayDeque<Pair<Long, Long>>()
+        val windows = ArrayList<String>()
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        var lastWindowAt = 0L
+        var polls = 0
+        var lastSpanMs = 0.0
         while (System.nanoTime() < deadline) {
+            polls++
             val sample = onMain { System.nanoTime() to deck.position() }
             val now = sample.first
             val position = sample.second
             history.addLast(now to position)
-            val cutoff = now - 100_000_000L
-            while (history.size > 2 && history.first().first < cutoff) history.removeFirst()
+            // Drop the oldest sample only once the one after it is already 100 ms old,
+            // so the kept window does not collapse under the 100 ms gate.
+            while (history.size > 2 && now - history.elementAt(1).first >= 100_000_000L) history.removeFirst()
             val spanMs = (now - history.first().first) / 1_000_000.0
-            if (spanMs >= 90.0) {
+            lastSpanMs = spanMs
+            if (spanMs >= 100.0 && (lastWindowAt == 0L || now - lastWindowAt >= 100_000_000L)) {
+                lastWindowAt = now
                 val observed = (position - history.first().second) / spanMs
                 val band = max(0.005 * target, 1.0 / spanMs)
-                if (abs(observed - target) <= band) return (now - startedNanos) / 1_000_000.0
+                val line = "raw=${format(observed)} target=${format(target)} band=${format(band)}"
+                windows += line
+                report(TAG2, "path=$path $line")
+                if (abs(observed - target) <= band) {
+                    report(TAG2, "path=$path windows=${windows.size}")
+                    return (now - startedNanos) / 1_000_000.0
+                }
             }
             Thread.sleep(20)
         }
+        report(
+            TAG2,
+            "path=$path windows=${windows.size} polls=$polls lastSpanMs=${format(lastSpanMs)} target=${format(target)}",
+        )
         return timeoutMs.toDouble()
     }
 

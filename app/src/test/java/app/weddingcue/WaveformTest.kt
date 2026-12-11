@@ -3,7 +3,6 @@ package app.weddingcue
 import app.weddingcue.engine.BandSplit
 import app.weddingcue.engine.WaveformAnalysis
 import app.weddingcue.engine.WaveformBuckets
-import app.weddingcue.engine.encoderFramesToSkip
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -94,13 +93,6 @@ class WaveformTest {
         val levels = WaveformAnalysis.mipmaps(level)
         assertTrue(levels.last().size / 4 <= 1024)
         assertTrue(levels.size > 1)
-    }
-
-    @Test
-    fun encoderDelayFramesAreSkippedOnlyWhenTheKeyIsPresent() {
-        assertEquals(0, encoderFramesToSkip(present = false, frames = 1105))
-        assertEquals(1105, encoderFramesToSkip(present = true, frames = 1105))
-        assertEquals(0, encoderFramesToSkip(present = true, frames = -3))
     }
 
     private fun assertDominant(freq: Double, band: Band) {

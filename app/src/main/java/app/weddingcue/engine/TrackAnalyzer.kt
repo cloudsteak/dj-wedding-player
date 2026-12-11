@@ -23,6 +23,18 @@ data class FileMeasure(
     val firstBeatMs: Long?,
     val bpm: Float?,
     val decoderName: String,
+    val trace: DecodeTrace,
+)
+
+/** What the platform reported while decoding. Null means the key was absent. */
+data class DecodeTrace(
+    val encoderDelay: Int?,
+    val encoderPadding: Int?,
+    val outputEncoderDelay: Int?,
+    val outputEncoderPadding: Int?,
+    val firstPresentationTimeUs: Long?,
+    val decodedFrames: Long,
+    val durationUs: Long,
 )
 
 /**
@@ -194,11 +206,11 @@ class TrackAnalyzer(
         var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1)
         var encoding = format.getInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
         val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
-        val encoderDelay = encoderFramesToSkip(
-            format.containsKey(MediaFormat.KEY_ENCODER_DELAY),
-            if (format.containsKey(MediaFormat.KEY_ENCODER_DELAY)) format.getInteger(MediaFormat.KEY_ENCODER_DELAY) else 0,
-        )
-        var framesToSkip = encoderDelay
+        val encoderDelay = format.optionalInt(MediaFormat.KEY_ENCODER_DELAY)
+        val encoderPadding = format.optionalInt(MediaFormat.KEY_ENCODER_PADDING)
+        var outputEncoderDelay: Int? = null
+        var outputEncoderPadding: Int? = null
+        var firstPresentationTimeUs: Long? = null
         var buckets = WaveformBuckets(sampleRate)
         var split = BandSplit(sampleRate)
         var hop = max(1, sampleRate / 200)
@@ -217,16 +229,16 @@ class TrackAnalyzer(
         var sampleCount = 0L
         val key = MusicalKey.Collector()
         val decoderName = codec.name
-        Log.i(TAG, "decoder $decoderName encoderDelay=$encoderDelay")
+        Log.i(
+            TAG,
+            "decoder $decoderName KEY_ENCODER_DELAY=${encoderDelay ?: "absent"} " +
+                "KEY_ENCODER_PADDING=${encoderPadding ?: "absent"}",
+        )
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         var outputDone = false
         var steps = 0
         fun take(sample: Float) {
-            if (framesToSkip > 0) {
-                framesToSkip--
-                return
-            }
             val low = split.low(sample)
             val mid = split.mid(sample)
             val high = split.high(sample)
@@ -271,6 +283,8 @@ class TrackAnalyzer(
                 MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     val out = codec.outputFormat
                     sampleRate = out.getInteger(MediaFormat.KEY_SAMPLE_RATE, sampleRate)
+                    outputEncoderDelay = out.optionalInt(MediaFormat.KEY_ENCODER_DELAY)
+                    outputEncoderPadding = out.optionalInt(MediaFormat.KEY_ENCODER_PADDING)
                     channels = out.getInteger(MediaFormat.KEY_CHANNEL_COUNT, channels).coerceAtLeast(1)
                     encoding = out.getInteger(
                         MediaFormat.KEY_PCM_ENCODING,
@@ -280,6 +294,7 @@ class TrackAnalyzer(
                 else -> if (outIndex >= 0) {
                     val buffer = codec.getOutputBuffer(outIndex)
                     if (buffer != null && info.size > 0) {
+                        if (firstPresentationTimeUs == null) firstPresentationTimeUs = info.presentationTimeUs
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
                         buffer.order(ByteOrder.LITTLE_ENDIAN)
@@ -337,10 +352,19 @@ class TrackAnalyzer(
             hopMs,
             key.finish(),
             decoderName,
+            DecodeTrace(
+                encoderDelay = encoderDelay,
+                encoderPadding = encoderPadding,
+                outputEncoderDelay = outputEncoderDelay,
+                outputEncoderPadding = outputEncoderPadding,
+                firstPresentationTimeUs = firstPresentationTimeUs,
+                decodedFrames = sampleCount,
+                durationUs = durationUs,
+            ),
         )
     }
 
-    /** Same decode and grid the library uses. No offset is applied. */
+    /** Same decode and grid the library uses. The platform output is not trimmed again. */
     fun measureFile(uri: Uri): FileMeasure? {
         val decoded = decode(uri) ?: return null
         val beat = if (decoded.bass.isEmpty()) null else BeatGrid.detect(decoded.bass, decoded.hopMs)
@@ -348,6 +372,7 @@ class TrackAnalyzer(
             firstBeatMs = beat?.firstBeatMs,
             bpm = beat?.bpm,
             decoderName = decoded.decoderName,
+            trace = decoded.trace,
         )
     }
 
@@ -362,7 +387,11 @@ class TrackAnalyzer(
         val hopMs: Float,
         val musicalKey: String,
         val decoderName: String,
+        val trace: DecodeTrace,
     )
+
+    private fun MediaFormat.optionalInt(key: String): Int? =
+        if (containsKey(key)) getInteger(key) else null
 
     companion object {
         private const val TAG = "WeddingCue"

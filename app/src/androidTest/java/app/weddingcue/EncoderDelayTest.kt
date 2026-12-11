@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.weddingcue.data.AppDatabase
+import app.weddingcue.engine.DecodeTrace
 import app.weddingcue.engine.TrackAnalyzer
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -67,11 +68,11 @@ class EncoderDelayTest {
         val rows = FILES.map { name -> measure(name) }
         val report = buildString {
             appendLine("T2 click at 500.000 ms, 125.000 BPM, 44100 Hz")
-            appendLine("file | firstBeatMs | nearest grid line to 500 | player click ms | decoder")
+            appendLine("file | firstBeatMs | nearest grid line to 500 | player click ms | decoder | decode")
             rows.forEach { row ->
                 appendLine(
                     "${row.file} | ${row.analyzerMs ?: "null"} | ${row.nearestLineMs ?: "null"} | " +
-                        "${row.playerMs ?: "null"} | ${row.decoder}",
+                        "${row.playerMs ?: "null"} | ${row.decoder} | ${row.trace}",
                 )
             }
         }
@@ -118,6 +119,7 @@ class EncoderDelayTest {
             playerMs,
             analyzed?.decoderName ?: "",
             nearestGridLine(analyzed?.firstBeatMs, analyzed?.bpm),
+            formatTrace(analyzed?.trace),
         )
     }
 
@@ -212,6 +214,16 @@ class EncoderDelayTest {
         return checkNotNull(value.get()) { "player call produced no result" }.getOrThrow()
     }
 
+    private fun formatTrace(trace: DecodeTrace?): String {
+        if (trace == null) return "no decode"
+        return "KEY_ENCODER_DELAY=${trace.encoderDelay ?: "absent"} " +
+            "KEY_ENCODER_PADDING=${trace.encoderPadding ?: "absent"} " +
+            "outputDelay=${trace.outputEncoderDelay ?: "absent"} " +
+            "outputPadding=${trace.outputEncoderPadding ?: "absent"} " +
+            "firstPresentationTimeUs=${trace.firstPresentationTimeUs ?: "none"} " +
+            "decodedFrames=${trace.decodedFrames} durationUs=${trace.durationUs}"
+    }
+
     private fun nearestGridLine(firstBeatMs: Long?, bpm: Float?): Double? {
         if (firstBeatMs == null || bpm == null || bpm <= 0f) return null
         val period = 60_000.0 / bpm
@@ -225,6 +237,7 @@ class EncoderDelayTest {
         val playerMs: Double?,
         val decoder: String,
         val nearestLineMs: Double?,
+        val trace: String,
     )
 
     private class ClickCapture : AudioProcessor {
