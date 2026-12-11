@@ -38,7 +38,10 @@ import kotlin.math.abs
 @UnstableApi
 @RunWith(AndroidJUnit4::class)
 class EncoderDelayTest {
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    /** The installed app. The player and the analyzer run here. */
+    private val context = instrumentation.targetContext
+    /** The test APK. The t2 files are packaged in this APK, not in the app. */
     private lateinit var analyzer: TrackAnalyzer
     private lateinit var database: AppDatabase
 
@@ -99,7 +102,7 @@ class EncoderDelayTest {
 
     private fun measure(name: String): Row {
         val file = File(context.cacheDir, name)
-        context.assets.open("t2/$name").use { input ->
+        instrumentation.context.assets.open("t2/$name").use { input ->
             file.outputStream().use { output -> input.copyTo(output) }
         }
         val uri = Uri.fromFile(file)

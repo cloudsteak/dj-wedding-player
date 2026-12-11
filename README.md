@@ -459,6 +459,20 @@ Android Studio already includes Java. If you run the commands above without Andr
 
 The same three checks run on GitHub for every pull request. The workflow file is `.github/workflows/checks.yml`.
 
+Tablet tests are a separate command. `connectedDebugAndroidTest` does not accept `--tests`. On Windows, in PowerShell, with the tablet connected:
+
+```
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.EncoderDelayTest"
+```
+
+One method, for example the Sonic tempo step:
+
+```
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2Sonic"
+```
+
+The quotes are required in PowerShell. The debug app id is `app.weddingcue.debug`, so this does not uninstall a Play release of `app.weddingcue`.
+
 ## License / Licenc
 
 Copyright © 2026 CloudMentor (Kiss Tibor, sole proprietor / egyéni vállalkozó). All rights reserved. / Minden jog fenntartva.

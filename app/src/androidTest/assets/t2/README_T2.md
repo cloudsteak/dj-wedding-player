@@ -19,3 +19,9 @@ Mind az öt fájl ugyanaz a jel, más formátumban.
 Ellenőrzés: az ffmpeg gapless-helyes dekódolásával mind az öt fájlban az első ütés a 22 049–22 050. sample-ön van (eltérés ≤ 0,02 ms). Tehát a gapless metaadat mindegyikben helyes. Ha Androidon valamelyik formátum eltér, az a dekóder/extractor kezelése miatt van, nem a fájl miatt.
 
 Elfogadás (T2): a `firstBeatMs + k·periódus` vonalak közül az 500 ms-hoz legközelebbi vonal, és a lejátszott kimenet első tickje is 500,000 ms ± 2 ms. A nyers `firstBeatMs` a [0, periódus) tartományba esik, ezért ~20 ms; azt nem hasonlítjuk 500-hoz. Formátumok között mind a legközelebbi vonal, mind a lejátszó tick ≤ 2 ms-on belül egyezzen. A kimenetben a tick (mintavételkülönbség) kereshető, a kick az elemzőnek szól.
+
+Futtatás PowerShellben, rákötött tablettel. A `connectedDebugAndroidTest` nem ismeri a `--tests` kapcsolót:
+
+```
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.EncoderDelayTest"
+```

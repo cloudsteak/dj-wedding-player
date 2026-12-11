@@ -12,6 +12,8 @@ import kotlin.math.abs
 /**
  * T-TEMPO-2, T-TEMPO-3 and T-TEMPO-5. Each method logs under TEMPO2, TEMPO3 or TEMPO5.
  * T-TEMPO-3 and T-TEMPO-5 run for ten minutes.
+ * The tone file is generated into the app cache. This test does not read androidTest assets.
+ * targetContext is the player, not the asset source.
  */
 @UnstableApi
 @RunWith(AndroidJUnit4::class)
