@@ -35,7 +35,7 @@ class PlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val graph = (application as WeddingCueApp).graph
-        if (intent?.action == ACTION_PAUSE) graph.engine.pauseAudible()
+        if (intent?.action == pauseAction()) graph.engine.pauseAudible()
         render(graph.engine.ui.value)
         return START_NOT_STICKY
     }
@@ -82,7 +82,7 @@ class PlaybackService : Service() {
         val pause = PendingIntent.getService(
             this,
             1,
-            Intent(this, PlaybackService::class.java).setAction(ACTION_PAUSE),
+            Intent(this, PlaybackService::class.java).setAction(pauseAction()),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val open = PendingIntent.getActivity(
@@ -141,6 +141,7 @@ class PlaybackService : Service() {
     companion object {
         private const val CHANNEL_ID = "weddingcue.playback"
         private const val NOTIFICATION_ID = 41
-        private const val ACTION_PAUSE = "app.weddingcue.PAUSE"
     }
+
+    private fun pauseAction(): String = "$packageName.PAUSE"
 }

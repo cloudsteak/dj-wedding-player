@@ -15,7 +15,3 @@
 *.keystore
 output-metadata.json
 specifications/**
-app/src/androidTest/assets/**/*.wav
-app/src/androidTest/assets/**/*.mp3
-app/src/androidTest/assets/**/*.m4a
-app/src/androidTest/assets/**/*.flac

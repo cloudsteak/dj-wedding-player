@@ -54,6 +54,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             if (releaseStoreFile != null) {
                 signingConfig = signingConfigs.getByName("release")
