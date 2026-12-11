@@ -61,7 +61,7 @@ Music keeps playing when the screen turns off, and when you switch to another ap
 
 These are left out on purpose. The buttons for them on a controller do nothing.
 
-- No pitch control. Songs always play at their original speed.
+- Tempo and Master Tempo are per deck. Sync can match the other deck's BPM, including half and double time, and can hold the phase.
 - No key lock.
 - No loop.
 - No separate ceremony list. Guest arrival uses a playlist or a queue. The ceremony is the same two decks, with you loading each song by hand.
