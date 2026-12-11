@@ -12,6 +12,7 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -43,6 +44,56 @@ class BeatGridTest {
         }
     }
 
+    /**
+     * The 140 BPM two-timbre track used to return no grid. This records the coarse
+     * autocorrelation before any fix: the strongest lag, its BPM, and whether the
+     * half-period lag sits under the old 0.6 floor.
+     */
+    @Test(timeout = 120_000)
+    fun twoKickAt140CoarsePeakSitsOnTheTwoBeatLag() {
+        val pcm = SyntheticKickTrack.synth(140.0, 0.42, alternateKicks = true)
+        val (bass, hopMs) = SyntheticKickTrack.bassEnvelope(pcm)
+        val onset = FloatArray(bass.size)
+        for (index in 1 until bass.size) {
+            val delta = bass[index] - bass[index - 1]
+            if (delta > 0f) onset[index] = delta
+        }
+        val minLag = (60_000f / 180f / hopMs).roundToInt().coerceAtLeast(1)
+        val maxLag = (60_000f / 70f / hopMs).roundToInt().coerceAtMost(onset.size / 2)
+        val raw = DoubleArray(maxLag + 1)
+        val values = onset.map { it.toDouble() }.toDoubleArray()
+        for (lag in minLag..maxLag) {
+            var sum = 0.0
+            var index = 0
+            while (index + lag < values.size) {
+                sum += values[index] * values[index + lag]
+                index++
+            }
+            raw[lag] = sum / (values.size - lag)
+        }
+        val bestLag = (minLag..maxLag).maxBy { raw[it] }
+        val bestBpm = 60_000.0 / (bestLag * hopMs)
+        val halfLag = bestLag / 2
+        val halfRaw = if (halfLag in raw.indices) raw[halfLag] else 0.0
+        val floor = raw[bestLag] * 0.6
+        println(
+            String.format(
+                Locale.US,
+                "bestLag=%d bpm=%.3f raw=%.6f halfLag=%d halfRaw=%.6f floor=%.6f minLag=%d maxLag=%d",
+                bestLag,
+                bestBpm,
+                raw[bestLag],
+                halfLag,
+                halfRaw,
+                floor,
+                minLag,
+                maxLag,
+            ),
+        )
+        check(bestBpm < 78.0) { "expected the strongest lag near a 2-beat period, bpm=$bestBpm" }
+        check(halfRaw < floor) { "expected the 1-beat lag under the 0.6 floor" }
+    }
+
     @Test(timeout = 300_000)
     fun stressedTracksStayWithinTolerance() {
         val setups = listOf(
@@ -65,6 +116,35 @@ class BeatGridTest {
         if (failed.isNotEmpty()) {
             fail("Stressed tracks outside tolerance.\n$failed")
         }
+    }
+
+    @Test(timeout = 300_000)
+    fun twoTimbresStayOnTheGridAtEveryTempo() {
+        val equal = CASES.map { (bpm, first) ->
+            measure(bpm, first, TrackSetup(alternateKicks = true, secondKickDb = 0.0))
+        }
+        val quieter = CASES.map { (bpm, first) ->
+            measure(bpm, first, TrackSetup(alternateKicks = true, secondKickDb = -6.0))
+        }
+        val equalReport = formatReport("two timbres, equal level", equal)
+        val quietReport = formatReport("two timbres, second kick -6 dB", quieter)
+        println(equalReport)
+        println(quietReport)
+        val bad = equal.filter { !it.passesHard } + quieter.filter { !it.passesHard }
+        if (bad.isNotEmpty()) {
+            fail("Two-timbre tracks outside tolerance.\n$equalReport\n$quietReport")
+        }
+    }
+
+    @Test
+    fun silenceAndWhiteNoiseHaveNoGrid() {
+        val silent = FloatArray(SyntheticKickTrack.SAMPLE_RATE * 20)
+        val (silentBass, silentHop) = SyntheticKickTrack.bassEnvelope(silent)
+        check(BeatGrid.detect(silentBass, silentHop) == null) { "silence must not produce a grid" }
+        val random = java.util.Random(1L)
+        val noise = FloatArray(SyntheticKickTrack.SAMPLE_RATE * 20) { random.nextGaussian().toFloat() * 0.1f }
+        val (noiseBass, noiseHop) = SyntheticKickTrack.bassEnvelope(noise)
+        check(BeatGrid.detect(noiseBass, noiseHop) == null) { "white noise must not produce a grid" }
     }
 
     @Test(timeout = 300_000)
@@ -94,6 +174,7 @@ class BeatGridTest {
             kickFreeIntroBeats = setup.kickFreeIntroBeats,
             kickFreeMiddleBeats = setup.kickFreeMiddleBeats,
             alternateKicks = setup.alternateKicks,
+            secondKickDb = setup.secondKickDb,
         )
         val (bass, hopMs) = SyntheticKickTrack.bassEnvelope(pcm, setup.sampleRate)
         val detected = detect(bass, hopMs)
@@ -245,6 +326,7 @@ class BeatGridTest {
         val kickFreeIntroBeats: Int = 0,
         val kickFreeMiddleBeats: Int = 0,
         val alternateKicks: Boolean = false,
+        val secondKickDb: Double? = null,
     )
 
     private companion object {
@@ -288,6 +370,7 @@ internal object SyntheticKickTrack {
         kickFreeIntroBeats: Int = 0,
         kickFreeMiddleBeats: Int = 0,
         alternateKicks: Boolean = false,
+        secondKickDb: Double? = null,
     ): FloatArray {
         val random = java.util.Random(seed)
         val stress = java.util.Random(seed xor 0x9E3779B97F4A7C15uL.toLong())
@@ -322,11 +405,10 @@ internal object SyntheticKickTrack {
             val time = beatTimes[index] + shiftSec
             if (!kickFree) {
                 val drum = if (alternateKicks && index % 2 == 1) highKick else lowKick
-                val gain = if (alternateKicks) {
-                    val db = (stress.nextDouble() * 2.0 - 1.0) * 6.0
-                    10.0.pow(db / 20.0)
-                } else {
-                    1.0
+                val gain = when {
+                    alternateKicks && secondKickDb != null && index % 2 == 1 -> 10.0.pow(secondKickDb / 20.0)
+                    alternateKicks && secondKickDb == null -> 10.0.pow(((stress.nextDouble() * 2.0 - 1.0) * 6.0) / 20.0)
+                    else -> 1.0
                 }
                 add(mix, nearestSample(time, sampleRate), drum, gain)
             }

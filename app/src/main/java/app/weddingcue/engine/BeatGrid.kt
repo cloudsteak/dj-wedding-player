@@ -42,10 +42,10 @@ object BeatGrid {
         if (maxLag <= minLag) return null
         val raw = autocorrelate(onset, minLag, maxLag)
         val bestLag = (minLag..maxLag).maxBy { raw[it] }
-        if (raw[bestLag] <= 0.0) return null
+        if (!hasRhythm(raw, minLag, maxLag, bestLag)) return null
         val chosen = choosePeriod(raw, bestLag, minLag, maxLag, onset, hopMs) ?: return null
         val period = 60_000.0 / chosen.bpm / hopMs
-        val phase = bestPhase(onset, period) ?: return null
+        val phase = bestPhase(onset, period) ?: 0.0
         val first = firstKick(bass, onset, period, phase, hopMs)
         val fitted = fitGrid(onset, hopMs, chosen.bpm.toDouble(), first.toDouble()) ?: return Result(chosen.bpm, first)
         val resolved = toResult(resolveOctave(onset, hopMs, fitted))
@@ -53,7 +53,7 @@ object BeatGrid {
         return resolved.copy(tempoStable = stable)
     }
 
-    private data class Tempo(val bpm: Float, val phaseScore: Double)
+    private data class Tempo(val bpm: Float, val phaseScore: Double, val aboveFloor: Boolean = false)
 
     private fun onsets(bass: FloatArray): FloatArray {
         val onset = FloatArray(bass.size)
@@ -80,7 +80,11 @@ object BeatGrid {
         return scores
     }
 
-    /** Prefer the period whose beats actually land on the kicks, including half and double time. */
+    /**
+     * Half, same, and double of the strongest lag all stay in the race.
+     * A BPM outside 78–175 is doubled or halved until it fits. The 0.6 autocorrelation
+     * floor only breaks a tie; phase score and the half-period ratio pick the tempo.
+     */
     private fun choosePeriod(
         raw: DoubleArray,
         bestLag: Int,
@@ -90,22 +94,60 @@ object BeatGrid {
         hopMs: Float,
     ): Tempo? {
         val floor = raw[bestLag] * 0.6
-        val candidates = ArrayList<Int>(3)
-        for (lag in intArrayOf(bestLag, bestLag / 2, bestLag * 2)) {
-            if (lag in minLag..maxLag && raw[lag] >= floor) candidates.add(lag)
-        }
         var winner: Tempo? = null
-        for (lag in candidates) {
-            val refined = parabolic(raw, lag).coerceIn(minLag.toDouble(), maxLag.toDouble())
-            val bpm = 60_000f / (refined.toFloat() * hopMs)
-            if (bpm !in 70f..180f) continue
+        for (lag in intArrayOf(bestLag, bestLag / 2, bestLag * 2)) {
+            if (lag < 1) continue
+            val refined = if (lag in 1 until raw.lastIndex) parabolic(raw, lag) else lag.toDouble()
+            if (!refined.isFinite() || refined <= 0.0) continue
+            var bpm = foldTempo(60_000.0 / (refined * hopMs))
+            if (!bpm.isFinite() || bpm <= 0.0) continue
             val period = 60_000.0 / bpm / hopMs
-            val phase = bestPhase(onset, period) ?: continue
-            val score = phaseScore(onset, period, phase)
+            val phase = bestPhase(onset, period)
+            if (phase != null && midRatio(onset, phase, period) > 0.5 && bpm * 2.0 <= 175.0) {
+                bpm *= 2.0
+            }
+            val keptPeriod = 60_000.0 / bpm / hopMs
+            val keptPhase = bestPhase(onset, keptPeriod)
+            val score = if (keptPhase == null) 0.0 else phaseScore(onset, keptPeriod, keptPhase)
+            val aboveFloor = lag < raw.size && raw[lag] >= floor
+            val candidate = Tempo(bpm.toFloat(), score, aboveFloor)
             val current = winner
-            if (current == null || score > current.phaseScore) winner = Tempo(bpm, score)
+            winner = when {
+                current == null -> candidate
+                candidate.phaseScore > current.phaseScore -> candidate
+                candidate.phaseScore < current.phaseScore -> current
+                candidate.aboveFloor && !current.aboveFloor -> candidate
+                else -> current
+            }
+        }
+        if (winner == null && raw[bestLag] > 0.0) {
+            val bpm = foldTempo(60_000.0 / (bestLag * hopMs))
+            if (bpm.isFinite() && bpm > 0.0) return Tempo(bpm.toFloat(), 0.0, true)
         }
         return winner
+    }
+
+    /** Double or halve until the tempo sits in 78–175. */
+    private fun foldTempo(bpm: Double): Double {
+        var value = bpm
+        var guard = 0
+        while (value < 78.0 && value * 2.0 <= 175.0 && guard++ < 6) value *= 2.0
+        guard = 0
+        while (value > 175.0 && value / 2.0 >= 78.0 && guard++ < 6) value /= 2.0
+        return value
+    }
+
+    /** A real period stands above the other lags. Silence and noise do not. */
+    private fun hasRhythm(raw: DoubleArray, minLag: Int, maxLag: Int, bestLag: Int): Boolean {
+        if (bestLag !in raw.indices || raw[bestLag] <= 0.0 || maxLag < minLag) return false
+        var sum = 0.0
+        var count = 0
+        for (lag in minLag..maxLag) {
+            sum += raw[lag]
+            count++
+        }
+        if (count == 0) return false
+        return raw[bestLag] > (sum / count) * 3.0
     }
 
     private fun parabolic(scores: DoubleArray, lag: Int): Double {
