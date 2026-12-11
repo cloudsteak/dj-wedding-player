@@ -1,6 +1,7 @@
 package app.weddingcue.data
 
 import android.content.Context
+import app.weddingcue.engine.WaveformAnalysis
 import app.weddingcue.model.Waveform
 import java.io.File
 import java.security.MessageDigest
@@ -13,13 +14,15 @@ object WaveformStore {
         return File(dir, "$name.wf")
     }
 
-    fun save(context: Context, trackId: String, peaks: ByteArray) {
-        file(context, trackId).writeBytes(peaks)
+    fun save(context: Context, trackId: String, bytes: ByteArray) {
+        file(context, trackId).writeBytes(bytes)
     }
 
+    /** Old headerless files return null so the track is measured again. */
     fun load(context: Context, trackId: String): Waveform? {
         val file = file(context, trackId)
-        if (!file.exists() || file.length() < 8) return null
-        return Waveform(file.readBytes())
+        if (!file.exists() || file.length() < 20) return null
+        val data = WaveformAnalysis.decode(file.readBytes()) ?: return null
+        return Waveform(data)
     }
 }

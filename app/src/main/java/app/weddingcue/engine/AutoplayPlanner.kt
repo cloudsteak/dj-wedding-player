@@ -4,11 +4,12 @@ object AutoplayPlanner {
     fun firstPlayable(available: List<Boolean>): Int? =
         available.indexOfFirst { it }.takeIf { it >= 0 }
 
-    fun nextPlayable(available: List<Boolean>, after: Int): Int? {
+    fun nextPlayable(available: List<Boolean>, after: Int, loop: Boolean = false): Int? {
         for (index in (after + 1) until available.size) {
             if (available[index]) return index
         }
-        return null
+        if (!loop) return null
+        return firstPlayable(available)
     }
 
     /** Preload the next track shortly before the overlap window opens. */

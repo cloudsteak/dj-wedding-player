@@ -10,6 +10,8 @@ import app.weddingcue.data.PlaylistBackup
 import app.weddingcue.data.PlaylistEntity
 import app.weddingcue.data.PlaylistEntryEntity
 import app.weddingcue.data.QueueEntryEntity
+import app.weddingcue.model.CrossfaderCurve
+import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import org.junit.Assert.assertEquals
@@ -24,6 +26,7 @@ class BackupCodecTest {
                 language = "hu",
                 darkTheme = false,
                 keepAwake = true,
+                runInBackground = false,
                 outputKind = OutputKind.USB,
                 outputDeviceId = 4,
                 autoSync = true,
@@ -31,11 +34,21 @@ class BackupCodecTest {
                 queueAutoMix = false,
                 playlistOverlap = 12,
                 queueOverlap = 3,
+                autoGainDb = -4,
+                smartCue = true,
+                gateCue = true,
+                isolator = true,
+                masterControlsSystemVolume = true,
                 mixer = MixerState(gainAutoA = false, gainKnobA = 0.25f, master = 0.4f),
+                deckColorA = 0xFF112233.toInt(),
+                deckColorB = 0xFF445566.toInt(),
+                ejectLock = true,
+                keyNotation = KeyNotation.CAMELOT,
+                crossfaderCurve = CrossfaderCurve.FAST_CUT,
             ),
             folders = listOf(FolderEntity("content://folder", "Wedding")),
             cues = listOf(CueEntity("tablet:song", 2, 15_000L)),
-            analysis = listOf(AnalysisBackup("tablet:song", 120f, 40L, 0.2f, "ready")),
+            analysis = listOf(AnalysisBackup("tablet:song", 120f, 40L, 0.2f, "ready", "Am")),
             playlists = listOf(
                 PlaylistBackup(
                     PlaylistEntity("list-1", "Arrival", 10L),
@@ -74,14 +87,27 @@ class BackupCodecTest {
 
         assertEquals("hu", restored.settings.language)
         assertEquals(false, restored.settings.darkTheme)
+        assertEquals(true, restored.settings.keepAwake)
+        assertEquals(false, restored.settings.runInBackground)
         assertEquals(OutputKind.USB, restored.settings.outputKind)
         assertEquals(12, restored.settings.playlistOverlap)
         assertEquals(3, restored.settings.queueOverlap)
+        assertEquals(-4, restored.settings.autoGainDb)
+        assertEquals(true, restored.settings.smartCue)
+        assertEquals(true, restored.settings.gateCue)
+        assertEquals(true, restored.settings.isolator)
+        assertEquals(true, restored.settings.masterControlsSystemVolume)
+        assertEquals(0xFF112233.toInt(), restored.settings.deckColorA)
+        assertEquals(0xFF445566.toInt(), restored.settings.deckColorB)
+        assertEquals(true, restored.settings.ejectLock)
+        assertEquals(KeyNotation.CAMELOT, restored.settings.keyNotation)
+        assertEquals(CrossfaderCurve.FAST_CUT, restored.settings.crossfaderCurve)
         assertEquals(0.25f, restored.settings.mixer.gainKnobA, 0.001f)
         assertEquals(0.4f, restored.settings.mixer.master, 0.001f)
         assertEquals("Wedding", restored.folders.single().name)
         assertEquals(15_000L, restored.cues.single().positionMs)
         assertEquals(120f, restored.analysis.single().bpm!!, 0.001f)
+        assertEquals("Am", restored.analysis.single().musicalKey)
         assertEquals("Arrival", restored.playlists.single().playlist.name)
         assertNull(restored.playlists.single().entries.single().playUri)
         assertEquals("queue.wav", restored.queue.single().fileName)

@@ -14,3 +14,4 @@
 *.jks
 *.keystore
 output-metadata.json
+specifications/**

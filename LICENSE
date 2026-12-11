@@ -1,201 +1,220 @@
-                                 Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
+WeddingCue — zárt, tulajdonosi licenc / Proprietary License
+Copyright © 2026 CloudMentor (Kiss Tibor egyéni vállalkozó / sole proprietor). Minden jog fenntartva. / All rights reserved.
 
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+Ez a fájl ugyanannak a licencnek a magyar és az angol szövege. A két szöveg egyenrangú tartalmú. Eltérés esetén a magyar szöveg az irányadó.
+This file is the Hungarian text and the English text of the same license. The two texts have the same content. If they differ, the Hungarian text prevails.
 
-   1. Definitions.
+Szerzői jog jogosultja / Copyright holder: CloudMentor (Kiss Tibor egyéni vállalkozó / sole proprietor)
+Székhely / Registered seat: 5340 Kunhegyes, Móricz Zsigmond utca 17., Magyarország / Hungary
+E-mail: info@cloudmentor.hu
+Web: https://cloudmentor.hu
 
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
+==============================================================================
+MAGYAR SZÖVEG
+==============================================================================
 
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
+Szerzői jog jogosultja: CloudMentor (Kiss Tibor egyéni vállalkozó)
+Székhely: 5340 Kunhegyes, Móricz Zsigmond utca 17., Magyarország
+E-mail: info@cloudmentor.hu
+Web: https://cloudmentor.hu
 
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
+A Szoftver a WeddingCue program. Beletartozik a forráskód, a lefordított és csomagolt program, a dokumentáció, a felületek, a szövegek, a grafikák, az erőforrások és minden egyéb saját alkotás, amely ezzel a licencszöveggel együtt jelenik meg.
 
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
+Ez a licenc a Szoftverre szól. A felhasználó saját zenefájljaira nem terjed ki.
 
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
 
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
+1. Tulajdon
 
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
+A Szoftver a jogosult szellemi tulajdona. A szerzői vagyoni jogok a jogosultat illetik. A Szoftver zárt, tulajdonosi program.
 
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
+A tároló megnyitása, a fájlok megtekintése, a letöltés vagy egy példány birtoklása önmagában nem ad felhasználási jogot. Az, hogy egy változat nyilvánosan elérhető, nem engedély.
 
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the copyright owner as "Not a Contribution."
 
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated within the Work.
+2. Írásos hozzájárulás
 
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
+A Szoftver felhasználásához a jogosult előzetes, kifejezett, írásos hozzájárulása kell. Írásos a hozzájárulás, ha a jogosult az info@cloudmentor.hu címre küldött kérelemre egyértelműen, írásban igent mond. A hallgatás, a tároló nyilvános volta, egy csillag, egy másolat, egy fork, egy issue vagy egy szóbeli egyeztetés nem hozzájárulás.
 
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a lawsuit) alleging that the Work
-      or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
+A hozzájárulás csak arra terjed ki, amit a szövege kifejezetten megenged. Át nem ruházható, tovább nem adható, és hasonló esetre nem terjeszthető ki. A jogosult feltételekhez kötheti, és a szövegében megjelölt okból visszavonhatja.
 
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
+A Szoftveren végzett munka, megrendelés vagy beküldött módosítás a vagyoni jogokat nem ruházza át. Átruházás vagy kizárólagos felhasználási jog csak külön írásos megállapodással jöhet létre.
 
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
 
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
+3. Hozzájárulás nélkül tilos
 
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, trademark, and
-          attribution notices from the Source form of the Work,
-          excluding those notices that do not pertain to any part of
-          the Derivative Works; and
+A jogosult előzetes írásos hozzájárulása nélkül tilos különösen:
 
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
-          as part of the Derivative Works; within the Source form or
-          documentation, if provided along with the Derivative Works; or,
-          within a display generated by the Derivative Works, if and
-          wherever such third-party notices normally appear. The contents
-          of the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
+a) a Szoftver vagy bármely részének többszörözése, másolása, mentése, fordítása vagy átdolgozása;
 
-      You may add Your own copyright statement to Your modifications and
-      may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your modifications, or
-      for any such Derivative Works as a whole, provided Your use,
-      reproduction, and distribution of the Work otherwise complies with
-      the conditions stated in this License.
+b) a Szoftver módosítása, továbbfejlesztése, vagy más műbe illesztése;
 
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted for inclusion in the Work
-      by You to the Licensor shall be under the terms and conditions of
-      this License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
+c) származékos mű, elágaztatás (fork), klón vagy újracsomagolt változat készítése, ideértve a forrás másik tárolóba másolását;
 
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the content of the NOTICE file.
+d) a forrás, a program vagy bármely rész újrafelhasználása másik termékben, szolgáltatásban, megbízásban vagy oktatóanyagban;
 
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, any warranties or conditions
-      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-      PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
+e) a Szoftver terjesztése, közzététele, nyilvánossághoz közvetítése, bérbeadása, eladása, ajándékozása vagy harmadik személynek engedélyezése;
 
-   8. Limitation of Liability. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
+f) a Szoftver futtatása, telepítése vagy beépítése, a 4. pontban írt kivétellel;
 
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and charge a fee for, acceptance of support, warranty, indemnity,
-      or other liability obligations and/or rights consistent with this
-      License. However, in accepting such obligations, You may act only
-      on Your own behalf and on Your sole responsibility, not on behalf
-      of any other Contributor, and only if You agree to indemnify,
-      defend, and hold each Contributor harmless for any liability
-      incurred by, or claims asserted against, such Contributor by reason
-      of your accepting any such warranty or additional liability.
+g) a WeddingCue vagy a CloudMentor név olyan használata, amely azt a látszatot kelti, hogy a változat a jogosulttól származik, vagy hogy a jogosult azt engedélyezte.
 
-   END OF TERMS AND CONDITIONS
+A tilalom a magáncélú, az üzleti, a tanulmányi és a belső felhasználásra egyaránt vonatkozik.
 
-   APPENDIX: How to apply the Apache License to your work.
 
-      To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "[]"
-      replaced with your own identifying information. (Don't include
-      the brackets!)  The text should be enclosed in the appropriate
-      comment syntax for the file format. We also recommend that a
-      file or class name and description of purpose be included on the
-      same "printed page" as the copyright notice for easier
-      identification within third-party archives.
+4. Végfelhasználói kivétel
 
-   Copyright [yyyy] [name of copyright owner]
+Aki a Szoftver módosítatlan példányát magától a jogosulttól, vagy a jogosult hivatalos Google Play-adatlapjáról szerzi be, személyes, nem kizárólagos, át nem ruházható és tovább nem licencelhető jogot kap arra, hogy ezt a példányt a saját készülékén futtassa, a saját rendezvényein is.
 
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
+Ez a jog a futtatásra szól. A másolat továbbadása, a Szoftver módosítása, a forrás kinyerése, a fork és a más termékben való újrafelhasználás továbbra is a 2. pont szerinti írásos hozzájáruláshoz kötött.
 
-       http://www.apache.org/licenses/LICENSE-2.0
+A jog megszűnik, ha a felhasználó túllépi ezt a keretet. A megszűnés a Szoftver további használatára vonatkozik. A jogosult szerzői jogi igényeit nem érinti.
 
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
+
+5. Harmadik fél komponensei
+
+A Szoftverhez kapcsolt, más szerzőtől származó könyvtárak a saját licencük alatt maradnak. Azok a licencek csak az adott könyvtárra szólnak. A WeddingCue saját kódjára nem adnak jogot.
+
+A Szoftver egésze nem áll Apache, MIT, BSD, ISC vagy más szabad licenc alatt azért, mert egy könyvtár ilyen licencet használ.
+
+
+6. Korábbi Apache-változatok
+
+Ha egy közzétett változat LICENSE fájlja az Apache License 2.0 szövege, arra a változatra az Apache License 2.0 vonatkozik. Az így már megszerzett engedély az Apache License 2.0 szerint visszavonhatatlan, és csak arra a változatra szól.
+
+Minden olyan változatra, amelynek LICENSE fájlja ez a szöveg, a jelen zárt licenc vonatkozik. A korábbi Apache-engedély a későbbi kódot nem fedi le, és nem jogosít fel ennek a változatnak a felhasználására.
+
+
+7. Jogérvényesítés
+
+Hozzájárulás nélküli felhasználás a jogosult szerzői jogát sérti. A jogosult minden jogát fenntartja, és azokat érvényesíti.
+
+A szerzői jogról szóló 1999. évi LXXVI. törvény szerint követelheti különösen a jogsértés megállapítását, a jogsértés abbahagyását, a jogsértő állapot megszüntetését, elégtételt, a gazdagodás visszatérítését és kártérítést. Követelheti a jogsértő példányok törlését és a további felhasználás mellőzését. Az ügyet bíróság elé viheti.
+
+
+8. Szavatosság és felelősség
+
+A Szoftver „ahogy van” áll rendelkezésre. A jogosult nem vállal szavatosságot a Szoftver működéséért, egy adott célra való alkalmasságáért, a hibamentességéért vagy azért, hogy a használat nem sért harmadik személy jogát. A zenefájlok jogtisztaságáért a felhasználó felel.
+
+A megengedett használatból eredő kárért a jogosult csak annyiban felel, amennyiben a felelősséget a magyar jog kötelezően fennmaradó szabálya előírja. A szándékosan okozott kárért, valamint az életet, a testi épséget vagy az egészséget megkárosító kárért való felelősség fennmarad. A kizárás a hozzájárulás nélküli felhasználót a szerzői jogi felelősség alól nem mentesíti.
+
+
+9. Kógens szabályok
+
+Fennmarad minden olyan jogosultság, amelyet a felhasználó terhére a magyar jog vagy az Európai Unió kötelező szabálya nem enged kizárni. Ilyen a jogszerű felhasználó törvényben biztosított kivétele a szerzői jogról szóló 1999. évi LXXVI. törvény és a számítógépi programok jogi védelméről szóló 2009/24/EK irányelv szerint. Ezek a kivételek azt illetik, aki a példányt jogszerűen szerezte. Hozzájárulás nélküli felhasználónak nem adnak jogot.
+
+
+10. Irányadó jog
+
+A licencre a magyar jog az irányadó, különösen a szerzői jogról szóló 1999. évi LXXVI. törvény. Jogvita esetén magyar bíróság jár el.
+
+
+11. Engedélykérés
+
+Írásos hozzájárulás az info@cloudmentor.hu címen kérhető. A kérelemben meg kell jelölni a kérelmező nevét, a felhasználás célját, a tervezett módosítást vagy továbbadást, és a kért időtartamot.
+
+
+==============================================================================
+ENGLISH TEXT
+==============================================================================
+
+WeddingCue — Proprietary License
+Copyright © 2026 CloudMentor (Kiss Tibor, sole proprietor). All rights reserved.
+
+Copyright holder: CloudMentor (Kiss Tibor, sole proprietor)
+Registered seat: 5340 Kunhegyes, Móricz Zsigmond utca 17., Hungary
+Email: info@cloudmentor.hu
+Web: https://cloudmentor.hu
+
+This license is written in Hungarian and in English. If the two texts differ, the Hungarian text prevails.
+
+The Software is the WeddingCue program. It includes the source code, the compiled and packaged program, the documentation, the interfaces, the text, the graphics, the resources, and every other original work distributed together with this license text.
+
+This license covers the Software. It does not cover music files that belong to the user.
+
+
+1. Ownership
+
+The Software is the intellectual property of the copyright holder. The economic rights of copyright belong to the copyright holder. The Software is proprietary.
+
+Opening the repository, viewing the files, downloading them, or holding a copy does not, by itself, grant a right to use the Software. Public availability of a version is not permission.
+
+
+2. Written permission
+
+Use of the Software requires the prior, express, written permission of the copyright holder. Permission is written when the copyright holder clearly agrees in writing to a request sent to info@cloudmentor.hu. Silence, a public repository, a star, a copy, a fork, an issue, or an oral conversation is not permission.
+
+Permission covers only what its text expressly allows. It cannot be assigned, passed on, or extended to a similar case. The copyright holder may attach conditions and may withdraw it on a ground stated in that text.
+
+Work on the Software, a commission, or a submitted change does not assign the economic rights. An assignment, or an exclusive right to use the Software, requires a separate written agreement.
+
+
+3. Prohibited without permission
+
+Without the prior written permission of the copyright holder, the following are prohibited:
+
+a) reproducing, copying, saving, translating, or adapting the Software or any part of it;
+
+b) modifying or extending the Software, or incorporating it into another work;
+
+c) creating a derivative work, a fork, a clone, or a repackaged version, including copying the source into another repository;
+
+d) reusing the source, the program, or any part in another product, service, engagement, or teaching material;
+
+e) distributing, publishing, communicating to the public, renting, selling, giving away, or licensing the Software to another person;
+
+f) running, installing, or embedding the Software, except as section 4 allows;
+
+g) using the name WeddingCue or CloudMentor in a way that suggests the version comes from the copyright holder or was permitted by the copyright holder.
+
+The prohibition applies to private, business, academic, and internal use alike.
+
+
+4. End-user exception
+
+A person who obtains an unmodified copy of the Software from the copyright holder, or from the copyright holder's official Google Play listing, receives a personal, non-exclusive, non-assignable, and non-sublicensable right to run that copy on the person's own device, including at the person's own events.
+
+That right is a right to run the copy. Passing the copy on, modifying the Software, extracting the source, forking, and reusing the Software in another product still require written permission under section 2.
+
+The right ends if the user goes beyond this scope. The end of the right applies to further use of the Software. It does not affect the copyright holder's claims for infringement.
+
+
+5. Third-party components
+
+Libraries by other authors that are linked with the Software remain under their own licenses. Those licenses cover only the library they belong to. They grant no right in WeddingCue's own code.
+
+The Software as a whole is not under the Apache, MIT, BSD, ISC, or another free license merely because a library uses such a license.
+
+
+6. Earlier Apache versions
+
+If the LICENSE file of a published version is the text of the Apache License 2.0, that version is under the Apache License 2.0. A permission already obtained that way is irrevocable under the Apache License 2.0, and it covers only that version.
+
+Every version whose LICENSE file is this text is under this proprietary license. The earlier Apache permission does not cover later code, and it does not permit use of this version.
+
+
+7. Enforcement
+
+Use without permission infringes the copyright holder's copyright. The copyright holder reserves every right and will enforce those rights.
+
+Under Act LXXVI of 1999 on Copyright, the copyright holder may in particular demand a declaration of infringement, that the infringement stop, that the infringing situation be ended, satisfaction, restitution of enrichment, and damages. The copyright holder may demand deletion of infringing copies and that further use cease. The copyright holder may bring the matter before a court.
+
+
+8. Warranty and liability
+
+The Software is provided "as is". The copyright holder gives no warranty of operation, fitness for a particular purpose, freedom from defects, or non-infringement of a third party's rights. The user is responsible for having the right to the music files.
+
+For damage arising from permitted use, the copyright holder is liable only to the extent that a mandatory rule of Hungarian law so requires. Liability for damage caused intentionally, and for damage to life, physical integrity, or health, remains. This limitation does not release an unpermitted user from liability for copyright infringement.
+
+
+9. Mandatory rules
+
+Any right that Hungarian law or a mandatory rule of the European Union does not allow to be waived remains in force. This includes the statutory exceptions of a lawful user under Act LXXVI of 1999 on Copyright and Directive 2009/24/EC on the legal protection of computer programs. Those exceptions belong to a person who obtained the copy lawfully. They give no right to a person who uses the Software without permission.
+
+
+10. Governing law
+
+Hungarian law governs this license, in particular Act LXXVI of 1999 on Copyright. The courts of Hungary have jurisdiction over a dispute.
+
+
+11. Requesting permission
+
+Written permission may be requested at info@cloudmentor.hu. The request must state the requester's name, the purpose of the use, any planned modification or distribution, and the period requested.

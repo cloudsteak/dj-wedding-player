@@ -28,6 +28,11 @@ data class TrackEntity(
     val firstBeatMs: Long?,
     val rms: Float?,
     val analysisState: String,
+    val musicalKey: String? = null,
+    val downbeatBeatIndex: Int = 0,
+    val downbeatConfident: Boolean = true,
+    val tempoStable: Boolean = true,
+    val gridLocked: Boolean = false,
 )
 
 @Entity(
@@ -54,7 +59,15 @@ data class PlaylistEntity(
 data class PlaylistEntryEntity(
     @PrimaryKey val entryId: String,
     val playlistId: String,
+    /** Current play / list order (any active sort). */
     val position: Int,
+    /** Original addition time. Never changed by drag or sorts. */
+    val addedOrder: Int = 0,
+    /**
+     * Default view order. Starts as [addedOrder]; drag in default mode updates it.
+     * Reset and "Default" restore [position] from this.
+     */
+    val defaultOrder: Int = 0,
     val trackId: String,
     val title: String,
     val artist: String,
@@ -92,4 +105,13 @@ data class ResolvedEntry(
     val durationMs: Long,
     val playUri: String?,
     val available: Boolean,
+    val bpm: Float? = null,
+    val musicalKey: String? = null,
+)
+
+data class TrackFacts(
+    val id: String,
+    val bpm: Float?,
+    val musicalKey: String?,
+    val tempoStable: Boolean,
 )

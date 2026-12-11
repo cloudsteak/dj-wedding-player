@@ -1,12 +1,17 @@
 package app.weddingcue
 
 import app.weddingcue.engine.AutoplayPlanner
+import app.weddingcue.engine.BeatGrid
+import app.weddingcue.engine.CuePoints
+import app.weddingcue.engine.EqCurve
 import app.weddingcue.engine.MixMath
 import app.weddingcue.engine.SyncMath
 import app.weddingcue.midi.Flx2Decoder
 import app.weddingcue.midi.MidiAction
+import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.EqBand
+import app.weddingcue.model.keySortIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -35,13 +40,17 @@ class PlaybackRulesTest {
     }
 
     @Test
-    fun crossfaderIsOneFixedLinearLaw() {
-        assertEquals(1f, MixMath.crossfadeGain(deckA = true, position = 0f), 0.001f)
-        assertEquals(0f, MixMath.crossfadeGain(deckA = false, position = 0f), 0.001f)
-        assertEquals(0.5f, MixMath.crossfadeGain(deckA = true, position = 0.5f), 0.001f)
-        assertEquals(0.5f, MixMath.crossfadeGain(deckA = false, position = 0.5f), 0.001f)
-        assertEquals(0f, MixMath.crossfadeGain(deckA = true, position = 1f), 0.001f)
-        assertEquals(1f, MixMath.crossfadeGain(deckA = false, position = 1f), 0.001f)
+    fun crossfaderKeepsBothDecksFullInTheMiddle() {
+        for (curve in CrossfaderCurve.entries) {
+            assertEquals(1f, MixMath.crossfadeGain(true, 0f, curve), 0.001f)
+            assertEquals(0f, MixMath.crossfadeGain(false, 0f, curve), 0.001f)
+            assertEquals(1f, MixMath.crossfadeGain(true, 0.5f, curve), 0.001f)
+            assertEquals(1f, MixMath.crossfadeGain(false, 0.5f, curve), 0.001f)
+            assertEquals(0f, MixMath.crossfadeGain(true, 1f, curve), 0.001f)
+            assertEquals(1f, MixMath.crossfadeGain(false, 1f, curve), 0.001f)
+        }
+        assertEquals(CrossfaderCurve.SLOW_FADE, CrossfaderCurve.fromStored(null))
+        assertEquals(CrossfaderCurve.FAST_CUT, CrossfaderCurve.fromStored("FAST_CUT"))
     }
 
     @Test
@@ -57,7 +66,7 @@ class PlaybackRulesTest {
     }
 
     @Test
-    fun syncMovesPositionAndDoesNotChangeTempo() {
+    fun syncMovesPositionAndMatchRateChangesTempo() {
         val stayed = SyncMath.alignedPositionMs(
             thisPositionMs = 1_000,
             thisFirstBeatMs = 0,
@@ -79,7 +88,85 @@ class PlaybackRulesTest {
             thisDurationMs = 180_000,
         )
         assertTrue(moved in 0L..180_000L)
-        assertEquals(100f, 100f, 0.001f)
+        assertEquals(128.0 / 100.0, app.weddingcue.engine.TempoMath.matchRate(128.0, 1.0, 100.0), 1e-9)
+    }
+
+    @Test
+    fun syncAtTheStartJumpsForwardOntoTheSameKick() {
+        val moved = SyncMath.alignedPositionMs(
+            thisPositionMs = 0,
+            thisFirstBeatMs = 400,
+            thisBpm = 120f,
+            otherPositionMs = 2_800,
+            otherFirstBeatMs = 400,
+            otherBpm = 120f,
+            thisDurationMs = 180_000,
+        )
+        assertEquals(300L, moved)
+        val kick = 400.0
+        val period = 500.0
+        val otherPhase = SyncMath.positiveMod(2_800.0 - kick, period)
+        val thisPhase = SyncMath.positiveMod(moved.toDouble() - kick, period)
+        assertEquals(otherPhase, thisPhase, 1.0)
+    }
+
+    @Test
+    fun beatGridFindsTheFirstKickAndIgnoresAnEarlyClick() {
+        val hop = 5f
+        val periodMs = 500f
+        val firstKickMs = 400
+        val samples = (20_000f / hop).toInt()
+        val bass = FloatArray(samples) { 0.02f }
+        val click = (80f / hop).toInt()
+        bass[click] = 1f
+        var at = firstKickMs.toFloat()
+        while (at < 20_000f) {
+            val index = (at / hop).toInt()
+            if (index in bass.indices) bass[index] = 1f
+            at += periodMs
+        }
+        val beat = BeatGrid.detect(bass, hop)
+        assertTrue(beat != null)
+        assertEquals(120f, beat!!.bpm, 0.6f)
+        assertTrue(kotlin.math.abs(beat.firstBeatMs - 400L) <= 15L)
+        val aligned = SyncMath.alignedPositionMs(
+            thisPositionMs = 0,
+            thisFirstBeatMs = beat.firstBeatMs,
+            thisBpm = beat.bpm,
+            otherPositionMs = 3_200,
+            otherFirstBeatMs = beat.firstBeatMs,
+            otherBpm = beat.bpm,
+            thisDurationMs = 20_000,
+        )
+        val truePeriod = 500.0
+        val otherPhase = SyncMath.positiveMod(3_200.0 - firstKickMs, truePeriod)
+        val thisPhase = SyncMath.positiveMod(aligned.toDouble() - firstKickMs, truePeriod)
+        val error = kotlin.math.abs(thisPhase - otherPhase)
+        assertTrue(minOf(error, truePeriod - error) < 20.0)
+    }
+
+    @Test
+    fun samePhaseWaitIsAtMostOneBeat() {
+        assertEquals(
+            0L,
+            SyncMath.millisUntilSamePhase(1_000, 0, 120f, 1_000, 0, 120f),
+        )
+        assertEquals(
+            400L,
+            SyncMath.millisUntilSamePhase(100, 0, 120f, 0, 0, 120f),
+        )
+        assertEquals(
+            200L,
+            SyncMath.millisUntilSamePhase(400, 0, 120f, 100, 0, 120f),
+        )
+        assertEquals(
+            100L,
+            SyncMath.phaseSlipMs(0, 0, 120f, 100, 0, 120f, 180_000),
+        )
+        assertEquals(
+            -100L,
+            SyncMath.phaseSlipMs(100, 0, 120f, 0, 0, 120f, 180_000),
+        )
     }
 
     @Test
@@ -95,6 +182,9 @@ class PlaybackRulesTest {
                 remainingMs = 20,
             ),
         )
+        assertEquals(400L, SyncMath.millisUntilNextGrid(100, 0, 120f, 10_000, beats = 1f))
+        assertEquals(150L, SyncMath.millisUntilNextGrid(100, 0, 120f, 10_000, beats = 0.5f))
+        assertEquals(25L, SyncMath.millisUntilNextGrid(100, 0, 120f, 10_000, beats = 0.25f))
         assertEquals(
             0L,
             SyncMath.millisUntilNextBeat(
@@ -112,7 +202,9 @@ class PlaybackRulesTest {
         assertEquals(1, AutoplayPlanner.firstPlayable(flags))
         assertEquals(3, AutoplayPlanner.nextPlayable(flags, after = 1))
         assertNull(AutoplayPlanner.nextPlayable(flags, after = 3))
+        assertEquals(1, AutoplayPlanner.nextPlayable(flags, after = 3, loop = true))
         assertNull(AutoplayPlanner.firstPlayable(listOf(false, false)))
+        assertNull(AutoplayPlanner.nextPlayable(listOf(false, false), after = 0, loop = true))
     }
 
     @Test
@@ -124,12 +216,17 @@ class PlaybackRulesTest {
     }
 
     @Test
-    fun pitchTempoAndLoopMessagesDoNothing() {
+    fun pitchWheelAndUnmappedPadsDoNothing() {
         val decoder = Flx2Decoder()
-        assertTrue(decoder.decode(0xB0, 0x00, 64).isEmpty())
-        assertTrue(decoder.decode(0xB0, 0x20, 10).isEmpty())
         assertTrue(decoder.decode(0xE0, 0x00, 0x40).isEmpty())
         assertTrue(decoder.decode(0x97, 0x10, 0x7F).isEmpty())
+        assertTrue(decoder.decode(0xB0, 0x00, 64).isEmpty())
+        val tempo = decoder.decode(0xB0, 0x20, 0).filterIsInstance<MidiAction.Tempo>().single()
+        assertEquals(DeckId.A, tempo.deck)
+        val waiting = Flx2Decoder()
+        waiting.decode(0xB1, 0x00, 10)
+        val expired = waiting.expireTempo().filterIsInstance<MidiAction.Tempo>().single()
+        assertEquals(DeckId.B, expired.deck)
     }
 
     @Test
@@ -138,7 +235,7 @@ class PlaybackRulesTest {
         assertEquals(listOf(MidiAction.PlayPause(DeckId.A)), decoder.decode(0x90, 0x0B, 0x7F))
         assertEquals(listOf(MidiAction.PlayPause(DeckId.B)), decoder.decode(0x91, 0x0B, 0x7F))
         assertEquals(listOf(MidiAction.Sync(DeckId.A)), decoder.decode(0x90, 0x2A, 0x7F))
-        assertEquals(listOf(MidiAction.Seek(DeckId.A, 2)), decoder.decode(0xB0, 0x22, 0x42))
+        assertEquals(listOf(MidiAction.Jog(DeckId.A, 2)), decoder.decode(0xB0, 0x22, 0x42))
 
         decoder.decode(0xB6, 0x1F, 0x7F)
         val cross = decoder.decode(0xB6, 0x3F, 0x7F).filterIsInstance<MidiAction.Crossfader>().single()
@@ -149,6 +246,36 @@ class PlaybackRulesTest {
             listOf(MidiAction.Cue(DeckId.A, 0, shift = true)),
             decoder.decode(0x97, 0x00, 0x7F),
         )
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.A, down = true)), decoder.decode(0x90, 0x0C, 0x7F))
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.B, down = true)), decoder.decode(0x91, 0x0C, 0x7F))
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.A, down = false)), decoder.decode(0x80, 0x0C, 0x00))
+        assertEquals(listOf(MidiAction.TransportCue(DeckId.B, down = false)), decoder.decode(0x91, 0x0C, 0x00))
+    }
+
+    @Test
+    fun transportCuePress() {
+        assertEquals(CuePoints.Press.ReturnAndPause, CuePoints.onPress(playing = true))
+        assertEquals(CuePoints.Press.Set, CuePoints.onPress(playing = false))
+        assertFalse(CuePoints.storesOnShortRelease(positionMs = 40, cueMs = 0))
+        assertTrue(CuePoints.storesOnShortRelease(positionMs = 10_000, cueMs = 0))
+        assertTrue(CuePoints.HOLD_MS <= 250L)
+    }
+
+    @Test
+    fun keySortPutsCamelotInWheelOrder() {
+        assertTrue(keySortIndex("Am") < keySortIndex("Em"))
+        assertTrue(keySortIndex("C") < keySortIndex("G"))
+        assertTrue(keySortIndex(null) > keySortIndex("Am"))
+    }
+
+    @Test
+    fun eqRangeIsPlusSixAndIsolatorReachesSilence() {
+        assertEquals(0f, EqCurve.db(0f), 0.001f)
+        assertEquals(6f, EqCurve.db(1f), 0.001f)
+        assertEquals(-26f, EqCurve.db(-1f), 0.001f)
+        assertEquals(1f, EqCurve.isolatorGain(0f), 0.001f)
+        assertEquals(0f, EqCurve.isolatorGain(-1f), 0.001f)
+        assertTrue(EqCurve.isolatorGain(1f) > 1.9f)
     }
 
     @Test
@@ -175,6 +302,9 @@ class PlaybackRulesTest {
         assertTrue(quiet > hot)
         assertTrue(quiet in 0.25f..4f)
         assertTrue(hot in 0.25f..4f)
+        assertTrue(MixMath.autoGainLinear(0.2f, -6) > MixMath.autoGainLinear(0.2f, -12))
+        assertEquals(0, MixMath.clampAutoGainDb(4))
+        assertEquals(-12, MixMath.clampAutoGainDb(-20))
     }
 
     @Test

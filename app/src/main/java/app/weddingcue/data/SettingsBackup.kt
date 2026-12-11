@@ -4,8 +4,15 @@ import android.content.Context
 import android.net.Uri
 import app.weddingcue.audio.OutputRouter
 import app.weddingcue.engine.AudioEngine
+import app.weddingcue.engine.MixMath
+import app.weddingcue.engine.TempoRange
+import app.weddingcue.model.CrossfaderCurve
+import app.weddingcue.model.DeckPalette
+import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
+import app.weddingcue.model.QuantizeStep
+import app.weddingcue.model.WaveformStyle
 import app.weddingcue.security.BoundedRead
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,6 +25,7 @@ data class AnalysisBackup(
     val firstBeatMs: Long?,
     val rms: Float?,
     val state: String,
+    val musicalKey: String? = null,
 )
 
 data class PlaylistBackup(
@@ -58,7 +66,8 @@ object BackupCodec {
                         .put("bpm", it.bpm ?: JSONObject.NULL)
                         .put("firstBeatMs", it.firstBeatMs ?: JSONObject.NULL)
                         .put("rms", it.rms ?: JSONObject.NULL)
-                        .put("state", it.state),
+                        .put("state", it.state)
+                        .put("musicalKey", it.musicalKey ?: JSONObject.NULL),
                 )
             }
         })
@@ -96,6 +105,7 @@ object BackupCodec {
                 firstBeatMs = it.optLongOrNull("firstBeatMs"),
                 rms = it.optFloat("rms"),
                 state = it.optString("state", "ready"),
+                musicalKey = if (it.has("musicalKey") && !it.isNull("musicalKey")) it.getString("musicalKey") else null,
             )
         }
         val playlists = root.getJSONArray("playlists").objects().map { playlist ->
@@ -120,13 +130,36 @@ object BackupCodec {
             .put("language", settings.language)
             .put("darkTheme", settings.darkTheme)
             .put("keepAwake", settings.keepAwake)
+            .put("runInBackground", settings.runInBackground)
             .put("outputKind", settings.outputKind.name)
             .put("outputDeviceId", settings.outputDeviceId)
             .put("autoSync", settings.autoSync)
             .put("playlistAutoMix", settings.playlistAutoMix)
             .put("queueAutoMix", settings.queueAutoMix)
+            .put("playlistLoop", settings.playlistLoop)
             .put("playlistOverlap", settings.playlistOverlap)
             .put("queueOverlap", settings.queueOverlap)
+            .put("autoGainDb", settings.autoGainDb)
+            .put("smartCue", settings.smartCue)
+            .put("gateCue", settings.gateCue)
+            .put("quantize", settings.quantize)
+            .put("quantizeStep", settings.quantizeStep.name)
+            .put("isolator", settings.isolator)
+            .put("masterControlsSystemVolume", settings.masterControlsSystemVolume)
+            .put("deckColorA", settings.deckColorA)
+            .put("deckColorB", settings.deckColorB)
+            .put("ejectLock", settings.ejectLock)
+            .put("keyNotation", settings.keyNotation.name)
+            .put("crossfaderCurve", settings.crossfaderCurve.name)
+            .put("waveformStyle", settings.waveformStyle.name)
+            .put("resetTempoOnLoad", settings.resetTempoOnLoad)
+            .put("tempoRangeA", settings.tempoRangeA.name)
+            .put("tempoRangeB", settings.tempoRangeB.name)
+            .put("masterTempoA", settings.masterTempoA)
+            .put("masterTempoB", settings.masterTempoB)
+            .put("invertTempoFader", settings.invertTempoFader)
+            .put("audioTrackTempo", settings.audioTrackTempo)
+            .put("glideTempoAfterMix", settings.glideTempoAfterMix)
             .put(
                 "mixer",
                 JSONObject()
@@ -153,13 +186,44 @@ object BackupCodec {
             language = json.optString("language", "system"),
             darkTheme = json.optBoolean("darkTheme", true),
             keepAwake = json.optBoolean("keepAwake", false),
+            runInBackground = json.optBoolean("runInBackground", true),
             outputKind = OutputKind.entries.firstOrNull { it.name == json.optString("outputKind") } ?: OutputKind.TABLET,
             outputDeviceId = json.optInt("outputDeviceId", -1),
             autoSync = json.optBoolean("autoSync", false),
             playlistAutoMix = json.optBoolean("playlistAutoMix", false),
             queueAutoMix = json.optBoolean("queueAutoMix", false),
+            playlistLoop = json.optBoolean("playlistLoop", false),
             playlistOverlap = json.optInt("playlistOverlap", 8),
             queueOverlap = json.optInt("queueOverlap", 8),
+            autoGainDb = MixMath.clampAutoGainDb(json.optInt("autoGainDb", MixMath.DEFAULT_AUTO_GAIN_DB)),
+            smartCue = json.optBoolean("smartCue", false),
+            gateCue = json.optBoolean("gateCue", false),
+            quantize = json.optBoolean("quantize", true),
+            quantizeStep = QuantizeStep.fromStored(json.optString("quantizeStep", QuantizeStep.BEAT.name)),
+            isolator = json.optBoolean("isolator", false),
+            masterControlsSystemVolume = json.optBoolean("masterControlsSystemVolume", false),
+            deckColorA = json.optInt("deckColorA", DeckPalette.DEFAULT_A),
+            deckColorB = json.optInt("deckColorB", DeckPalette.DEFAULT_B),
+            ejectLock = json.optBoolean("ejectLock", true),
+            keyNotation = KeyNotation.fromStored(json.optString("keyNotation", KeyNotation.CAMELOT.name)),
+            crossfaderCurve = CrossfaderCurve.fromStored(
+                json.optString("crossfaderCurve", CrossfaderCurve.SLOW_FADE.name),
+            ),
+            waveformStyle = WaveformStyle.entries.firstOrNull {
+                it.name == json.optString("waveformStyle", WaveformStyle.THREE_BAND.name)
+            } ?: WaveformStyle.THREE_BAND,
+            resetTempoOnLoad = json.optBoolean("resetTempoOnLoad", true),
+            tempoRangeA = TempoRange.entries.firstOrNull {
+                it.name == json.optString("tempoRangeA", TempoRange.R10.name)
+            } ?: TempoRange.R10,
+            tempoRangeB = TempoRange.entries.firstOrNull {
+                it.name == json.optString("tempoRangeB", TempoRange.R10.name)
+            } ?: TempoRange.R10,
+            masterTempoA = json.optBoolean("masterTempoA", true),
+            masterTempoB = json.optBoolean("masterTempoB", true),
+            invertTempoFader = json.optBoolean("invertTempoFader", true),
+            audioTrackTempo = json.optBoolean("audioTrackTempo", false),
+            glideTempoAfterMix = json.optBoolean("glideTempoAfterMix", false),
             mixer = MixerState(
                 gainAutoA = mixer.optBoolean("gainAutoA", true),
                 gainAutoB = mixer.optBoolean("gainAutoB", true),
@@ -185,6 +249,8 @@ object BackupCodec {
                 JSONObject()
                     .put("entryId", entry.entryId)
                     .put("position", entry.position)
+                    .put("addedOrder", entry.addedOrder)
+                    .put("defaultOrder", entry.defaultOrder)
                     .put("trackId", entry.trackId)
                     .put("title", entry.title)
                     .put("artist", entry.artist)
@@ -200,6 +266,8 @@ object BackupCodec {
 private data class WireEntry(
     val entryId: String,
     val position: Int,
+    val addedOrder: Int,
+    val defaultOrder: Int,
     val trackId: String,
     val title: String,
     val artist: String,
@@ -209,22 +277,31 @@ private data class WireEntry(
     val source: String,
 )
 
-private fun PlaylistEntryEntity.toWire() = WireEntry(entryId, position, trackId, title, artist, fileName, durationMs, playUri, source)
+private fun PlaylistEntryEntity.toWire() =
+    WireEntry(entryId, position, addedOrder, defaultOrder, trackId, title, artist, fileName, durationMs, playUri, source)
 
-private fun QueueEntryEntity.toWire() = WireEntry(entryId, position, trackId, title, artist, fileName, durationMs, playUri, source)
+private fun QueueEntryEntity.toWire() =
+    WireEntry(entryId, position, position, position, trackId, title, artist, fileName, durationMs, playUri, source)
 
-private fun JSONObject.toPlaylistEntry(playlistId: String) = PlaylistEntryEntity(
-    entryId = getString("entryId"),
-    playlistId = playlistId,
-    position = optInt("position"),
-    trackId = getString("trackId"),
-    title = optString("title"),
-    artist = optString("artist"),
-    fileName = optString("fileName"),
-    durationMs = optLong("durationMs"),
-    playUri = optStringOrNull("playUri"),
-    source = optString("source"),
-)
+private fun JSONObject.toPlaylistEntry(playlistId: String): PlaylistEntryEntity {
+    val position = optInt("position")
+    val addedOrder = if (has("addedOrder")) optInt("addedOrder") else position
+    val defaultOrder = if (has("defaultOrder")) optInt("defaultOrder") else position
+    return PlaylistEntryEntity(
+        entryId = getString("entryId"),
+        playlistId = playlistId,
+        position = position,
+        addedOrder = addedOrder,
+        defaultOrder = defaultOrder,
+        trackId = getString("trackId"),
+        title = optString("title"),
+        artist = optString("artist"),
+        fileName = optString("fileName"),
+        durationMs = optLong("durationMs"),
+        playUri = optStringOrNull("playUri"),
+        source = optString("source"),
+    )
+}
 
 private fun JSONObject.toQueueEntry(index: Int) = QueueEntryEntity(
     entryId = getString("entryId"),
@@ -287,6 +364,15 @@ class SettingsBackup(
         }
     }
 
+    suspend fun resetToFactory() {
+        val language = settings.snapshot().language
+        withContext(Dispatchers.Main) {
+            settings.replace(PersistedSettings.factory(language = language))
+            engine.reloadSavedSettings()
+            outputs.restoreSaved()
+        }
+    }
+
     suspend fun writeToTablet(uri: Uri, json: String) = withContext(Dispatchers.IO) {
         context.contentResolver.openOutputStream(uri)?.use { stream ->
             stream.write(json.toByteArray(Charsets.UTF_8))
@@ -338,6 +424,7 @@ class SettingsBackup(
                         firstBeatMs = item.firstBeatMs,
                         rms = item.rms,
                         analysisState = item.state,
+                        musicalKey = item.musicalKey,
                     ),
                 )
             } else {
@@ -349,6 +436,11 @@ class SettingsBackup(
                     state = item.state,
                     readable = existing.readable,
                     durationMs = existing.durationMs,
+                    musicalKey = item.musicalKey,
+                    downbeatBeatIndex = existing.downbeatBeatIndex,
+                    downbeatConfident = existing.downbeatConfident,
+                    tempoStable = existing.tempoStable,
+                    gridLocked = existing.gridLocked,
                 )
             }
         }
