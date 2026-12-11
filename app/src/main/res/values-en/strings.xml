@@ -244,6 +244,12 @@
     <string name="tempo_range">±%1$d</string>
     <string name="tempo_reset">0</string>
     <string name="export_grids">Export beat grids</string>
+    <string name="tempo_measure">Tempo measurement</string>
+    <string name="tempo2_sonic">T-TEMPO-2 Sonic</string>
+    <string name="tempo2_track">T-TEMPO-2 AudioTrack</string>
+    <string name="tempo3_vinyl">T-TEMPO-3 vinyl, 10 min</string>
+    <string name="tempo3_mt">T-TEMPO-3 Master Tempo, 10 min</string>
+    <string name="tempo5_lock">T-TEMPO-5 sync lock, 10 min</string>
     <string name="export_grids_done">The CSV is in the app files.</string>
     <string name="permission_needed">Permission is needed to continue.</string>
     <string name="drive_root">My Drive</string>

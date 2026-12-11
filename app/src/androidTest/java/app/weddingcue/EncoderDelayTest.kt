@@ -30,9 +30,10 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 /**
- * T2. The click files live in androidTest/assets/t2. The first click is sample
- * 22050, which is 500 ms at 44.1 kHz. No per-format offset is applied.
- * Run on the tablet. The numbers are in this test's stdout and in logcat under T2.
+ * T2, v2 files. The kick and the 3 kHz tick start at sample 22050 (500 ms).
+ * The stored firstBeatMs is wrapped into [0, period). Acceptance uses the grid
+ * line nearest to 500 ms, and the first tick in the player output.
+ * No per-format offset is applied. Logcat tag: T2.
  */
 @UnstableApi
 @RunWith(AndroidJUnit4::class)
@@ -71,17 +72,24 @@ class EncoderDelayTest {
         println(report)
         val failures = ArrayList<String>()
         for (row in rows) {
-            if (row.analyzerMs == null || row.playerMs == null) {
-                failures += "${row.file}: missing analyzer=${row.analyzerMs} player=${row.playerMs}"
+            if (row.nearestLineMs == null || row.playerMs == null) {
+                failures += "${row.file}: missing line=${row.nearestLineMs} player=${row.playerMs} raw=${row.analyzerMs}"
                 continue
             }
-            val analyzerError = abs(row.analyzerMs - TRUTH_MS)
+            val lineError = abs(row.nearestLineMs - TRUTH_MS)
             val playerError = abs(row.playerMs - TRUTH_MS)
-            val between = abs(row.analyzerMs - row.playerMs)
-            if (analyzerError > TOLERANCE_MS || playerError > TOLERANCE_MS || between > TOLERANCE_MS) {
-                failures += "${row.file}: analyzer ${row.analyzerMs} ms, player ${row.playerMs} ms, " +
-                    "truth error $analyzerError / $playerError ms, between $between ms"
+            if (lineError > TOLERANCE_MS || playerError > TOLERANCE_MS) {
+                failures += "${row.file}: nearest line ${row.nearestLineMs} ms (raw ${row.analyzerMs}), " +
+                    "player ${row.playerMs} ms, truth error $lineError / $playerError ms"
             }
+        }
+        val lines = rows.mapNotNull { it.nearestLineMs }
+        val players = rows.mapNotNull { it.playerMs }
+        if (lines.size == rows.size && lines.max() - lines.min() > TOLERANCE_MS) {
+            failures += "nearest lines differ by ${lines.max() - lines.min()} ms across formats"
+        }
+        if (players.size == rows.size && players.max() - players.min() > TOLERANCE_MS) {
+            failures += "player ticks differ by ${players.max() - players.min()} ms across formats"
         }
         if (failures.isNotEmpty()) {
             fail("$report\n${failures.joinToString("\n")}\nNo offset was applied.")
@@ -209,9 +217,14 @@ class EncoderDelayTest {
             pending = copy
         }
 
+        private var previous = 0f
+
         private fun note(peak: Float) {
             val frame = frames.getAndIncrement()
-            if (peak >= 0.2f && loud.size < 8) loud += frame
+            val edge = abs(peak - previous)
+            previous = peak
+            // The 3 kHz tick is a sharp edge on the same sample as the kick.
+            if (edge >= 0.02f && loud.size < 8) loud += frame
         }
 
         fun firstClickMs(): Double? {
@@ -240,6 +253,7 @@ class EncoderDelayTest {
             flush()
             frames.set(0)
             loud.clear()
+            previous = 0f
         }
     }
 

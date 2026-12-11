@@ -370,6 +370,26 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                                     Text(stringResource(R.string.export_grids))
                                 }
                             }
+                            val measureContext = androidx.compose.ui.platform.LocalContext.current
+                            val measureStatus = app.weddingcue.engine.TempoProbe.status.collectAsState()
+                            SettingCard(stringResource(R.string.tempo_measure)) {
+                                Text(measureStatus.value)
+                                Button(onClick = {
+                                    app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO2_SONIC)
+                                }) { Text(stringResource(R.string.tempo2_sonic)) }
+                                Button(onClick = {
+                                    app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO2_AUDIO_TRACK)
+                                }) { Text(stringResource(R.string.tempo2_track)) }
+                                Button(onClick = {
+                                    app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO3_VINYL)
+                                }) { Text(stringResource(R.string.tempo3_vinyl)) }
+                                Button(onClick = {
+                                    app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO3_MASTER)
+                                }) { Text(stringResource(R.string.tempo3_mt)) }
+                                Button(onClick = {
+                                    app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO5)
+                                }) { Text(stringResource(R.string.tempo5_lock)) }
+                            }
                         }
                         SettingCard(stringResource(R.string.smart_cue)) {
                             Text(stringResource(R.string.smart_cue_body))

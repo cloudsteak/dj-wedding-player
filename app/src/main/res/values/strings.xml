@@ -244,6 +244,12 @@
     <string name="tempo_range">±%1$d</string>
     <string name="tempo_reset">0</string>
     <string name="export_grids">Ütemadatok exportja</string>
+    <string name="tempo_measure">Tempómérés</string>
+    <string name="tempo2_sonic">T-TEMPO-2 Sonic</string>
+    <string name="tempo2_track">T-TEMPO-2 AudioTrack</string>
+    <string name="tempo3_vinyl">T-TEMPO-3 vinyl, 10 perc</string>
+    <string name="tempo3_mt">T-TEMPO-3 Master Tempo, 10 perc</string>
+    <string name="tempo5_lock">T-TEMPO-5 sync lock, 10 perc</string>
     <string name="export_grids_done">A CSV a fájlok közé került.</string>
     <string name="permission_needed">Az engedély kell a folytatáshoz.</string>
     <string name="drive_root">Saját Drive</string>
