@@ -35,6 +35,9 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id = :id")
     suspend fun get(id: String): TrackEntity?
 
+    @Query("SELECT * FROM tracks ORDER BY fileName")
+    suspend fun all(): List<TrackEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(track: TrackEntity)
 

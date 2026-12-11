@@ -559,6 +559,10 @@ class LibraryRepository(
         val readable: Boolean,
     )
 
+    suspend fun exportGrids(): File = withContext(Dispatchers.IO) {
+        GridExport.write(context, db.tracks().all())
+    }
+
     companion object {
         const val TABLET_LIBRARY = "tablet:library"
         private const val BEAT_GRID_VERSION = "beat_grid_version"

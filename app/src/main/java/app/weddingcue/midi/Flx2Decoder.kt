@@ -6,9 +6,8 @@ import app.weddingcue.model.EqBand
 /**
  * Pioneer DJ FLX-2 MIDI map (AlphaTheta DDJ-FLX2 message list).
  *
- * Pitch, key lock, and loop controls are not mapped: the tempo fader, the
- * pitch wheel, and pad notes outside the eight hot cues produce no action.
- * The jog wheel seeks. It does not change tempo.
+ * The tempo fader is 14-bit. The jog wheel bends the tempo instead of seeking.
+ * The pitch wheel and pad notes outside the eight hot cues produce no action.
  */
 sealed interface MidiAction {
     data class PlayPause(val deck: DeckId) : MidiAction
@@ -16,6 +15,8 @@ sealed interface MidiAction {
     data class TransportCue(val deck: DeckId, val down: Boolean) : MidiAction
     data class Sync(val deck: DeckId) : MidiAction
     data class Seek(val deck: DeckId, val steps: Int) : MidiAction
+    data class Jog(val deck: DeckId, val steps: Int) : MidiAction
+    data class Tempo(val deck: DeckId, val normalized: Double) : MidiAction
     data class Eq(val deck: DeckId, val band: EqBand, val value: Float) : MidiAction
     data class Channel(val deck: DeckId, val value: Float) : MidiAction
     data class Crossfader(val value: Float) : MidiAction
@@ -25,6 +26,7 @@ sealed interface MidiAction {
 class Flx2Decoder {
     private val msb = HashMap<Int, Int>()
     private val shift = booleanArrayOf(false, false)
+    private val tempoPending = booleanArrayOf(false, false)
 
     fun decode(status: Int, data1: Int, data2: Int): List<MidiAction> {
         val command = status and 0xF0
@@ -72,12 +74,12 @@ class Flx2Decoder {
     }
 
     private fun control(channel: Int, cc: Int, value: Int): List<MidiAction> {
-        if (cc == CC_TEMPO_MSB || cc == CC_TEMPO_LSB) return emptyList()
+        if (cc == CC_TEMPO_MSB || cc == CC_TEMPO_LSB) return tempo(channel, cc, value)
         val deck = deckForChannel(channel)
         if (deck != null && (cc == CC_JOG_PLATTER || cc == CC_JOG_WHEEL)) {
             val steps = value - 0x40
             if (steps == 0) return emptyList()
-            return listOf(MidiAction.Seek(deck, steps))
+            return listOf(MidiAction.Jog(deck, steps))
         }
         if (deck != null && (channel == 0 || channel == 1)) {
             bandFor(cc)?.let { band ->
@@ -99,6 +101,39 @@ class Flx2Decoder {
         }
         return emptyList()
     }
+
+    /** LSB missing for 20 ms: the caller emits this with the stored MSB and LSB 0. */
+    fun expireTempo(): List<MidiAction> {
+        val out = ArrayList<MidiAction>()
+        for (index in 0..1) {
+            if (!tempoPending[index]) continue
+            tempoPending[index] = false
+            val deck = if (index == 0) DeckId.A else DeckId.B
+            val high = msb[tempoKey(index)] ?: 0
+            out += MidiAction.Tempo(deck, app.weddingcue.engine.TempoMath.faderNormalized(high, 0, invert = false))
+        }
+        return out
+    }
+
+    private fun tempo(channel: Int, cc: Int, value: Int): List<MidiAction> {
+        val deck = deckForChannel(channel) ?: return emptyList()
+        val index = if (deck == DeckId.A) 0 else 1
+        if (cc == CC_TEMPO_MSB) {
+            msb[tempoKey(index)] = value
+            tempoPending[index] = true
+            return emptyList()
+        }
+        tempoPending[index] = false
+        val high = msb[tempoKey(index)] ?: 0
+        return listOf(
+            MidiAction.Tempo(
+                deck,
+                app.weddingcue.engine.TempoMath.faderNormalized(high, value, invert = false),
+            ),
+        )
+    }
+
+    private fun tempoKey(index: Int): Int = 100 + index
 
     private fun fraction(cc: Int, value: Int): Float {
         val isLsb = cc in LSB_CODES

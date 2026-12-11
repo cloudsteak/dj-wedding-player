@@ -6,6 +6,13 @@ import app.weddingcue.model.MixerState
 import app.weddingcue.model.PlayMode
 import app.weddingcue.model.Waveform
 
+data class PositionAnchor(
+    val positionMs: Double,
+    val atNanos: Long,
+    val rate: Double,
+    val playing: Boolean,
+)
+
 data class DeckUi(
     val id: DeckId,
     val trackId: String? = null,
@@ -25,6 +32,12 @@ data class DeckUi(
     val tempoStable: Boolean = true,
     val downbeatBeatIndex: Int = 0,
     val gridLocked: Boolean = false,
+    val anchor: PositionAnchor = PositionAnchor(0.0, 0L, 1.0, false),
+    val rate: Double = 1.0,
+    val tempoRange: TempoRange = TempoRange.R10,
+    val masterTempo: Boolean = true,
+    val syncLocked: Boolean = false,
+    val effectiveBpm: Double? = null,
 )
 
 data class StatusInfo(

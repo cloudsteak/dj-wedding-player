@@ -5,12 +5,14 @@ import android.net.Uri
 import app.weddingcue.audio.OutputRouter
 import app.weddingcue.engine.AudioEngine
 import app.weddingcue.engine.MixMath
+import app.weddingcue.engine.TempoRange
 import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import app.weddingcue.model.QuantizeStep
+import app.weddingcue.model.WaveformStyle
 import app.weddingcue.security.BoundedRead
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -149,6 +151,15 @@ object BackupCodec {
             .put("ejectLock", settings.ejectLock)
             .put("keyNotation", settings.keyNotation.name)
             .put("crossfaderCurve", settings.crossfaderCurve.name)
+            .put("waveformStyle", settings.waveformStyle.name)
+            .put("resetTempoOnLoad", settings.resetTempoOnLoad)
+            .put("tempoRangeA", settings.tempoRangeA.name)
+            .put("tempoRangeB", settings.tempoRangeB.name)
+            .put("masterTempoA", settings.masterTempoA)
+            .put("masterTempoB", settings.masterTempoB)
+            .put("invertTempoFader", settings.invertTempoFader)
+            .put("audioTrackTempo", settings.audioTrackTempo)
+            .put("glideTempoAfterMix", settings.glideTempoAfterMix)
             .put(
                 "mixer",
                 JSONObject()
@@ -198,6 +209,21 @@ object BackupCodec {
             crossfaderCurve = CrossfaderCurve.fromStored(
                 json.optString("crossfaderCurve", CrossfaderCurve.SLOW_FADE.name),
             ),
+            waveformStyle = WaveformStyle.entries.firstOrNull {
+                it.name == json.optString("waveformStyle", WaveformStyle.THREE_BAND.name)
+            } ?: WaveformStyle.THREE_BAND,
+            resetTempoOnLoad = json.optBoolean("resetTempoOnLoad", true),
+            tempoRangeA = TempoRange.entries.firstOrNull {
+                it.name == json.optString("tempoRangeA", TempoRange.R10.name)
+            } ?: TempoRange.R10,
+            tempoRangeB = TempoRange.entries.firstOrNull {
+                it.name == json.optString("tempoRangeB", TempoRange.R10.name)
+            } ?: TempoRange.R10,
+            masterTempoA = json.optBoolean("masterTempoA", true),
+            masterTempoB = json.optBoolean("masterTempoB", true),
+            invertTempoFader = json.optBoolean("invertTempoFader", true),
+            audioTrackTempo = json.optBoolean("audioTrackTempo", false),
+            glideTempoAfterMix = json.optBoolean("glideTempoAfterMix", false),
             mixer = MixerState(
                 gainAutoA = mixer.optBoolean("gainAutoA", true),
                 gainAutoB = mixer.optBoolean("gainAutoB", true),

@@ -3,7 +3,9 @@ package app.weddingcue.engine
 import kotlin.math.roundToLong
 
 /**
- * Beat alignment moves the playhead only. Tempo is not a result and is never changed.
+ * Beat alignment is a media-time jump. The beat fraction uses the file grid.
+ * Heard milliseconds are file milliseconds divided by the deck rate
+ * ([TempoMath.heardSlipMs]). SyncMath does not change the tempo.
  */
 object SyncMath {
     fun periodMs(bpm: Float): Double = 60_000.0 / bpm.toDouble()

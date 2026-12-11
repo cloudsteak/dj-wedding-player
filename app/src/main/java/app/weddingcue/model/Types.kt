@@ -21,6 +21,11 @@ enum class DeckView {
     DECK,
 }
 
+enum class WaveformStyle {
+    RGB,
+    THREE_BAND,
+}
+
 enum class OutputKind {
     TABLET,
     JACK,

@@ -9,7 +9,9 @@ import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
+import app.weddingcue.engine.TempoRange
 import app.weddingcue.model.QuantizeStep
+import app.weddingcue.model.WaveformStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -40,6 +42,15 @@ data class PersistedSettings(
     val ejectLock: Boolean = true,
     val keyNotation: KeyNotation = KeyNotation.CAMELOT,
     val crossfaderCurve: CrossfaderCurve = CrossfaderCurve.SLOW_FADE,
+    val waveformStyle: WaveformStyle = WaveformStyle.THREE_BAND,
+    val resetTempoOnLoad: Boolean = true,
+    val tempoRangeA: TempoRange = TempoRange.R10,
+    val tempoRangeB: TempoRange = TempoRange.R10,
+    val masterTempoA: Boolean = true,
+    val masterTempoB: Boolean = true,
+    val invertTempoFader: Boolean = true,
+    val audioTrackTempo: Boolean = false,
+    val glideTempoAfterMix: Boolean = false,
 ) {
     companion object {
         fun factory(language: String = "system"): PersistedSettings = PersistedSettings(
@@ -68,6 +79,15 @@ data class PersistedSettings(
             ejectLock = true,
             keyNotation = KeyNotation.CAMELOT,
             crossfaderCurve = CrossfaderCurve.SLOW_FADE,
+            waveformStyle = WaveformStyle.THREE_BAND,
+            resetTempoOnLoad = true,
+            tempoRangeA = TempoRange.R10,
+            tempoRangeB = TempoRange.R10,
+            masterTempoA = true,
+            masterTempoB = true,
+            invertTempoFader = true,
+            audioTrackTempo = false,
+            glideTempoAfterMix = false,
         )
     }
 }
@@ -162,6 +182,43 @@ class SettingsRepository(context: Context) {
 
     fun setGateCue(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_GATE_CUE, enabled).apply()
+        emit()
+    }
+
+    fun setWaveformStyle(style: WaveformStyle) {
+        prefs.edit().putString(KEY_WAVEFORM_STYLE, style.name).apply()
+        emit()
+    }
+
+    fun setResetTempoOnLoad(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_RESET_TEMPO, enabled).apply()
+        emit()
+    }
+
+    fun setTempoRange(deck: app.weddingcue.model.DeckId, range: TempoRange) {
+        val key = if (deck == app.weddingcue.model.DeckId.A) KEY_TEMPO_RANGE_A else KEY_TEMPO_RANGE_B
+        prefs.edit().putString(key, range.name).apply()
+        emit()
+    }
+
+    fun setMasterTempo(deck: app.weddingcue.model.DeckId, enabled: Boolean) {
+        val key = if (deck == app.weddingcue.model.DeckId.A) KEY_MASTER_A else KEY_MASTER_B
+        prefs.edit().putBoolean(key, enabled).apply()
+        emit()
+    }
+
+    fun setInvertTempoFader(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_INVERT_FADER, enabled).apply()
+        emit()
+    }
+
+    fun setAudioTrackTempo(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUDIO_TRACK_TEMPO, enabled).apply()
+        emit()
+    }
+
+    fun setGlideTempoAfterMix(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GLIDE_TEMPO, enabled).apply()
         emit()
     }
 
@@ -327,6 +384,17 @@ class SettingsRepository(context: Context) {
             crossfaderCurve = CrossfaderCurve.fromStored(
                 prefs.getString(KEY_CROSS_CURVE, CrossfaderCurve.SLOW_FADE.name),
             ),
+            waveformStyle = WaveformStyle.entries.firstOrNull {
+                it.name == prefs.getString(KEY_WAVEFORM_STYLE, WaveformStyle.THREE_BAND.name)
+            } ?: WaveformStyle.THREE_BAND,
+            resetTempoOnLoad = prefs.getBoolean(KEY_RESET_TEMPO, true),
+            tempoRangeA = tempoRange(prefs.getString(KEY_TEMPO_RANGE_A, TempoRange.R10.name)),
+            tempoRangeB = tempoRange(prefs.getString(KEY_TEMPO_RANGE_B, TempoRange.R10.name)),
+            masterTempoA = prefs.getBoolean(KEY_MASTER_A, true),
+            masterTempoB = prefs.getBoolean(KEY_MASTER_B, true),
+            invertTempoFader = prefs.getBoolean(KEY_INVERT_FADER, true),
+            audioTrackTempo = prefs.getBoolean(KEY_AUDIO_TRACK_TEMPO, false),
+            glideTempoAfterMix = prefs.getBoolean(KEY_GLIDE_TEMPO, false),
         )
     }
 
@@ -378,5 +446,17 @@ class SettingsRepository(context: Context) {
         private const val KEY_CH_B = "ch_b"
         private const val KEY_CROSS = "cross"
         private const val KEY_MASTER = "master"
+        private const val KEY_WAVEFORM_STYLE = "waveform_style"
+        private const val KEY_RESET_TEMPO = "reset_tempo_on_load"
+        private const val KEY_TEMPO_RANGE_A = "tempo_range_a"
+        private const val KEY_TEMPO_RANGE_B = "tempo_range_b"
+        private const val KEY_MASTER_A = "master_tempo_a"
+        private const val KEY_MASTER_B = "master_tempo_b"
+        private const val KEY_INVERT_FADER = "invert_tempo_fader"
+        private const val KEY_AUDIO_TRACK_TEMPO = "audio_track_tempo"
+        private const val KEY_GLIDE_TEMPO = "glide_tempo_after_mix"
+
+        private fun tempoRange(stored: String?): TempoRange =
+            TempoRange.entries.firstOrNull { it.name == stored } ?: TempoRange.R10
     }
 }

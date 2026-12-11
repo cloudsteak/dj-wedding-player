@@ -1,6 +1,8 @@
 package app.weddingcue.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
@@ -55,10 +58,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,8 +86,11 @@ import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.DeckUi
+import app.weddingcue.engine.PositionAnchor
+import app.weddingcue.engine.WaveformAnalysis
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.Waveform
+import app.weddingcue.model.WaveformStyle
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
@@ -593,6 +601,9 @@ fun WaveformView(
     vertical: Boolean = false,
     windowMs: Long = WAVEFORM_WINDOW_DEFAULT_MS,
     onWindowMs: ((Long) -> Unit)? = null,
+    style: WaveformStyle = WaveformStyle.THREE_BAND,
+    downbeatBeatIndex: Int = 0,
+    anchor: PositionAnchor? = null,
 ) {
     val callback = rememberUpdatedState(onSeek)
     val positionState = rememberUpdatedState(positionMs)
@@ -601,8 +612,75 @@ fun WaveformView(
     val onWindow = rememberUpdatedState(onWindowMs)
     val wave = WAVEFORM_INK
     val beat = WAVEFORM_BEAT
+    var playedMs by remember(positionMs) { mutableStateOf(positionMs.toDouble()) }
+    val reportedMs = rememberUpdatedState(positionMs)
+    LaunchedEffect(anchor) {
+        val current = anchor
+        if (current == null || !current.playing) {
+            playedMs = reportedMs.value.toDouble()
+            return@LaunchedEffect
+        }
+        var offset = 0.0
+        var lastFrame = 0L
+        while (true) {
+            withFrameNanos { now ->
+                val dt = if (lastFrame == 0L) 16.0 else (now - lastFrame) / 1_000_000.0
+                lastFrame = now
+                val predicted = current.positionMs + (now - current.atNanos) / 1_000_000.0 * current.rate
+                val error = reportedMs.value.toDouble() - predicted
+                if (kotlin.math.abs(error) >= 20.0) {
+                    offset = 0.0
+                    playedMs = reportedMs.value.toDouble()
+                } else {
+                    val blend = (dt / 200.0).coerceIn(0.0, 1.0)
+                    offset += (error - offset) * blend
+                    playedMs = predicted + offset
+                }
+            }
+        }
+    }
+    val tiles = remember { WaveformTileCache() }
+    var tileGeneration by remember { mutableIntStateOf(0) }
+    val waveformId = waveform?.let { System.identityHashCode(it) }
+    LaunchedEffect(waveformId, style, windowMs) { tiles.clearTiles(); tileGeneration++ }
+    var viewWidth by remember { mutableIntStateOf(0) }
+    var viewHeight by remember { mutableIntStateOf(0) }
+    val tileMs = if (vertical && viewHeight > 0) 512.0 * windowMs.toDouble().coerceAtLeast(1.0) / viewHeight else 0.0
+    val tileCursor = if (tileMs > 0.0) kotlin.math.floor(playedMs / tileMs).toInt() else 0
+    LaunchedEffect(waveform, style, windowMs, viewWidth, viewHeight, vertical, tileCursor) {
+        val wave = waveform ?: return@LaunchedEffect
+        if (viewWidth <= 0 || viewHeight <= 0 || wave.data.bucketCount(0) <= 0) return@LaunchedEffect
+        if (!vertical) {
+            val key = "$waveformId|$style|$viewWidth|$viewHeight"
+            if (tiles.overviewKey == key) return@LaunchedEffect
+            val image = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                renderWaveBitmap(wave, style, 0.0, durationMs.toDouble().coerceAtLeast(1.0), viewWidth, viewHeight, vertical = false)
+            }
+            tiles.overview = image
+            tiles.overviewKey = key
+            tileGeneration++
+            return@LaunchedEffect
+        }
+        val span = windowMs.toDouble().coerceAtLeast(1.0)
+        val step = 512.0 * span / viewHeight.coerceAtLeast(1)
+        val center = playedMs
+        val first = kotlin.math.floor((center - span) / step).toInt()
+        val last = kotlin.math.floor((center + span) / step).toInt()
+        for (index in first..last) {
+            val key = "$waveformId|$style|$windowMs|$viewWidth|$index"
+            if (tiles.tile(key) != null) continue
+            val image = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                renderWaveBitmap(wave, style, index * step, (index + 1) * step, viewWidth, 512, vertical = true)
+            }
+            tiles.putTile(key, image)
+            tileGeneration++
+        }
+    }
     Box(
-        modifier.clip(RoundedCornerShape(8.dp)).background(WAVEFORM_BACK).pointerInput(vertical) {
+        modifier.onSizeChanged {
+            viewWidth = it.width
+            viewHeight = it.height
+        }.clip(RoundedCornerShape(8.dp)).background(WAVEFORM_BACK).pointerInput(vertical) {
             if (!vertical) {
                 detectTapGestures { offset ->
                     val width = size.width.toFloat()
@@ -658,6 +736,24 @@ fun WaveformView(
         },
     ) {
         Canvas(Modifier.fillMaxSize()) {
+            if (waveform != null && waveform.data.bucketCount(0) > 0 && durationMs > 0L) {
+                drawMeasuredWave(
+                    waveform,
+                    playedMs,
+                    durationMs,
+                    cues,
+                    cueMs,
+                    firstBeatMs,
+                    bpm,
+                    vertical,
+                    windowMs,
+                    style,
+                    downbeatBeatIndex,
+                    tiles,
+                    tileGeneration,
+                )
+                return@Canvas
+            }
             val across = if (vertical) size.width else size.height
             val mid = across / 2f
             if (waveform == null || waveform.peaks.isEmpty() || durationMs <= 0L) {
@@ -772,6 +868,183 @@ fun WaveformView(
             }
         }
     }
+}
+
+private fun DrawScope.drawMeasuredWave(
+    waveform: Waveform,
+    positionMs: Double,
+    durationMs: Long,
+    cues: List<Long?>,
+    cueMs: Long?,
+    firstBeatMs: Long?,
+    bpm: Float?,
+    vertical: Boolean,
+    windowMs: Long,
+    style: WaveformStyle,
+    downbeatBeatIndex: Int,
+    tiles: WaveformTileCache,
+    tileGeneration: Int,
+) {
+    if (tileGeneration < 0) return
+    val data = waveform.data
+    val playhead = if (vertical) Color(0xFFFF3C3C) else Color.White
+    val playheadPx = if (vertical) 3f else 2f
+    if (vertical) {
+        val span = windowMs.toDouble().coerceAtLeast(1.0)
+        val step = 512.0 * span / size.height.coerceAtLeast(1f)
+        val waveformId = System.identityHashCode(waveform)
+        val first = kotlin.math.floor((positionMs - span) / step).toInt()
+        val last = kotlin.math.floor((positionMs + span) / step).toInt()
+        var drawnTiles = 0
+        for (index in first..last) {
+            val image = tiles.tile("$waveformId|$style|$windowMs|${size.width.toInt()}|$index") ?: continue
+            val y = size.height * (0.5f + ((index * step - positionMs) / span).toFloat())
+            drawImage(image, Offset(0f, y))
+            drawnTiles++
+        }
+        if (drawnTiles == 0) {
+            val level = WaveformAnalysis.mipmapLevel(span, data.bucketMs, size.height, data.levels.size)
+            val rows = size.height.toInt().coerceAtLeast(1)
+            for (row in 0 until rows) {
+                val from = WaveformAnalysis.timeFor(row.toFloat(), positionMs, span, size.height)
+                val to = WaveformAnalysis.timeFor((row + 1).toFloat(), positionMs, span, size.height)
+                val sample = WaveformAnalysis.maxBetween(data, level, from, to)
+                val y = row.toFloat()
+                if (style == WaveformStyle.RGB) {
+                    val color = WaveformAnalysis.rgbColor(sample.low, sample.mid, sample.high)
+                    val half = WaveformAnalysis.rgbHalfWidth(sample.peak, size.width)
+                    drawRect(Color(color.red, color.green, color.blue), Offset(size.width / 2f - half, y), Size(half * 2f, 1f))
+                } else {
+                    drawBand(sample.low, Color(0xFF2070FF), 0.47f, y, size.width)
+                    drawBand(sample.mid, Color(0xFFFF961E), 0.40f, y, size.width)
+                    drawBand(sample.high, Color(0xFFF5F5F5), 0.30f, y, size.width)
+                }
+            }
+        }
+        drawGridLines(firstBeatMs, bpm, downbeatBeatIndex, positionMs - span / 2, positionMs + span / 2, durationMs, vertical = true)
+        drawCues(cues, cueMs, positionMs, span, durationMs, vertical = true)
+        val y = size.height / 2f
+        drawLine(playhead, Offset(0f, y), Offset(size.width, y), strokeWidth = playheadPx)
+    } else {
+        val cached = tiles.overview
+        if (cached != null) {
+            drawImage(cached, Offset.Zero)
+        }
+        val level = WaveformAnalysis.mipmapLevel(durationMs.toDouble(), data.bucketMs, size.width, data.levels.size)
+        val columns = if (cached == null) size.width.toInt().coerceAtLeast(1) else 0
+        for (column in 0 until columns) {
+            val from = column.toDouble() / columns * durationMs
+            val to = (column + 1).toDouble() / columns * durationMs
+            val sample = WaveformAnalysis.maxBetween(data, level, from, to)
+            val x = column.toFloat()
+            if (style == WaveformStyle.RGB) {
+                val color = WaveformAnalysis.rgbColor(sample.low, sample.mid, sample.high)
+                val half = WaveformAnalysis.rgbHalfWidth(sample.peak, size.height)
+                drawRect(
+                    Color(color.red, color.green, color.blue),
+                    Offset(x, size.height / 2f - half),
+                    Size(1f, half * 2f),
+                )
+            } else {
+                val low = WaveformAnalysis.bandHalfWidth(sample.low, size.height, 0.47f)
+                val mid = WaveformAnalysis.bandHalfWidth(sample.mid, size.height, 0.40f)
+                val high = WaveformAnalysis.bandHalfWidth(sample.high, size.height, 0.30f)
+                drawRect(Color(0xFF2070FF), Offset(x, size.height / 2f - low), Size(1f, low * 2f))
+                drawRect(Color(0xFFFF961E), Offset(x, size.height / 2f - mid), Size(1f, mid * 2f))
+                drawRect(Color(0xFFF5F5F5), Offset(x, size.height / 2f - high), Size(1f, high * 2f))
+            }
+        }
+        val played = (positionMs / durationMs * size.width).toFloat().coerceIn(0f, size.width)
+        drawRect(Color.Black.copy(alpha = 0.45f), Offset.Zero, Size(played, size.height))
+        drawGridLines(firstBeatMs, bpm, downbeatBeatIndex, 0.0, durationMs.toDouble(), durationMs, vertical = false)
+        drawCues(cues, cueMs, 0.0, durationMs.toDouble(), durationMs, vertical = false)
+        drawLine(playhead, Offset(played, 0f), Offset(played, size.height), strokeWidth = playheadPx)
+    }
+}
+
+private fun DrawScope.drawBand(value: Float, color: Color, fraction: Float, y: Float, width: Float) {
+    val half = WaveformAnalysis.bandHalfWidth(value, width, fraction)
+    drawRect(color, Offset(width / 2f - half, y), Size(half * 2f, 1f))
+}
+
+private fun DrawScope.drawGridLines(
+    firstBeatMs: Long?,
+    bpm: Float?,
+    downbeatBeatIndex: Int,
+    fromMs: Double,
+    toMs: Double,
+    durationMs: Long,
+    vertical: Boolean,
+) {
+    if (bpm == null || bpm <= 0f || firstBeatMs == null) return
+    val period = 60_000.0 / bpm
+    var beatAt = gridStart(firstBeatMs, period.toFloat(), fromMs.toFloat()).toDouble()
+    var index = kotlin.math.round((beatAt - firstBeatMs) / period).toInt()
+    var drawn = 0
+    while (beatAt <= toMs && beatAt <= durationMs && drawn < 4_000) {
+        if (beatAt >= 0.0) {
+            val bar = Math.floorMod(index - downbeatBeatIndex, 4) == 0
+            val color = Color.White.copy(alpha = if (bar) 0.60f else 0.22f)
+            val stroke = if (bar) 2f else 1f
+            if (vertical) {
+                val y = size.height * (0.5f + ((beatAt - (fromMs + toMs) / 2.0) / (toMs - fromMs)).toFloat())
+                if (y in 0f..size.height) drawLine(color, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
+            } else {
+                val x = (beatAt / durationMs * size.width).toFloat()
+                drawLine(color, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke)
+            }
+        }
+        beatAt += period
+        index++
+        drawn++
+    }
+}
+
+private fun DrawScope.drawCues(
+    cues: List<Long?>,
+    cueMs: Long?,
+    originMs: Double,
+    spanMs: Double,
+    durationMs: Long,
+    vertical: Boolean,
+) {
+    fun place(time: Long, color: Color) {
+        val visible = if (vertical) {
+            time.toDouble() in (originMs - spanMs / 2)..(originMs + spanMs / 2)
+        } else {
+            true
+        }
+        if (!visible || durationMs <= 0L) return
+        val coord = if (vertical) {
+            size.height * (0.5f + ((time - originMs) / spanMs).toFloat())
+        } else {
+            time.toFloat() / durationMs * size.width
+        }
+        if (vertical) {
+            if (coord !in 0f..size.height) return
+            drawLine(color, Offset(0f, coord), Offset(size.width, coord), strokeWidth = 3f)
+            val tip = 8f * density
+            val path = Path().apply {
+                moveTo(size.width, coord)
+                lineTo(size.width - tip, coord - tip / 2f)
+                lineTo(size.width - tip, coord + tip / 2f)
+                close()
+            }
+            drawPath(path, color)
+        } else {
+            drawLine(color, Offset(coord, 0f), Offset(coord, size.height), strokeWidth = 3f)
+            val tip = 8f * density
+            val path = Path().apply {
+                moveTo(coord, 0f)
+                lineTo(coord - tip / 2f, tip)
+                lineTo(coord + tip / 2f, tip)
+                close()
+            }
+            drawPath(path, color)
+        }
+    }
+    cues.forEachIndexed { index, cue -> if (cue != null) place(cue, CueColors[index]) }
+    if (cueMs != null) place(cueMs, WAVEFORM_CUE)
 }
 
 private val WAVEFORM_BACK = Color(0xFF12141A)

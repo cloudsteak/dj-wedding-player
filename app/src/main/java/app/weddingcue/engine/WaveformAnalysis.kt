@@ -339,4 +339,27 @@ object WaveformAnalysis {
 
     fun rgbHalfWidth(peak: Float, width: Float): Float =
         peak.coerceIn(0f, 1f).pow(0.8f) * width * 0.47f
+
+    data class BandSample(val low: Float, val mid: Float, val high: Float, val peak: Float)
+
+    /** Max of the buckets that fall in [fromMs, toMs] on the chosen mipmap level. */
+    fun maxBetween(data: WaveformData, level: Int, fromMs: Double, toMs: Double): BandSample {
+        val safeLevel = level.coerceIn(0, data.levels.lastIndex)
+        val count = data.bucketCount(safeLevel)
+        if (count == 0) return BandSample(0f, 0f, 0f, 0f)
+        val bucketMs = data.bucketMs * (1 shl safeLevel)
+        val start = (min(fromMs, toMs) / bucketMs).toInt().coerceIn(0, count - 1)
+        val end = (max(fromMs, toMs) / bucketMs).toInt().coerceIn(start, count - 1)
+        var low = 0f
+        var mid = 0f
+        var high = 0f
+        var peak = 0f
+        for (index in start..end) {
+            low = max(low, data.low(safeLevel, index))
+            mid = max(mid, data.mid(safeLevel, index))
+            high = max(high, data.high(safeLevel, index))
+            peak = max(peak, data.peak(safeLevel, index))
+        }
+        return BandSample(low, mid, high, peak)
+    }
 }

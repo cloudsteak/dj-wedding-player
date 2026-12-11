@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +37,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -63,6 +68,7 @@ import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.OutputKind
 import app.weddingcue.model.QuantizeStep
+import app.weddingcue.model.WaveformStyle
 import com.google.android.gms.auth.UserRecoverableAuthException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -335,6 +341,34 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                                     stringResource(R.string.quantize_beat),
                                     settings.quantizeStep == QuantizeStep.BEAT,
                                 ) { graph.settings.setQuantizeStep(QuantizeStep.BEAT) }
+                            }
+                        }
+                        SettingCard(stringResource(R.string.waveform_style)) {
+                            RowChoice(
+                                stringResource(R.string.waveform_bands),
+                                settings.waveformStyle == WaveformStyle.THREE_BAND,
+                                trailing = { WaveformStyleMark(WaveformStyle.THREE_BAND) },
+                            ) { graph.settings.setWaveformStyle(WaveformStyle.THREE_BAND) }
+                            RowChoice(
+                                stringResource(R.string.waveform_rgb),
+                                settings.waveformStyle == WaveformStyle.RGB,
+                                trailing = { WaveformStyleMark(WaveformStyle.RGB) },
+                            ) { graph.settings.setWaveformStyle(WaveformStyle.RGB) }
+                        }
+                        SettingCard(stringResource(R.string.tempo_reset_on_load)) {
+                            SwitchRow(stringResource(R.string.tempo_reset_on_load), settings.resetTempoOnLoad, graph.settings::setResetTempoOnLoad)
+                            SwitchRow(stringResource(R.string.tempo_invert_fader), settings.invertTempoFader, graph.settings::setInvertTempoFader)
+                            SwitchRow(stringResource(R.string.tempo_glide), settings.glideTempoAfterMix, graph.settings::setGlideTempoAfterMix)
+                            SwitchRow(stringResource(R.string.tempo_audio_track), settings.audioTrackTempo, graph.settings::setAudioTrackTempo)
+                        }
+                        val exportScope = rememberCoroutineScope()
+                        val debuggable = (androidx.compose.ui.platform.LocalContext.current.applicationInfo.flags and
+                            android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                        if (debuggable) {
+                            SettingCard(stringResource(R.string.export_grids)) {
+                                Button(onClick = { exportScope.launch { graph.library.exportGrids() } }) {
+                                    Text(stringResource(R.string.export_grids))
+                                }
                             }
                         }
                         SettingCard(stringResource(R.string.smart_cue)) {
@@ -652,12 +686,31 @@ private fun DeckColorRow(label: String, selected: Int, onPick: (Int) -> Unit) {
 }
 
 @Composable
-private fun RowChoice(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun RowChoice(
+    label: String,
+    selected: Boolean,
+    trailing: @Composable () -> Unit = {},
+    onClick: () -> Unit,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
         RadioButton(selected = selected, onClick = onClick)
-        Text(label)
+        Text(label, modifier = Modifier.weight(1f))
+        trailing()
+    }
+}
+
+@Composable
+private fun WaveformStyleMark(style: WaveformStyle) {
+    Canvas(Modifier.padding(end = 8.dp).size(width = 36.dp, height = 18.dp)) {
+        if (style == WaveformStyle.RGB) {
+            drawRect(Color(0xFF8A5A2A), size = Size(size.width, size.height))
+        } else {
+            drawRect(Color(0xFF2070FF), topLeft = Offset(0f, size.height * 0.15f), size = Size(size.width, size.height * 0.7f))
+            drawRect(Color(0xFFFF961E), topLeft = Offset(0f, size.height * 0.3f), size = Size(size.width, size.height * 0.4f))
+            drawRect(Color(0xFFF5F5F5), topLeft = Offset(0f, size.height * 0.42f), size = Size(size.width, size.height * 0.16f))
+        }
     }
 }

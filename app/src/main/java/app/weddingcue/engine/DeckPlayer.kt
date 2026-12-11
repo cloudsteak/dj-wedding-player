@@ -31,6 +31,7 @@ internal class DeckPlayer(
     private val handler: Handler,
     private val onEnded: () -> Unit,
     private val onError: () -> Unit,
+    audioTrackTempo: Boolean = false,
 ) {
     var onSession: ((Int) -> Unit)? = null
     var onPlayingChanged: (() -> Unit)? = null
@@ -46,6 +47,9 @@ internal class DeckPlayer(
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractors))
         .setRenderersFactory(object : DefaultRenderersFactory(context) {
+            init {
+                setEnableAudioTrackPlaybackParams(audioTrackTempo)
+            }
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
@@ -80,6 +84,20 @@ internal class DeckPlayer(
     var storedDuration: Long = 0L
     var bpm: Float? = null
     var firstBeatMs: Long? = null
+    var tempo = DeckTempo()
+    var anchor = PositionAnchor(0.0, 0L, 1.0, false)
+    var faderWaiting = false
+    private var bendFactor = 1.0
+    private var bendUntilMs = 0L
+    private var lastTempoApplyMs = 0L
+    private var pendingRate: Double? = null
+    private var nudgeUntilMs = 0L
+    var baseRate = 1.0
+    var lastSlipAt = 0L
+    var phaseOffsetMs = 0.0
+    var rateSampleAt = 0L
+    var rateSamplePos = 0L
+    var rateWaitFrom = 0L
     var downbeatBeatIndex: Int = 0
     var downbeatConfident: Boolean = true
     var tempoStable: Boolean = true
@@ -110,6 +128,10 @@ internal class DeckPlayer(
     private var seekSerial = 0
     private var seekFollowSerial = 0
     private var seekFollowUp: ((Long) -> Unit)? = null
+
+    companion object {
+        private var clocksLogged = false
+    }
 
     init {
         player.addListener(object : Player.Listener {
@@ -195,9 +217,87 @@ internal class DeckPlayer(
         return (length - position()).coerceAtLeast(0L)
     }
 
+    fun applyTempo() {
+        val speed = (tempo.rate * bendFactor).toFloat().coerceIn(0.1f, 8f)
+        val pitch = if (tempo.masterTempo) 1f else speed
+        player.playbackParameters = PlaybackParameters(speed, pitch)
+        captureAnchor()
+    }
+
+    fun setRate(rate: Double, nowMs: Long = SystemClock.elapsedRealtime()) {
+        val next = TempoMath.clamp(rate, tempo.range)
+        if (kotlin.math.abs(next - tempo.rate) < 0.0001) return
+        pendingRate = next
+        if (TempoMath.shouldApply(lastTempoApplyMs, nowMs, tempo.rate, next)) {
+            commitRate(nowMs)
+        } else {
+            handler.postDelayed({ commitRate(SystemClock.elapsedRealtime()) }, 100L)
+        }
+    }
+
+    private fun commitRate(nowMs: Long) {
+        val next = pendingRate ?: return
+        pendingRate = null
+        if (kotlin.math.abs(next - tempo.rate) < 0.0001) return
+        if (!TempoMath.shouldApply(lastTempoApplyMs, nowMs, tempo.rate, next) && lastTempoApplyMs != 0L) {
+            pendingRate = next
+            handler.postDelayed({ commitRate(SystemClock.elapsedRealtime()) }, 100L)
+            return
+        }
+        tempo = tempo.copy(rate = next)
+        lastTempoApplyMs = nowMs
+        applyTempo()
+    }
+
+    fun bendForJog(steps: Int) {
+        if (steps == 0) return
+        bendFactor = if (steps > 0) 1.04 else 0.96
+        bendUntilMs = SystemClock.elapsedRealtime() + 150L
+        applyTempo()
+        handler.postDelayed({
+            if (SystemClock.elapsedRealtime() >= bendUntilMs) {
+                bendFactor = 1.0
+                applyTempo()
+            }
+        }, 150L)
+    }
+
+    fun nudge(factor: Double) {
+        baseRate = tempo.rate
+        nudgeUntilMs = SystemClock.elapsedRealtime() + 2_000L
+        tempo = tempo.copy(rate = TempoMath.clamp(baseRate * (1.0 + factor), tempo.range))
+        applyTempo()
+        handler.postDelayed({
+            if (SystemClock.elapsedRealtime() >= nudgeUntilMs && tempo.syncLocked) {
+                tempo = tempo.copy(rate = baseRate)
+                applyTempo()
+            }
+        }, 2_000L)
+    }
+
+    fun nudging(): Boolean = SystemClock.elapsedRealtime() < nudgeUntilMs
+
+    fun captureAnchor() {
+        val frame = System.nanoTime()
+        if (!clocksLogged) {
+            clocksLogged = true
+            android.util.Log.i(
+                "WaveformClock",
+                "nanoTime-elapsedRealtimeNanos=${frame - SystemClock.elapsedRealtimeNanos()}",
+            )
+        }
+        anchor = PositionAnchor(
+            positionMs = position().toDouble(),
+            atNanos = frame,
+            rate = tempo.rate * bendFactor,
+            playing = player.isPlaying,
+        )
+    }
+
     fun resetMedia() {
         phaseToken += 1
-        player.playbackParameters = PlaybackParameters.DEFAULT
+        bendFactor = 1.0
+        applyTempo()
         cancelPending()
         acceptEnd = false
         mediaReady = false

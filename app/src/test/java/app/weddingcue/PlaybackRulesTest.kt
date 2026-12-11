@@ -66,7 +66,7 @@ class PlaybackRulesTest {
     }
 
     @Test
-    fun syncMovesPositionAndDoesNotChangeTempo() {
+    fun syncMovesPositionAndMatchRateChangesTempo() {
         val stayed = SyncMath.alignedPositionMs(
             thisPositionMs = 1_000,
             thisFirstBeatMs = 0,
@@ -88,7 +88,7 @@ class PlaybackRulesTest {
             thisDurationMs = 180_000,
         )
         assertTrue(moved in 0L..180_000L)
-        assertEquals(100f, 100f, 0.001f)
+        assertEquals(128.0 / 100.0, app.weddingcue.engine.TempoMath.matchRate(128.0, 1.0, 100.0), 1e-9)
     }
 
     @Test
@@ -216,12 +216,17 @@ class PlaybackRulesTest {
     }
 
     @Test
-    fun pitchTempoAndLoopMessagesDoNothing() {
+    fun pitchWheelAndUnmappedPadsDoNothing() {
         val decoder = Flx2Decoder()
-        assertTrue(decoder.decode(0xB0, 0x00, 64).isEmpty())
-        assertTrue(decoder.decode(0xB0, 0x20, 10).isEmpty())
         assertTrue(decoder.decode(0xE0, 0x00, 0x40).isEmpty())
         assertTrue(decoder.decode(0x97, 0x10, 0x7F).isEmpty())
+        assertTrue(decoder.decode(0xB0, 0x00, 64).isEmpty())
+        val tempo = decoder.decode(0xB0, 0x20, 0).filterIsInstance<MidiAction.Tempo>().single()
+        assertEquals(DeckId.A, tempo.deck)
+        val waiting = Flx2Decoder()
+        waiting.decode(0xB1, 0x00, 10)
+        val expired = waiting.expireTempo().filterIsInstance<MidiAction.Tempo>().single()
+        assertEquals(DeckId.B, expired.deck)
     }
 
     @Test
@@ -230,7 +235,7 @@ class PlaybackRulesTest {
         assertEquals(listOf(MidiAction.PlayPause(DeckId.A)), decoder.decode(0x90, 0x0B, 0x7F))
         assertEquals(listOf(MidiAction.PlayPause(DeckId.B)), decoder.decode(0x91, 0x0B, 0x7F))
         assertEquals(listOf(MidiAction.Sync(DeckId.A)), decoder.decode(0x90, 0x2A, 0x7F))
-        assertEquals(listOf(MidiAction.Seek(DeckId.A, 2)), decoder.decode(0xB0, 0x22, 0x42))
+        assertEquals(listOf(MidiAction.Jog(DeckId.A, 2)), decoder.decode(0xB0, 0x22, 0x42))
 
         decoder.decode(0xB6, 0x1F, 0x7F)
         val cross = decoder.decode(0xB6, 0x3F, 0x7F).filterIsInstance<MidiAction.Crossfader>().single()

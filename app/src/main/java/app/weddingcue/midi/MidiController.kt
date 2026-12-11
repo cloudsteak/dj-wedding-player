@@ -168,6 +168,11 @@ class MidiController(
             if (actions.isNotEmpty()) {
                 main.post { actions.forEach { apply(it) } }
             }
+            if (actions.any { it is MidiAction.Tempo } || (data1 == 0x00 && (status and 0xF0) == 0xB0)) {
+                main.postDelayed({
+                    decoder.expireTempo().forEach { apply(it) }
+                }, 20L)
+            }
             index += 3
         }
     }
@@ -179,6 +184,10 @@ class MidiController(
             is MidiAction.TransportCue -> if (action.down) engine.cueDown(action.deck) else engine.cueUp(action.deck)
             is MidiAction.Sync -> engine.sync(action.deck)
             is MidiAction.Seek -> engine.jog(action.deck, action.steps)
+            is MidiAction.Jog -> engine.jog(action.deck, action.steps)
+            is MidiAction.Tempo -> {
+                engine.offerFader(action.deck, action.normalized)
+            }
             is MidiAction.Eq -> engine.setEq(action.deck, action.band, action.value)
             is MidiAction.Channel -> engine.setChannel(action.deck, action.value, fromUser = true)
             is MidiAction.Crossfader -> engine.setCrossfader(action.value, fromUser = true)

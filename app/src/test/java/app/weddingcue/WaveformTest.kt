@@ -141,5 +141,17 @@ class WaveformTest {
         )
     }
 
+    @Test
+    fun yForAndTimeForAreInverseWithinHalfAPixel() {
+        val position = 12_000.0
+        val window = 2_000.0
+        val height = 640f
+        for (pixel in 0 until height.toInt()) {
+            val time = WaveformAnalysis.timeFor(pixel.toFloat(), position, window, height)
+            val back = WaveformAnalysis.yFor(time, position, window, height)
+            assertTrue(kotlin.math.abs(back - pixel) <= 0.5f)
+        }
+    }
+
     private enum class Band { LOW, MID, HIGH }
 }

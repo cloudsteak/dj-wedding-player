@@ -637,6 +637,35 @@ private fun SectionDivider() {
 }
 
 @Composable
+private fun TempoStrip(deck: DeckUi) {
+    if (deck.bpm == null || deck.empty) return
+    val engine = LocalGraph.current.engine
+    val span = deck.tempoRange.percent.toFloat()
+    val percent = ((deck.rate - 1.0) * 100.0).toFloat()
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(if (deck.masterTempo) stringResource(R.string.tempo_mt) else stringResource(R.string.tempo_vinyl), style = MaterialTheme.typography.labelSmall)
+        Slider(
+            value = percent.coerceIn(-span, span),
+            onValueChange = { raw ->
+                val snapped = if (kotlin.math.abs(raw) < 0.3f) 0f else raw
+                engine.setTempoRate(deck.id, 1.0 + snapped / 100.0)
+            },
+            valueRange = -span..span,
+            modifier = Modifier.weight(1f).height(28.dp),
+        )
+        TextButton(onClick = { engine.nudgeTempo(deck.id, -1) }) { Text("−") }
+        TextButton(onClick = { engine.nudgeTempo(deck.id, 1) }) { Text("+") }
+        TextButton(onClick = { engine.setMasterTempo(deck.id, !deck.masterTempo) }) {
+            Text(stringResource(R.string.tempo_mt))
+        }
+        TextButton(onClick = { engine.cycleTempoRange(deck.id) }) {
+            Text(stringResource(R.string.tempo_range, deck.tempoRange.percent.toInt()))
+        }
+        TextButton(onClick = { engine.resetTempo(deck.id) }) { Text(stringResource(R.string.tempo_reset)) }
+    }
+}
+
+@Composable
 private fun BpmReadout(deck: DeckUi) {
     val bpm = deck.bpm
     val engine = LocalGraph.current.engine
@@ -644,10 +673,14 @@ private fun BpmReadout(deck: DeckUi) {
     var bpmDialog by remember { mutableStateOf(false) }
     var bpmText by remember { mutableStateOf("") }
     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        val shown = deck.effectiveBpm?.toFloat() ?: bpm
+        val percent = (deck.rate - 1.0) * 100.0
         Text(
-            bpm?.let {
-                stringResource(if (deck.tempoStable) R.string.bpm_value else R.string.bpm_unstable, it)
+            shown?.let {
+                val base = stringResource(if (deck.tempoStable) R.string.bpm_value else R.string.bpm_unstable, it)
+                if (kotlin.math.abs(percent) < 0.005) base else base + String.format(java.util.Locale.US, " %+5.2f%%", percent)
             } ?: "",
+            color = if (deck.syncLocked) MaterialTheme.colorScheme.primary else Color.Unspecified,
             style = MaterialTheme.typography.labelMedium,
         )
         if (bpm != null && deck.firstBeatMs != null) {
@@ -774,6 +807,7 @@ private fun DeckPane(
             BpmReadout(deck)
             Text("−${formatClock((deck.durationMs - deck.positionMs).coerceAtLeast(0L))}", style = MaterialTheme.typography.labelMedium)
         }
+        TempoStrip(deck)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (ui.view == DeckView.WAVEFORM) {
                 Box(Modifier.weight(1f)) {
@@ -831,6 +865,9 @@ private fun DeckPane(
                     firstBeatMs = deck.firstBeatMs,
                     bpm = deck.bpm,
                     onSeek = { engine.seekFraction(deck.id, it) },
+                    style = LocalGraph.current.settings.state.collectAsState().value.waveformStyle,
+                    downbeatBeatIndex = deck.downbeatBeatIndex,
+                    anchor = deck.anchor,
                     modifier = Modifier.fillMaxWidth().height(36.dp),
                 )
             }
@@ -845,6 +882,9 @@ private fun DeckPane(
                     firstBeatMs = deck.firstBeatMs,
                     bpm = deck.bpm,
                     onSeek = { engine.seekFraction(deck.id, it) },
+                    style = LocalGraph.current.settings.state.collectAsState().value.waveformStyle,
+                    downbeatBeatIndex = deck.downbeatBeatIndex,
+                    anchor = deck.anchor,
                     vertical = true,
                     windowMs = waveformWindowMs,
                     onWindowMs = onWaveformWindowMs,
