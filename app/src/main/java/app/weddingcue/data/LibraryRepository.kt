@@ -11,9 +11,13 @@ import app.weddingcue.engine.BeatGrid
 import app.weddingcue.engine.TrackAnalyzer
 import app.weddingcue.security.DriveSecurity
 import app.weddingcue.security.StorageGuard
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 class LibraryRepository(
@@ -23,6 +27,27 @@ class LibraryRepository(
 ) {
     val scanning = MutableStateFlow(false)
     val analyzing = analyzer.remaining
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _gridUpdateNeeded = MutableStateFlow(false)
+    private val _gridUpdateRunning = MutableStateFlow(false)
+
+    /** The beat measurement changed and the library still has the previous grids. */
+    val gridUpdateNeeded: StateFlow<Boolean> = _gridUpdateNeeded
+
+    /** The full-library remeasure is in progress. */
+    val gridUpdateRunning: StateFlow<Boolean> = _gridUpdateRunning
+
+    private var gridUpdateArmed = false
+    private var gridUpdateSawWork = false
+
+    init {
+        val stored = analysisPrefs().getInt(BEAT_GRID_VERSION, 0)
+        if (stored in 1 until BeatGrid.VERSION) _gridUpdateNeeded.value = true
+        scope.launch {
+            analyzer.remaining.collect { count -> onAnalyzerRemaining(count) }
+        }
+    }
 
     fun folders(): Flow<List<FolderEntity>> = db.folders().observe()
 
@@ -53,17 +78,20 @@ class LibraryRepository(
             if (folder.treeUri == TABLET_LIBRARY) importTabletMusic(folder.name) else scanFolder(folder.treeUri)
         }
         enqueueMissingKeys()
-        reanalyzeBeatGridIfNeeded()
+        refreshGridUpdate()
     }
 
-    /** Stored grids from the old detector are measured again once. */
-    private suspend fun reanalyzeBeatGridIfNeeded() {
-        val prefs = context.getSharedPreferences("weddingcue_analysis", Context.MODE_PRIVATE)
-        if (prefs.getInt("beat_grid_version", 0) >= BeatGrid.VERSION) return
-        for (track in db.tracks().analyzed()) {
-            if (track.readable && track.playUri != null) analyzer.enqueue(track.id)
+    /**
+     * A newer beat measurement does not remeasure the library by itself.
+     * The player keeps a warning up until [reanalyzeLibrary] finishes.
+     */
+    suspend fun refreshGridUpdate() {
+        val measured = db.tracks().analyzed().count { it.readable && it.playUri != null }
+        when (gridUpdateChoice(analysisPrefs().getInt(BEAT_GRID_VERSION, 0), BeatGrid.VERSION, measured)) {
+            GridUpdateChoice.UpToDate -> _gridUpdateNeeded.value = false
+            GridUpdateChoice.Stamp -> markGridCurrent()
+            GridUpdateChoice.Ask -> _gridUpdateNeeded.value = true
         }
-        prefs.edit().putInt("beat_grid_version", BeatGrid.VERSION).apply()
     }
 
     suspend fun enqueueMissingKeys() {
@@ -212,8 +240,45 @@ class LibraryRepository(
     }
 
     suspend fun reanalyzeLibrary() {
-        reanalyze(db.tracks().readableIds())
+        val ids = db.tracks().readableIds()
+        if (ids.isEmpty()) {
+            if (_gridUpdateNeeded.value) markGridCurrent()
+            return
+        }
+        if (_gridUpdateNeeded.value && !gridUpdateArmed && !_gridUpdateRunning.value) {
+            _gridUpdateRunning.value = true
+            analyzer.enqueueAll(ids) { left ->
+                gridUpdateArmed = true
+                gridUpdateSawWork = left > 0
+                if (left == 0) {
+                    gridUpdateArmed = false
+                    gridUpdateSawWork = false
+                    markGridCurrent()
+                }
+            }
+            return
+        }
+        reanalyze(ids)
     }
+
+    private fun onAnalyzerRemaining(count: Int) {
+        if (!gridUpdateArmed) return
+        if (count > 0) gridUpdateSawWork = true
+        if (gridUpdateSawWork && count == 0) {
+            gridUpdateArmed = false
+            gridUpdateSawWork = false
+            markGridCurrent()
+        }
+    }
+
+    private fun markGridCurrent() {
+        analysisPrefs().edit().putInt(BEAT_GRID_VERSION, BeatGrid.VERSION).apply()
+        _gridUpdateRunning.value = false
+        _gridUpdateNeeded.value = false
+    }
+
+    private fun analysisPrefs() =
+        context.getSharedPreferences("weddingcue_analysis", Context.MODE_PRIVATE)
 
     suspend fun cues(trackId: String): List<CueEntity> = db.cues().forTrack(trackId)
 
@@ -496,6 +561,7 @@ class LibraryRepository(
 
     companion object {
         const val TABLET_LIBRARY = "tablet:library"
+        private const val BEAT_GRID_VERSION = "beat_grid_version"
         private val AUDIO_COLUMNS = arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,
@@ -508,4 +574,13 @@ class LibraryRepository(
         fun tabletId(uri: Uri): String = "tablet:$uri"
         fun driveId(fileId: String): String = "drive:$fileId"
     }
+}
+
+internal enum class GridUpdateChoice { UpToDate, Stamp, Ask }
+
+/** A newer detector asks for a manual full remeasure. An empty library just records the version. */
+internal fun gridUpdateChoice(storedVersion: Int, currentVersion: Int, measuredTracks: Int): GridUpdateChoice {
+    if (storedVersion >= currentVersion) return GridUpdateChoice.UpToDate
+    if (measuredTracks <= 0) return GridUpdateChoice.Stamp
+    return GridUpdateChoice.Ask
 }

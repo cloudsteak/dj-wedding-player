@@ -50,6 +50,7 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,6 +83,7 @@ import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.DeckUi
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.Waveform
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
@@ -468,6 +470,43 @@ fun AnalysisProgress() {
     )
 }
 
+@Composable
+fun GridUpdateWarning() {
+    val library = LocalGraph.current.library
+    val needed by library.gridUpdateNeeded.collectAsState()
+    val running by library.gridUpdateRunning.collectAsState()
+    val remaining by library.analyzing.collectAsState()
+    if (!needed) return
+    val scope = rememberCoroutineScope()
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                when {
+                    running && remaining > 0 -> stringResource(R.string.grid_update_running, remaining)
+                    running -> stringResource(R.string.grid_update_starting)
+                    else -> stringResource(R.string.grid_update_needed)
+                },
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (!running) {
+                Button(onClick = { scope.launch { library.reanalyzeLibrary() } }) {
+                    Text(stringResource(R.string.grid_update_action))
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FocusAnchor(focused: Boolean, highlight: Boolean = true, content: @Composable () -> Unit) {
@@ -742,14 +781,8 @@ private val WAVEFORM_PLAYHEAD = Color.White
 private val WAVEFORM_CUE = Color(0xFFFFE08A)
 
 private fun Waveform.bandColor(index: Int, fallback: Color): Color {
-    val bands = bands ?: return fallback
-    val base = index * 3
-    if (base + 2 >= bands.size) return fallback
-    return Color(
-        (bands[base].toInt() and 0xFF) / 255f,
-        (bands[base + 1].toInt() and 0xFF) / 255f,
-        (bands[base + 2].toInt() and 0xFF) / 255f,
-    )
+    if (index < 0 || peaks.isEmpty()) return fallback
+    return fallback
 }
 
 const val WAVEFORM_WINDOW_DEFAULT_MS = 12_000L

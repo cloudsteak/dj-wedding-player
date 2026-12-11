@@ -49,6 +49,10 @@
     <string name="reanalyze_track">Újraelemzés</string>
     <string name="reanalyze_playlist">Lista újraelemzése</string>
     <string name="reanalyze_library">Könyvtár újraelemzése</string>
+    <string name="grid_update_needed">A ritmusmérés megváltozott. Az app használható, de a szinkron és a rács a régi mérésen marad, amíg az egész könyvtárat újra nem méred.</string>
+    <string name="grid_update_action">Teljes újramérés</string>
+    <string name="grid_update_running">Újramérés folyamatban, még %1$d szám. Addig a szinkron és a rács a régi mérésen lehet.</string>
+    <string name="grid_update_starting">Újramérés elindult. Addig a szinkron és a rács a régi mérésen lehet.</string>
     <plurals name="analyzing_tracks">
         <item quantity="one">%d szám elemzése…</item>
         <item quantity="other">%d szám elemzése…</item>

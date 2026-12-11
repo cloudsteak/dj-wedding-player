@@ -298,6 +298,7 @@ fun PlayerScreen(
                 }) { Text(stringResource(R.string.confirm)) }
             }
         }
+        GridUpdateWarning()
         var waveformWindowMs by rememberSaveable { mutableLongStateOf(WAVEFORM_WINDOW_DEFAULT_MS) }
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val colorA = Color(settings.deckColorA)

@@ -49,6 +49,10 @@
     <string name="reanalyze_track">Reanalyze</string>
     <string name="reanalyze_playlist">Reanalyze playlist</string>
     <string name="reanalyze_library">Reanalyze library</string>
+    <string name="grid_update_needed">Beat measurement changed. You can keep using the app, but sync and the grid stay on the old measurement until you remeasure the whole library.</string>
+    <string name="grid_update_action">Remeasure library</string>
+    <string name="grid_update_running">Remeasuring, %1$d tracks left. Until then, sync and the grid can still be on the old measurement.</string>
+    <string name="grid_update_starting">Remeasurement has started. Until then, sync and the grid can still be on the old measurement.</string>
     <plurals name="analyzing_tracks">
         <item quantity="one">Analyzing %d track</item>
         <item quantity="other">Analyzing %d tracks</item>

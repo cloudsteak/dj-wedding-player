@@ -29,6 +29,10 @@ data class TrackEntity(
     val rms: Float?,
     val analysisState: String,
     val musicalKey: String? = null,
+    val downbeatBeatIndex: Int = 0,
+    val downbeatConfident: Boolean = true,
+    val tempoStable: Boolean = true,
+    val gridLocked: Boolean = false,
 )
 
 @Entity(
@@ -109,4 +113,5 @@ data class TrackFacts(
     val id: String,
     val bpm: Float?,
     val musicalKey: String?,
+    val tempoStable: Boolean,
 )

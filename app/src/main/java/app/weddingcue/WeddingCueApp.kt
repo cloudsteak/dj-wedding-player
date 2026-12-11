@@ -63,6 +63,7 @@ class AppGraph(app: Application) {
         )
         drive.restoreDownloads()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { library.refreshGridUpdate() }
             runCatching { library.rescanAll() }
         }
     }

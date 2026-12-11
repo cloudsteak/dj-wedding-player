@@ -459,6 +459,24 @@ Android Studio already includes Java. If you run the commands above without Andr
 
 The same three checks run on GitHub for every pull request. The workflow file is `.github/workflows/checks.yml`.
 
-## License
+## License / Licenc
 
-WeddingCue is released under the Apache License 2.0. See `LICENSE`.
+Copyright © 2026 CloudMentor (Kiss Tibor, sole proprietor / egyéni vállalkozó). All rights reserved. / Minden jog fenntartva.
+
+The full terms are in `LICENSE`, in Hungarian and in English. If the two texts differ, the Hungarian text prevails. A teljes szöveg a `LICENSE` fájlban van, magyarul és angolul. Eltérés esetén a magyar szöveg az irányadó.
+
+WeddingCue is proprietary software. Written permission from the copyright holder is required before anyone may copy, modify, fork, reuse, or distribute this software, or use its source. Permission can be requested at info@cloudmentor.hu.
+
+A WeddingCue zárt, tulajdonosi szoftver. A másoláshoz, a módosításhoz, a forkhoz, az újrafelhasználáshoz, a terjesztéshez és a forrás felhasználásához a jogosult előzetes írásos hozzájárulása kell. Engedély az info@cloudmentor.hu címen kérhető.
+
+An unmodified copy obtained from the copyright holder, or from the official Google Play listing, may be installed and run on the recipient's own device, including at a wedding. Changing the app, forking it, reusing it, or passing it on still requires separate written permission.
+
+A jogosulttól vagy a hivatalos Google Play-adatlapról származó módosítatlan példány a saját készülékre telepíthető és ott futtatható, esküvőn is. A módosítás, a fork, az újrafelhasználás és a továbbadás továbbra is külön írásos hozzájáruláshoz kötött.
+
+A published version whose `LICENSE` file is the Apache License 2.0 stays under that Apache license. This proprietary license applies to every version that carries this text. The Apache grant covers only the version published with it.
+
+Amelyik közzétett változat `LICENSE` fájlja az Apache License 2.0 szövege, arra a változatra az Apache licenc vonatkozik. Ez a zárt licenc minden olyan változatra szól, amelyben ez a szöveg szerepel. Az Apache-engedély csak az azzal közzétett változatra terjed ki.
+
+Libraries from other authors keep their own licenses. Those licenses cover those libraries. WeddingCue itself is covered by `LICENSE`.
+
+A más szerzőktől származó könyvtárak a saját licencük alatt maradnak. Azok a licencek az adott könyvtárra szólnak. A WeddingCue-t a `LICENSE` fedi.

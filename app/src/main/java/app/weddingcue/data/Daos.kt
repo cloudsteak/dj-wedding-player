@@ -53,10 +53,10 @@ interface TrackDao {
     @Query("SELECT id FROM tracks WHERE readable = 1 AND playUri IS NOT NULL")
     suspend fun readableIds(): List<String>
 
-    @Query("SELECT id, bpm, musicalKey FROM tracks")
+    @Query("SELECT id, bpm, musicalKey, tempoStable FROM tracks")
     fun observeFacts(): Flow<List<TrackFacts>>
 
-    @Query("SELECT id, bpm, musicalKey FROM tracks")
+    @Query("SELECT id, bpm, musicalKey, tempoStable FROM tracks")
     suspend fun facts(): List<TrackFacts>
 
     @Query("SELECT * FROM tracks WHERE musicalKey IS NULL AND readable = 1")
@@ -67,6 +67,10 @@ interface TrackDao {
         UPDATE tracks
         SET bpm = :bpm, firstBeatMs = :firstBeatMs, rms = :rms, musicalKey = :musicalKey,
             analysisState = :state, readable = :readable,
+            downbeatBeatIndex = :downbeatBeatIndex,
+            downbeatConfident = :downbeatConfident,
+            tempoStable = :tempoStable,
+            gridLocked = :gridLocked,
             durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END
         WHERE id = :id
         """,
@@ -80,6 +84,27 @@ interface TrackDao {
         readable: Boolean,
         durationMs: Long,
         musicalKey: String?,
+        downbeatBeatIndex: Int,
+        downbeatConfident: Boolean,
+        tempoStable: Boolean,
+        gridLocked: Boolean,
+    )
+
+    @Query(
+        """
+        UPDATE tracks
+        SET bpm = :bpm, firstBeatMs = :firstBeatMs, downbeatBeatIndex = :downbeatBeatIndex,
+            downbeatConfident = :downbeatConfident, tempoStable = :tempoStable, gridLocked = 1
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateGrid(
+        id: String,
+        bpm: Float,
+        firstBeatMs: Long,
+        downbeatBeatIndex: Int,
+        downbeatConfident: Boolean,
+        tempoStable: Boolean,
     )
 
     @Query("UPDATE tracks SET downloaded = :downloaded, playUri = :playUri, readable = :readable, sizeBytes = :sizeBytes WHERE id = :id")

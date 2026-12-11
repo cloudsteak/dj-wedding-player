@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistEntryEntity::class,
         QueueEntryEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,7 +29,7 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "weddingcue.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigration()
                 .build()
     }
@@ -56,5 +56,14 @@ private val MIGRATION_3_4 = object : Migration(3, 4) {
             "ALTER TABLE playlist_entries ADD COLUMN defaultOrder INTEGER NOT NULL DEFAULT 0",
         )
         db.execSQL("UPDATE playlist_entries SET defaultOrder = position")
+    }
+}
+
+private val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tracks ADD COLUMN downbeatBeatIndex INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE tracks ADD COLUMN downbeatConfident INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE tracks ADD COLUMN tempoStable INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE tracks ADD COLUMN gridLocked INTEGER NOT NULL DEFAULT 0")
     }
 }

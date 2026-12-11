@@ -9,17 +9,14 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.Process
+import android.util.Log
 import app.weddingcue.data.AppDatabase
 import app.weddingcue.data.WaveformStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteOrder
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -45,15 +42,24 @@ class TrackAnalyzer(
     private var draining = false
 
     fun enqueue(trackId: String) {
+        enqueueAll(listOf(trackId))
+    }
+
+    /** Adds every id, then reports how many tracks are still waiting, including this batch. */
+    fun enqueueAll(ids: Collection<String>, onQueued: (Int) -> Unit = {}) {
         handler.post {
-            if (trackId in pending) return@post
-            pending.add(trackId)
-            queue.add(trackId)
+            for (id in ids) {
+                if (id in pending) continue
+                pending.add(id)
+                queue.add(id)
+            }
             publishRemaining()
-            if (!draining) {
+            if (!draining && pending.isNotEmpty()) {
                 draining = true
                 handler.post { drain() }
             }
+            val left = pending.size
+            main.post { onQueued(left) }
         }
     }
 
@@ -81,34 +87,42 @@ class TrackAnalyzer(
         val uriValue = track.playUri ?: return previousBeat
         val decoded = decode(Uri.parse(uriValue))
         if (decoded == null) {
-            kotlinx.coroutines.runBlocking {
-                db.tracks().updateAnalysis(trackId, null, null, null, "failed", false, 0L, "")
+            if (!track.gridLocked) {
+                kotlinx.coroutines.runBlocking {
+                    db.tracks().updateAnalysis(trackId, null, null, null, "failed", false, 0L, "", 0, false, true, track.gridLocked)
+                }
             }
             return previousBeat
         }
-        val maxBand = maxOf(
-            decoded.low.maxOrNull() ?: 0f,
-            decoded.mid.maxOrNull() ?: 0f,
-            decoded.high.maxOrNull() ?: 0f,
-        ).coerceAtLeast(0.001f)
-        val bands = ByteArray(decoded.peaks.size * 3)
-        for (index in decoded.peaks.indices) {
-            bands[index * 3] = bandByte(decoded.low[index], maxBand)
-            bands[index * 3 + 1] = bandByte(decoded.mid[index], maxBand)
-            bands[index * 3 + 2] = bandByte(decoded.high[index], maxBand)
+        WaveformStore.save(context, trackId, WaveformAnalysis.encode(decoded.waveform))
+        val beat = if (track.gridLocked) null else BeatGrid.detect(decoded.bass, decoded.hopMs)
+        val downbeat = if (beat == null) {
+            track.downbeatBeatIndex to track.downbeatConfident
+        } else {
+            GridQuality.downbeat(
+                decoded.bass,
+                decoded.lowHop,
+                decoded.midHop,
+                decoded.highHop,
+                decoded.hopMs,
+                beat.bpm,
+                beat.firstBeatMs,
+            )
         }
-        WaveformStore.save(context, trackId, bands)
-        val beat = BeatGrid.detect(decoded.bass, decoded.hopMs)
         kotlinx.coroutines.runBlocking {
             db.tracks().updateAnalysis(
                 id = trackId,
-                bpm = beat?.bpm,
-                firstBeatMs = beat?.firstBeatMs,
+                bpm = if (track.gridLocked) track.bpm else beat?.bpm,
+                firstBeatMs = if (track.gridLocked) track.firstBeatMs else beat?.firstBeatMs,
                 rms = decoded.rms,
                 state = "ready",
                 readable = true,
                 durationMs = decoded.durationMs,
                 musicalKey = decoded.musicalKey,
+                downbeatBeatIndex = if (track.gridLocked) track.downbeatBeatIndex else downbeat.first,
+                downbeatConfident = if (track.gridLocked) track.downbeatConfident else downbeat.second,
+                tempoStable = if (track.gridLocked) track.tempoStable else (beat?.tempoStable ?: true),
+                gridLocked = track.gridLocked,
             )
         }
         return previousBeat
@@ -161,16 +175,25 @@ class TrackAnalyzer(
         var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1)
         var encoding = format.getInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
         val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
-        val buckets = 1_600
-        val peaks = FloatArray(buckets)
-        val low = FloatArray(buckets)
-        val mid = FloatArray(buckets)
-        val high = FloatArray(buckets)
+        val encoderDelay = if (format.containsKey(MediaFormat.KEY_ENCODER_DELAY)) {
+            format.getInteger(MediaFormat.KEY_ENCODER_DELAY)
+        } else {
+            0
+        }
+        Log.i(TAG, "decoder ${codec.name} encoderDelay=$encoderDelay")
+        var framesToSkip = encoderDelay.coerceAtLeast(0)
+        var buckets = WaveformBuckets(sampleRate)
         var split = BandSplit(sampleRate)
-        val hop = max(1, sampleRate / 200)
-        val hopMs = hop * 1000f / sampleRate.coerceAtLeast(1)
+        var hop = max(1, sampleRate / 200)
+        var hopMs = hop * 1000f / sampleRate.coerceAtLeast(1)
         val bass = ArrayList<Float>(16_384)
+        val lowHop = ArrayList<Float>(16_384)
+        val midHop = ArrayList<Float>(16_384)
+        val highHop = ArrayList<Float>(16_384)
         var bassAcc = 0.0
+        var lowAcc = 0.0
+        var midAcc = 0.0
+        var highAcc = 0.0
         var bassCount = 0
         var beatLow = Biquad.lowpass(sampleRate, 140.0)
         var sumSq = 0.0
@@ -180,6 +203,35 @@ class TrackAnalyzer(
         var inputDone = false
         var outputDone = false
         var steps = 0
+        fun take(sample: Float) {
+            if (framesToSkip > 0) {
+                framesToSkip--
+                return
+            }
+            val low = split.low(sample)
+            val mid = split.mid(sample)
+            val high = split.high(sample)
+            key.push(sample, sampleRate)
+            buckets.push(sample, low, mid, high)
+            sumSq += (sample * sample).toDouble()
+            bassAcc += abs(beatLow.process(sample)).toDouble()
+            lowAcc += abs(low).toDouble()
+            midAcc += abs(mid).toDouble()
+            highAcc += abs(high).toDouble()
+            bassCount++
+            sampleCount++
+            if (bassCount >= hop) {
+                bass.add((bassAcc / bassCount).toFloat())
+                lowHop.add((lowAcc / bassCount).toFloat())
+                midHop.add((midAcc / bassCount).toFloat())
+                highHop.add((highAcc / bassCount).toFloat())
+                bassAcc = 0.0
+                lowAcc = 0.0
+                midAcc = 0.0
+                highAcc = 0.0
+                bassCount = 0
+            }
+        }
         while (!outputDone && steps++ < 2_000_000) {
             if (!inputDone) {
                 val inIndex = codec.dequeueInputBuffer(8_000)
@@ -212,8 +264,10 @@ class TrackAnalyzer(
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
                         buffer.order(ByteOrder.LITTLE_ENDIAN)
-                        val durationMs = if (durationUs > 0) durationUs / 1000L else 0L
                         if (split.sampleRate != sampleRate) {
+                            hop = max(1, sampleRate / 200)
+                            hopMs = hop * 1000f / sampleRate.coerceAtLeast(1)
+                            if (sampleCount == 0L) buckets = WaveformBuckets(sampleRate)
                             split = BandSplit(sampleRate)
                             beatLow = Biquad.lowpass(sampleRate, 140.0)
                         }
@@ -226,18 +280,7 @@ class TrackAnalyzer(
                                     mixed += buffer.float
                                     index++
                                 }
-                                val sample = mixed / channels
-                                key.push(sample, sampleRate)
-                                absorb(sample, sampleCount, sampleRate, durationMs, buckets, peaks, low, mid, high, split)
-                                sumSq += (sample * sample).toDouble()
-                                bassAcc += abs(beatLow.process(sample)).toDouble()
-                                bassCount++
-                                sampleCount++
-                                if (bassCount >= hop) {
-                                    bass.add((bassAcc / bassCount).toFloat())
-                                    bassAcc = 0.0
-                                    bassCount = 0
-                                }
+                                take(mixed / channels)
                             }
                         } else {
                             val count = info.size / 2
@@ -248,18 +291,7 @@ class TrackAnalyzer(
                                     mixed += buffer.short.toInt()
                                     index++
                                 }
-                                val sample = (mixed / channels) / 32768f
-                                key.push(sample, sampleRate)
-                                absorb(sample, sampleCount, sampleRate, durationMs, buckets, peaks, low, mid, high, split)
-                                sumSq += (sample * sample).toDouble()
-                                bassAcc += abs(beatLow.process(sample)).toDouble()
-                                bassCount++
-                                sampleCount++
-                                if (bassCount >= hop) {
-                                    bass.add((bassAcc / bassCount).toFloat())
-                                    bassAcc = 0.0
-                                    bassCount = 0
-                                }
+                                take((mixed / channels) / 32768f)
                             }
                         }
                     }
@@ -275,116 +307,32 @@ class TrackAnalyzer(
         if (sampleCount == 0L) return null
         val durationMs = if (durationUs > 0) durationUs / 1000L else sampleCount * 1000L / sampleRate
         val rms = sqrt(sumSq / sampleCount).toFloat()
-        return Decoded(peaks, low, mid, high, bass.toFloatArray(), rms, durationMs, hopMs, key.finish())
-    }
-
-    private fun bandByte(value: Float, maxBand: Float): Byte {
-        return ((value / maxBand) * 255f).roundToInt().coerceIn(0, 255).toByte()
-    }
-
-    private fun absorb(
-        sample: Float,
-        sampleIndex: Long,
-        sampleRate: Int,
-        durationMs: Long,
-        buckets: Int,
-        peaks: FloatArray,
-        low: FloatArray,
-        mid: FloatArray,
-        high: FloatArray,
-        split: BandSplit,
-    ) {
-        val bucket = if (durationMs > 0) {
-            val ms = sampleIndex * 1000L / sampleRate
-            ((ms * buckets) / durationMs).toInt().coerceIn(0, buckets - 1)
-        } else {
-            0
-        }
-        val value = abs(sample)
-        if (value > peaks[bucket]) peaks[bucket] = value
-        val bass = abs(split.low(sample))
-        val middle = abs(split.mid(sample))
-        val treble = abs(split.high(sample))
-        if (bass > low[bucket]) low[bucket] = bass
-        if (middle > mid[bucket]) mid[bucket] = middle
-        if (treble > high[bucket]) high[bucket] = treble
+        return Decoded(
+            buckets.finish(),
+            bass.toFloatArray(),
+            lowHop.toFloatArray(),
+            midHop.toFloatArray(),
+            highHop.toFloatArray(),
+            rms,
+            durationMs,
+            hopMs,
+            key.finish(),
+        )
     }
 
     private data class Decoded(
-        val peaks: FloatArray,
-        val low: FloatArray,
-        val mid: FloatArray,
-        val high: FloatArray,
+        val waveform: WaveformData,
         val bass: FloatArray,
+        val lowHop: FloatArray,
+        val midHop: FloatArray,
+        val highHop: FloatArray,
         val rms: Float,
         val durationMs: Long,
         val hopMs: Float,
         val musicalKey: String,
     )
-}
-
-/** Bass below 250 Hz, mid up to 2.5 kHz, treble above that. Red, green, and blue in Serato. */
-private class BandSplit(val sampleRate: Int) {
-    private val lowPass = Biquad.lowpass(sampleRate, 250.0)
-    private val midHigh = Biquad.highpass(sampleRate, 250.0)
-    private val midLow = Biquad.lowpass(sampleRate, 2_500.0)
-    private val highPass = Biquad.highpass(sampleRate, 2_500.0)
-
-    fun low(sample: Float): Float = lowPass.process(sample)
-
-    fun mid(sample: Float): Float = midLow.process(midHigh.process(sample))
-
-    fun high(sample: Float): Float = highPass.process(sample)
-}
-
-private class Biquad(
-    private val b0: Double,
-    private val b1: Double,
-    private val b2: Double,
-    private val a1: Double,
-    private val a2: Double,
-) {
-    private var z1 = 0.0
-    private var z2 = 0.0
-
-    fun process(x: Float): Float {
-        val y = b0 * x + z1
-        z1 = b1 * x - a1 * y + z2
-        z2 = b2 * x - a2 * y
-        return y.toFloat()
-    }
 
     companion object {
-        fun lowpass(sampleRate: Int, freq: Double): Biquad = design(sampleRate, freq, highpass = false)
-
-        fun highpass(sampleRate: Int, freq: Double): Biquad = design(sampleRate, freq, highpass = true)
-
-        private fun design(sampleRate: Int, freq: Double, highpass: Boolean): Biquad {
-            val rate = sampleRate.coerceAtLeast(8_000)
-            val cut = freq.coerceIn(20.0, rate * 0.45)
-            val w0 = 2.0 * PI * cut / rate
-            val cosine = cos(w0)
-            val alpha = sin(w0) / (2.0 * (1.0 / sqrt(2.0)))
-            val b0: Double
-            val b1: Double
-            val b2: Double
-            if (highpass) {
-                b0 = (1.0 + cosine) / 2.0
-                b1 = -(1.0 + cosine)
-                b2 = (1.0 + cosine) / 2.0
-            } else {
-                b0 = (1.0 - cosine) / 2.0
-                b1 = 1.0 - cosine
-                b2 = (1.0 - cosine) / 2.0
-            }
-            val a0 = 1.0 + alpha
-            return Biquad(
-                b0 / a0,
-                b1 / a0,
-                b2 / a0,
-                (-2.0 * cosine) / a0,
-                (1.0 - alpha) / a0,
-            )
-        }
+        private const val TAG = "WeddingCue"
     }
 }

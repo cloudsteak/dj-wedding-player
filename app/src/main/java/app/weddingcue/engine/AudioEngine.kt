@@ -1010,6 +1010,10 @@ class AudioEngine(
                     false,
                     track?.durationMs ?: 0L,
                     track?.musicalKey,
+                    track?.downbeatBeatIndex ?: 0,
+                    track?.downbeatConfident ?: true,
+                    track?.tempoStable ?: true,
+                    track?.gridLocked ?: false,
                 )
             }
         }
@@ -1315,7 +1319,7 @@ class AudioEngine(
 
     private fun loadWaveform(trackId: String): Waveform? {
         val wave = WaveformStore.load(app, trackId)
-        if (wave?.hasBands != true) library.requestAnalysis(trackId)
+        if (wave == null) library.requestAnalysis(trackId)
         return wave
     }
 

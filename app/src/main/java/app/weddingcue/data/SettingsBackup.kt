@@ -411,6 +411,10 @@ class SettingsBackup(
                     readable = existing.readable,
                     durationMs = existing.durationMs,
                     musicalKey = item.musicalKey,
+                    downbeatBeatIndex = existing.downbeatBeatIndex,
+                    downbeatConfident = existing.downbeatConfident,
+                    tempoStable = existing.tempoStable,
+                    gridLocked = existing.gridLocked,
                 )
             }
         }
