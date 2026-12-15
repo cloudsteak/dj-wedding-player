@@ -15,8 +15,6 @@
 *.keystore
 output-metadata.json
 specifications/**
-meresek_tempo.txt
-meresek.txt
-t2_eredmeny.txt
+**/**.txt
 .kotlin/errors/errors-*.log
 .kotlin/sessions/kotlin-compiler**
