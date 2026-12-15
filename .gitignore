@@ -18,4 +18,5 @@ specifications/**
 meresek_tempo.txt
 meresek.txt
 t2_eredmeny.txt
-.kotlin/errors/errors-1796982825981.log
+.kotlin/errors/errors-*.log
+.kotlin/sessions/kotlin-compiler**
