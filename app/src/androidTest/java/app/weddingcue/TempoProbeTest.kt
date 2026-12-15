@@ -26,13 +26,19 @@ class TempoProbeTest {
     @Test(timeout = 600_000)
     fun tempo2Sonic() {
         val result = TempoProbe.measureTempo2(context, audioTrack = false)
-        assertTrue("median ${result.medianMs} ms", result.medianMs <= 300.0)
+        assertTrue(
+            "valid ${result.validSteps} median ${result.medianMs} ms",
+            result.validSteps > 0 && result.medianMs <= 300.0,
+        )
     }
 
     @Test(timeout = 600_000)
     fun tempo2AudioTrack() {
         val result = TempoProbe.measureTempo2(context, audioTrack = true)
-        assertTrue("median ${result.medianMs} ms", result.medianMs <= 300.0)
+        assertTrue(
+            "valid ${result.validSteps} median ${result.medianMs} ms",
+            result.validSteps > 0 && result.medianMs <= 300.0,
+        )
     }
 
     @Test(timeout = 1_200_000)

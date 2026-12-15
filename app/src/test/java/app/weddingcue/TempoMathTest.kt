@@ -59,6 +59,27 @@ class TempoMathTest {
     }
 
     @Test
+    fun breakpointFindsTheRateStep() {
+        val breakMs = 200.0
+        val times = ArrayList<Double>()
+        val positions = ArrayList<Double>()
+        var time = -1_000.0
+        while (time <= 3_000.0) {
+            val position = if (time < breakMs) time else breakMs + 1.05 * (time - breakMs)
+            times += time
+            positions += position
+            time += 10.0
+        }
+        val fit = TempoMath.fitRateBreakpoint(times.toDoubleArray(), positions.toDoubleArray(), 1.0, 1.05)
+        assertTrue(fit.valid)
+        assertEquals(breakMs, fit.reactionMs, 1.0)
+        assertEquals(1.0, fit.slopeBefore, 0.01)
+        assertEquals(1.05, fit.slopeAfter, 0.01)
+        val flat = TempoMath.fitRateBreakpoint(times.toDoubleArray(), times.toDoubleArray(), 1.0, 1.05)
+        assertFalse(flat.valid)
+    }
+
+    @Test
     fun lockCorrectsASmallSlipAndSeeksALargeOne() {
         assertTrue(TempoMath.lockMove(2.0, masterTempo = true) is LockMove.Hold)
         val nudge = TempoMath.lockMove(10.0, masterTempo = true)

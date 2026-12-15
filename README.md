@@ -473,6 +473,91 @@ One method, for example the Sonic tempo step:
 
 The quotes are required in PowerShell. The debug app id is `app.weddingcue.debug`, so this does not uninstall a Play release of `app.weddingcue`.
 
+## Running instrumented tests – Windows / PowerShell
+
+### 1. One-time computer setup
+
+This saves the settings for the current Windows user, without administrator rights. Run it in PowerShell from the project root. Replace the JDK example with your actual JDK path.
+
+```powershell
+$sdk = (Get-Content .\local.properties | Where-Object { $_ -like 'sdk.dir=*' }) -replace '^sdk.dir=','' -replace '\\\\','\' -replace '\\:',':'
+if (-not $sdk) { $sdk = "$env:LOCALAPPDATA\Android\Sdk" }
+$pt = Join-Path $sdk 'platform-tools'
+[Environment]::SetEnvironmentVariable('JAVA_HOME', '<JDK path, e.g. C:\Users\<user>\.jdks\jbr-21.x>', 'User')
+[Environment]::SetEnvironmentVariable('ANDROID_HOME', $sdk, 'User')
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+if ($userPath -notlike "*$pt*") { [Environment]::SetEnvironmentVariable('Path', "$userPath;$pt", 'User') }
+```
+
+- Find the JDK path in Android Studio under **Settings → Build Tools → Gradle → Gradle JDK**, or in `%USERPROFILE%\.jdks`.
+- Restart every PowerShell window, Android Studio, and your editor after the setup.
+- Check the setup with `adb devices` and `java -version`.
+
+### 2. Prepare the tablet
+
+Turn on USB debugging and connect the tablet. `adb devices` must list it with the status `device`.
+
+If an emulator is also running, tests would run on both devices and `adb logcat` would report `more than one device`. In each PowerShell window that uses adb, select the tablet:
+
+```powershell
+$env:ANDROID_SERIAL = "<tablet serial number from adb devices>"
+```
+
+For tablet-only tests, stop the emulator before running Gradle.
+
+### 3. Debug build
+
+The debug build is a separate app, `app.weddingcue.debug` (**WeddingCue DEBUG**). It does not change the Play-installed release, `app.weddingcue`.
+
+**Warning:** `connectedDebugAndroidTest` removes the debug app and its data, including loaded songs and analyses, at the end of the run. To inspect the app manually afterwards, install it again:
+
+```powershell
+.\gradlew.bat :app:installDebug
+```
+
+### 4. Collect logs
+
+In a separate PowerShell window, from the project root, run:
+
+```powershell
+adb logcat -c
+adb logcat -s T2 TEMPO2 TEMPO3 TEMPO5 WaveformClock | Out-File -Encoding utf8 meresek.txt
+```
+
+The window will appear to be waiting while collecting logs. Stop it with Ctrl+C; the file is fully written when collection stops. In Windows PowerShell, `>` writes UTF-16, so use `Out-File -Encoding utf8` instead.
+
+### 5. Run the tests
+
+In another PowerShell window, from the project root, run these one at a time. `connectedDebugAndroidTest` does **not** accept `--tests`. Quote the runner argument in PowerShell and separate a method name with `#`.
+
+```powershell
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.EncoderDelayTest"
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2Sonic"
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2AudioTrack"
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo3Vinyl"
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo3MasterTempo"
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo5"
+```
+
+| Test | What it measures | Approximate time | Logcat tag |
+| --- | --- | --- | --- |
+| `EncoderDelayTest` | Encoder delay and grid/player agreement across five formats, within ±2 ms | 2 minutes | `T2` |
+| `tempo2Sonic`, `tempo2AudioTrack` | Tempo-change reaction time | 2 minutes each | `TEMPO2` |
+| `tempo3Vinyl`, `tempo3MasterTempo` | Tempo accuracy in vinyl and Master Tempo modes | 10 minutes each | `TEMPO3` |
+| `tempo5` | Two-deck sync lock phase error | 10 minutes | `TEMPO5` |
+
+### 6. Results
+
+- HTML: `app\build\reports\androidTests\connected\debug\index.html`
+- XML: `app\build\outputs\androidTest-results\connected\`
+- Logcat tags: `T2`, `TEMPO2`, `TEMPO3`, `TEMPO5`, `WaveformClock`.
+
+Each run overwrites the previous report. Save it after each run, using a different destination name each time:
+
+```powershell
+Copy-Item .\app\build\reports\androidTests\connected\debug -Destination .\test-report-EncoderDelayTest -Recurse
+```
+
 ## License / Licenc
 
 Copyright © 2026 CloudMentor (Kiss Tibor, sole proprietor / egyéni vállalkozó). All rights reserved. / Minden jog fenntartva.

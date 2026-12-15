@@ -139,7 +139,123 @@ object TempoMath {
         }
         return LockMove.Nudge(correction)
     }
+
+    /**
+     * Reaction time of a rate step. [timesMs] is wall time relative to applyTempo.
+     * The breakpoint is the 1 ms candidate in [0, horizonMs] whose two fixed-slope
+     * lines (free intercepts) have the smallest squared error.
+     * A step is valid when the same split, fit with free slopes, stays within 1% of each nominal slope.
+     */
+    fun fitRateBreakpoint(
+        timesMs: DoubleArray,
+        positions: DoubleArray,
+        beforeSlope: Double,
+        afterSlope: Double,
+        horizonMs: Int = 3_000,
+    ): RateBreakpoint {
+        val errors = DoubleArray(horizonMs + 1)
+        var bestError = Double.POSITIVE_INFINITY
+        for (candidate in 0..horizonMs) {
+            errors[candidate] = fixedError(timesMs, positions, candidate.toDouble(), beforeSlope, afterSlope)
+            if (errors[candidate] < bestError) bestError = errors[candidate]
+        }
+        if (bestError.isInfinite()) {
+            return RateBreakpoint(Double.NaN, Double.NaN, Double.NaN, false)
+        }
+        // Samples are 10 ms apart, so every breakpoint between two samples shares one fit.
+        // The reported time is the middle of the longest such plateau.
+        var runStart = -1
+        var bestStart = 0
+        var bestEnd = 0
+        for (candidate in 0..horizonMs + 1) {
+            val inside = candidate <= horizonMs && errors[candidate] <= bestError + 1e-4
+            if (inside && runStart < 0) runStart = candidate
+            if (!inside && runStart >= 0) {
+                val end = candidate - 1
+                if (end - runStart > bestEnd - bestStart) {
+                    bestStart = runStart
+                    bestEnd = end
+                }
+                runStart = -1
+            }
+        }
+        val before = ArrayList<Int>()
+        val after = ArrayList<Int>()
+        val tb = (bestStart + bestEnd) / 2.0
+        for (index in timesMs.indices) {
+            if (timesMs[index] < tb) before += index else after += index
+        }
+        val slopeBefore = freeSlope(timesMs, positions, before)
+        val slopeAfter = freeSlope(timesMs, positions, after)
+        val valid = slopeBefore.isFinite() && slopeAfter.isFinite() &&
+            abs(slopeBefore - beforeSlope) <= 0.01 * abs(beforeSlope) &&
+            abs(slopeAfter - afterSlope) <= 0.01 * abs(afterSlope)
+        return RateBreakpoint(tb, slopeBefore, slopeAfter, valid)
+    }
+
+    private fun fixedError(
+        timesMs: DoubleArray,
+        positions: DoubleArray,
+        tb: Double,
+        beforeSlope: Double,
+        afterSlope: Double,
+    ): Double {
+        var beforeCount = 0
+        var afterCount = 0
+        var beforeResidual = 0.0
+        var afterResidual = 0.0
+        for (index in timesMs.indices) {
+            val time = timesMs[index]
+            val residual = positions[index] - (if (time < tb) beforeSlope else afterSlope) * time
+            if (time < tb) {
+                beforeCount++
+                beforeResidual += residual
+            } else {
+                afterCount++
+                afterResidual += residual
+            }
+        }
+        if (beforeCount < 2 || afterCount < 2) return Double.POSITIVE_INFINITY
+        val beforeIntercept = beforeResidual / beforeCount
+        val afterIntercept = afterResidual / afterCount
+        var error = 0.0
+        for (index in timesMs.indices) {
+            val time = timesMs[index]
+            val predicted = if (time < tb) beforeSlope * time + beforeIntercept else afterSlope * time + afterIntercept
+            val delta = positions[index] - predicted
+            error += delta * delta
+        }
+        return error
+    }
+
+    private fun freeSlope(timesMs: DoubleArray, positions: DoubleArray, indexes: List<Int>): Double {
+        val count = indexes.size
+        if (count < 2) return Double.NaN
+        var sumT = 0.0
+        var sumP = 0.0
+        var sumTT = 0.0
+        var sumTP = 0.0
+        for (index in indexes) {
+            val time = timesMs[index]
+            val position = positions[index]
+            sumT += time
+            sumP += position
+            sumTT += time * time
+            sumTP += time * position
+        }
+        val n = count.toDouble()
+        val denom = n * sumTT - sumT * sumT
+        if (denom == 0.0) return Double.NaN
+        return (n * sumTP - sumT * sumP) / denom
+    }
 }
+
+data class RateBreakpoint(
+    val reactionMs: Double,
+    val slopeBefore: Double,
+    val slopeAfter: Double,
+    val valid: Boolean,
+)
 
 sealed interface LockMove {
     data object Hold : LockMove

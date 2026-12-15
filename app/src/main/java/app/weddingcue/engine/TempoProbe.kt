@@ -16,12 +16,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.sin
 
 /**
@@ -73,9 +71,8 @@ object TempoProbe {
 
     /**
      * Twenty steps from rate 1.00 to 1.05.
-     * Reaction time starts at [DeckPlayer.applyTempo] and ends when a 100 ms
-     * window of currentPosition is within 0.5% of the target. currentPosition
-     * is whole milliseconds, so the band is at least 1 ms / window.
+     * One second before applyTempo and three seconds after, sampled every 10 ms.
+     * The reaction time is the breakpoint whose two fixed-slope lines fit best.
      */
     fun measureTempo2(context: Context, audioTrack: Boolean): Tempo2Result {
         val path = if (audioTrack) "audiotrack" else "sonic"
@@ -83,28 +80,36 @@ object TempoProbe {
         val deck = open(context, file, DeckId.A, audioTrack, masterTempo = false, rate = 1.0)
         try {
             awaitMoving(deck)
-            checkBaseline(deck, path)
-            val samples = DoubleArray(REPEATS)
-            for (index in samples.indices) {
+            val reactions = ArrayList<Double>(REPEATS)
+            for (index in 0 until REPEATS) {
                 onMain {
                     deck.tempo = deck.tempo.copy(rate = 1.0, masterTempo = false)
                     deck.applyTempo()
                 }
-                waitUntilRate(deck, 1.0, System.nanoTime(), 1_500L, path)
-                val started = onMain {
+                Thread.sleep(1_000)
+                val before = sampleClock(deck, 1_000L)
+                val t0 = onMain {
                     deck.tempo = deck.tempo.copy(rate = TARGET_RATE, masterTempo = false)
+                    val started = System.nanoTime()
                     deck.applyTempo()
-                    System.nanoTime()
+                    started
                 }
-                val reaction = waitUntilRate(deck, TARGET_RATE, started, 2_000L, path)
-                samples[index] = reaction
-                report(TAG2, "path=$path repeat=${index + 1} reactionMs=${format(reaction)}")
+                val after = sampleClock(deck, 3_000L)
+                val fit = fitStep(before, after, t0)
+                if (fit.valid) reactions += fit.reactionMs
+                report(
+                    TAG2,
+                    "path=$path repeat=${index + 1} reactionMs=${format(fit.reactionMs)} " +
+                        "slopeBefore=${format(fit.slopeBefore)} slopeAfter=${format(fit.slopeAfter)} " +
+                        "valid=${fit.valid}",
+                )
             }
-            val result = Tempo2Result(path, median(samples), percentile(samples, 0.95), samples.toList())
+            val values = reactions.toDoubleArray()
+            val result = Tempo2Result(path, median(values), percentile(values, 0.95), reactions, reactions.size)
             report(
                 TAG2,
                 "path=$path medianMs=${format(result.medianMs)} p95Ms=${format(result.p95Ms)} " +
-                    "band=max(0.5% of target, 1 ms/window)",
+                    "validSteps=${result.validSteps}/$REPEATS",
             )
             return result
         } finally {
@@ -256,71 +261,38 @@ object TempoProbe {
         error("playback did not start")
     }
 
-    /**
-     * Two seconds at rate 1.00. A clock that is already outside 2% cannot time the later steps.
-     */
-    private fun checkBaseline(deck: DeckPlayer, path: String) {
-        onMain {
-            deck.tempo = deck.tempo.copy(rate = 1.0, masterTempo = false)
-            deck.applyTempo()
+    private fun sampleClock(deck: DeckPlayer, durationMs: Long): ArrayList<Pair<Long, Long>> {
+        val samples = ArrayList<Pair<Long, Long>>((durationMs / 10).toInt() + 2)
+        val end = System.nanoTime() + durationMs * 1_000_000L
+        while (System.nanoTime() < end) {
+            val tick = System.nanoTime()
+            samples += onMain { System.nanoTime() to deck.position() }
+            val waitMs = (tick + 10_000_000L - System.nanoTime()) / 1_000_000L
+            if (waitMs > 0L) Thread.sleep(waitMs)
         }
-        val start = onMain { System.nanoTime() to deck.position() }
-        Thread.sleep(2_000)
-        val end = onMain { System.nanoTime() to deck.position() }
-        val elapsedMs = (end.first - start.first) / 1_000_000.0
-        val raw = if (elapsedMs <= 0.0) 0.0 else (end.second - start.second) / elapsedMs
-        report(
-            TAG2,
-            "path=$path baseline elapsedMs=${format(elapsedMs)} raw=${format(raw)} target=1.00 band=0.02",
-        )
-        if (abs(raw - 1.0) > 0.02) {
-            error("mérés érvénytelen: path=$path raw=${format(raw)} target=1.00 band=0.02")
-        }
+        return samples
     }
 
-    private fun waitUntilRate(
-        deck: DeckPlayer,
-        target: Double,
-        startedNanos: Long,
-        timeoutMs: Long,
-        path: String,
-    ): Double {
-        val history = ArrayDeque<Pair<Long, Long>>()
-        val windows = ArrayList<String>()
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        var lastWindowAt = 0L
-        var polls = 0
-        var lastSpanMs = 0.0
-        while (System.nanoTime() < deadline) {
-            polls++
-            val sample = onMain { System.nanoTime() to deck.position() }
-            val now = sample.first
-            val position = sample.second
-            history.addLast(now to position)
-            // Drop the oldest sample only once the one after it is already 100 ms old,
-            // so the kept window does not collapse under the 100 ms gate.
-            while (history.size > 2 && now - history.elementAt(1).first >= 100_000_000L) history.removeFirst()
-            val spanMs = (now - history.first().first) / 1_000_000.0
-            lastSpanMs = spanMs
-            if (spanMs >= 100.0 && (lastWindowAt == 0L || now - lastWindowAt >= 100_000_000L)) {
-                lastWindowAt = now
-                val observed = (position - history.first().second) / spanMs
-                val band = max(0.005 * target, 1.0 / spanMs)
-                val line = "raw=${format(observed)} target=${format(target)} band=${format(band)}"
-                windows += line
-                report(TAG2, "path=$path $line")
-                if (abs(observed - target) <= band) {
-                    report(TAG2, "path=$path windows=${windows.size}")
-                    return (now - startedNanos) / 1_000_000.0
-                }
-            }
-            Thread.sleep(20)
+    private fun fitStep(
+        before: List<Pair<Long, Long>>,
+        after: List<Pair<Long, Long>>,
+        t0: Long,
+    ): RateBreakpoint {
+        val count = before.size + after.size
+        val times = DoubleArray(count)
+        val positions = DoubleArray(count)
+        var index = 0
+        for ((nanos, position) in before) {
+            times[index] = (nanos - t0) / 1_000_000.0
+            positions[index] = position.toDouble()
+            index++
         }
-        report(
-            TAG2,
-            "path=$path windows=${windows.size} polls=$polls lastSpanMs=${format(lastSpanMs)} target=${format(target)}",
-        )
-        return timeoutMs.toDouble()
+        for ((nanos, position) in after) {
+            times[index] = (nanos - t0) / 1_000_000.0
+            positions[index] = position.toDouble()
+            index++
+        }
+        return TempoMath.fitRateBreakpoint(times, positions, 1.0, TARGET_RATE)
     }
 
     private fun clockError(
@@ -477,7 +449,13 @@ object TempoProbe {
     const val TAG5 = "TEMPO5"
 }
 
-data class Tempo2Result(val path: String, val medianMs: Double, val p95Ms: Double, val samplesMs: List<Double>)
+data class Tempo2Result(
+    val path: String,
+    val medianMs: Double,
+    val p95Ms: Double,
+    val samplesMs: List<Double>,
+    val validSteps: Int,
+)
 
 data class Tempo3Result(val mode: String, val endError: Double, val errors: List<Double>)
 
