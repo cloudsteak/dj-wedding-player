@@ -1525,13 +1525,29 @@ class AudioEngine(
             if (settled || token != deck.phaseToken) return
             settled = true
             if (!other.player.isPlaying || deck.bpm == null || other.bpm == null) return
-            val slip = phaseSlip(deck, other)
-            if (near) seekLatencyMs = (lead + slip).coerceIn(0L, 180L)
-            if (kotlin.math.abs(slip) > 8L && attempt < 3) {
-                seekInPhase(deck, other, attempt + 1)
-            } else {
-                publish()
+            deck.rateSampleAt = android.os.SystemClock.elapsedRealtime()
+            deck.rateSamplePos = deck.position()
+            fun residual(tries: Int) {
+                if (token != deck.phaseToken) return
+                val moving = tries > 0 && rateHeard(deck)
+                if (!moving && tries < 6) {
+                    handler.postDelayed({ residual(tries + 1) }, 100L)
+                    return
+                }
+                val slip = phaseSlip(deck, other)
+                android.util.Log.i(
+                    "TEMPO5",
+                    "seek attempt=${attempt + 1} near=$near slipMs=$slip target=$target " +
+                        "pos=${deck.position()} other=${other.position()}",
+                )
+                if (near) seekLatencyMs = (lead + slip).coerceIn(0L, 180L)
+                if (kotlin.math.abs(slip) > 8L && attempt < 3) {
+                    seekInPhase(deck, other, attempt + 1)
+                } else {
+                    publish()
+                }
             }
+            residual(0)
         }
         deck.seekTo(target) {
             if (token != deck.phaseToken) return@seekTo

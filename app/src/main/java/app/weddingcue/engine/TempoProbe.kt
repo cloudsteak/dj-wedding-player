@@ -210,6 +210,7 @@ object TempoProbe {
                             "followerSpeed=${format(sample.followerSpeed.toDouble())} " +
                             "followerRate=${format(sample.followerRate)} " +
                             "followerDPos=${format(followerDPos)} leaderDPos=${format(leaderDPos)} " +
+                            "leaderPos=${sample.leaderPos} followerPos=${sample.followerPos} " +
                             "locked=${sample.syncLocked} nudging=${sample.nudging}",
                     )
                 }
