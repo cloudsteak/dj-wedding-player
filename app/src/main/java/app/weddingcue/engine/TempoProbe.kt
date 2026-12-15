@@ -37,9 +37,11 @@ object TempoProbe {
     enum class Job(val label: String) {
         TEMPO2_SONIC("TEMPO2 sonic"),
         TEMPO2_AUDIO_TRACK("TEMPO2 audiotrack"),
-        TEMPO3_VINYL("TEMPO3 vinyl"),
-        TEMPO3_MASTER("TEMPO3 mt"),
-        TEMPO5("TEMPO5"),
+        TEMPO3_VINYL("TEMPO3 vinyl sonic"),
+        TEMPO3_MASTER("TEMPO3 mt sonic"),
+        TEMPO3_VINYL_AUDIO_TRACK("TEMPO3 vinyl audiotrack"),
+        TEMPO3_MASTER_AUDIO_TRACK("TEMPO3 mt audiotrack"),
+        TEMPO5("TEMPO5 audiotrack"),
     }
 
     fun launch(context: Context, job: Job) {
@@ -52,8 +54,10 @@ object TempoProbe {
                 when (job) {
                     Job.TEMPO2_SONIC -> measureTempo2(appContext, audioTrack = false)
                     Job.TEMPO2_AUDIO_TRACK -> measureTempo2(appContext, audioTrack = true)
-                    Job.TEMPO3_VINYL -> measureTempo3(appContext, masterTempo = false)
-                    Job.TEMPO3_MASTER -> measureTempo3(appContext, masterTempo = true)
+                    Job.TEMPO3_VINYL -> measureTempo3(appContext, masterTempo = false, audioTrack = false)
+                    Job.TEMPO3_MASTER -> measureTempo3(appContext, masterTempo = true, audioTrack = false)
+                    Job.TEMPO3_VINYL_AUDIO_TRACK -> measureTempo3(appContext, masterTempo = false, audioTrack = true)
+                    Job.TEMPO3_MASTER_AUDIO_TRACK -> measureTempo3(appContext, masterTempo = true, audioTrack = true)
                     Job.TEMPO5 -> measureTempo5(appContext)
                 }
                 status.value = "done ${job.label}"
@@ -122,11 +126,18 @@ object TempoProbe {
      * Ten minutes at rate 128/124. The logged error is
      * (currentPosition - start) / (elapsed nanoTime in ms * rate) - 1.
      */
-    fun measureTempo3(context: Context, masterTempo: Boolean, minutes: Int = 10): Tempo3Result {
+    fun measureTempo3(
+        context: Context,
+        masterTempo: Boolean,
+        audioTrack: Boolean = false,
+        minutes: Int = 10,
+    ): Tempo3Result {
         val mode = if (masterTempo) "mt" else "vinyl"
+        val path = if (audioTrack) "audiotrack" else "sonic"
         val rate = 128.0 / 124.0
-        val file = toneFile(context, "tempo3-$mode.wav", minutes * 60_000L + 20_000L)
-        val deck = open(context, file, DeckId.A, audioTrack = false, masterTempo = masterTempo, rate = rate)
+        report(TAG3, "path=$path mode=$mode minutes=$minutes start")
+        val file = toneFile(context, "tempo3-$path-$mode.wav", minutes * 60_000L + 20_000L)
+        val deck = open(context, file, DeckId.A, audioTrack = audioTrack, masterTempo = masterTempo, rate = rate)
         try {
             awaitMoving(deck)
             val start = onMain { System.nanoTime() to deck.position().toDouble() }
@@ -138,10 +149,10 @@ object TempoProbe {
                 val sample = onMain { System.nanoTime() to deck.position().toDouble() }
                 val error = clockError(sample.second, startPos, startNanos, rate, sample.first)
                 errors += error
-                report(TAG3, "path=sonic mode=$mode minute=$minute error=${format(error)}")
+                report(TAG3, "path=$path mode=$mode minute=$minute error=${format(error)}")
             }
             val result = Tempo3Result(mode, errors.last(), errors)
-            report(TAG3, "path=sonic mode=$mode endError=${format(result.endError)} minutes=$minutes")
+            report(TAG3, "path=$path mode=$mode endError=${format(result.endError)} minutes=$minutes")
             return result
         } finally {
             release(deck)
@@ -154,13 +165,14 @@ object TempoProbe {
      * Phase error is logged every second. Loopback recording is not part of this run.
      */
     fun measureTempo5(context: Context, minutes: Int = 10): Tempo5Result {
+        report(TAG5, "path=audiotrack start")
         val file = toneFile(context, "tempo5.wav", minutes * 60_000L + 30_000L)
-        val leader = open(context, file, DeckId.A, audioTrack = false, masterTempo = false, rate = 1.0)
+        val leader = open(context, file, DeckId.A, audioTrack = true, masterTempo = false, rate = 1.0)
         val follower = open(
             context,
             file,
             DeckId.B,
-            audioTrack = false,
+            audioTrack = true,
             masterTempo = false,
             rate = TempoMath.matchRate(120.0, 1.0, 126.0),
         )
@@ -213,7 +225,7 @@ object TempoProbe {
             )
             report(
                 TAG5,
-                "medianMs=${format(result.medianMs)} maxAbsMs=${format(result.maxAbsMs)} " +
+                "path=audiotrack medianMs=${format(result.medianMs)} maxAbsMs=${format(result.maxAbsMs)} " +
                     "trendMsPerMin=${format(result.trendMsPerMin)} scoredFromSec=2",
             )
             return result

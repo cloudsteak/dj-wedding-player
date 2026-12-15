@@ -359,7 +359,6 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                             SwitchRow(stringResource(R.string.tempo_reset_on_load), settings.resetTempoOnLoad, graph.settings::setResetTempoOnLoad)
                             SwitchRow(stringResource(R.string.tempo_invert_fader), settings.invertTempoFader, graph.settings::setInvertTempoFader)
                             SwitchRow(stringResource(R.string.tempo_glide), settings.glideTempoAfterMix, graph.settings::setGlideTempoAfterMix)
-                            SwitchRow(stringResource(R.string.tempo_audio_track), settings.audioTrackTempo, graph.settings::setAudioTrackTempo)
                         }
                         val exportScope = rememberCoroutineScope()
                         val debuggable = (androidx.compose.ui.platform.LocalContext.current.applicationInfo.flags and
@@ -374,6 +373,10 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                             val measureStatus = app.weddingcue.engine.TempoProbe.status.collectAsState()
                             SettingCard(stringResource(R.string.tempo_measure)) {
                                 Text(measureStatus.value)
+                                SwitchRow(
+                                    stringResource(R.string.tempo_sonic),
+                                    !settings.audioTrackTempo,
+                                ) { sonic -> graph.settings.setAudioTrackTempo(!sonic) }
                                 Button(onClick = {
                                     app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO2_SONIC)
                                 }) { Text(stringResource(R.string.tempo2_sonic)) }
@@ -386,6 +389,18 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                                 Button(onClick = {
                                     app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO3_MASTER)
                                 }) { Text(stringResource(R.string.tempo3_mt)) }
+                                Button(onClick = {
+                                    app.weddingcue.engine.TempoProbe.launch(
+                                        measureContext,
+                                        app.weddingcue.engine.TempoProbe.Job.TEMPO3_VINYL_AUDIO_TRACK,
+                                    )
+                                }) { Text(stringResource(R.string.tempo3_vinyl_track)) }
+                                Button(onClick = {
+                                    app.weddingcue.engine.TempoProbe.launch(
+                                        measureContext,
+                                        app.weddingcue.engine.TempoProbe.Job.TEMPO3_MASTER_AUDIO_TRACK,
+                                    )
+                                }) { Text(stringResource(R.string.tempo3_mt_track)) }
                                 Button(onClick = {
                                     app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO5)
                                 }) { Text(stringResource(R.string.tempo5_lock)) }

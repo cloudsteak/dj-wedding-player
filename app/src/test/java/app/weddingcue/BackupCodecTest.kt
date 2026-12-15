@@ -14,8 +14,11 @@ import app.weddingcue.model.CrossfaderCurve
 import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupCodecTest {
@@ -113,4 +116,30 @@ class BackupCodecTest {
         assertEquals("queue.wav", restored.queue.single().fileName)
         assertEquals("file://queue.wav", restored.queue.single().playUri)
     }
+
+    @Test
+    fun oldBackupWithoutAnExplicitTempoChoiceUsesAudioTrack() {
+        val encoded = JSONObject(BackupCodec.encode(minimalBackup()))
+        val settings = encoded.getJSONObject("settings")
+        settings.remove("audioTrackTempoChosen")
+        settings.put("audioTrackTempo", false)
+        val restored = BackupCodec.decode(encoded.toString()).settings
+        assertTrue(restored.audioTrackTempo)
+        assertFalse(restored.audioTrackTempoChosen)
+
+        settings.put("audioTrackTempoChosen", true)
+        settings.put("audioTrackTempo", false)
+        val chosen = BackupCodec.decode(encoded.toString()).settings
+        assertFalse(chosen.audioTrackTempo)
+        assertTrue(chosen.audioTrackTempoChosen)
+    }
+
+    private fun minimalBackup() = BackupDocument(
+        settings = PersistedSettings.factory(),
+        folders = emptyList(),
+        cues = emptyList(),
+        analysis = emptyList(),
+        playlists = emptyList(),
+        queue = emptyList(),
+    )
 }

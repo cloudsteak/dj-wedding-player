@@ -534,17 +534,18 @@ In another PowerShell window, from the project root, run these one at a time. `c
 .\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.EncoderDelayTest"
 .\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2Sonic"
 .\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2AudioTrack"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo3Vinyl"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo3MasterTempo"
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo3VinylAudioTrack"
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo3MasterTempoAudioTrack"
 .\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo5"
 ```
 
 | Test | What it measures | Approximate time | Logcat tag |
 | --- | --- | --- | --- |
 | `EncoderDelayTest` | Encoder delay and grid/player agreement across five formats, within ±2 ms | 2 minutes | `T2` |
-| `tempo2Sonic`, `tempo2AudioTrack` | Tempo-change reaction time | 2 minutes each | `TEMPO2` |
-| `tempo3Vinyl`, `tempo3MasterTempo` | Tempo accuracy in vinyl and Master Tempo modes | 10 minutes each | `TEMPO3` |
-| `tempo5` | Two-deck sync lock phase error | 10 minutes | `TEMPO5` |
+| `tempo2Sonic` | Sonic reaction time. It logs the result and does not fail the 300 ms bar | 2 minutes | `TEMPO2` |
+| `tempo2AudioTrack` | AudioTrack reaction time. Median must be ≤ 300 ms | 2 minutes | `TEMPO2` |
+| `tempo3VinylAudioTrack`, `tempo3MasterTempoAudioTrack` | Tempo accuracy on the AudioTrack path, vinyl and Master Tempo | 10 minutes each | `TEMPO3` |
+| `tempo5` | Two-deck sync lock on the AudioTrack path | 10 minutes | `TEMPO5` |
 
 ### 6. Results
 

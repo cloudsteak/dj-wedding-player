@@ -237,7 +237,7 @@
     <string name="waveform_bands">3 sáv</string>
     <string name="tempo_reset_on_load">Tempó nullázása betöltéskor</string>
     <string name="tempo_invert_fader">A tempófader iránya fordított</string>
-    <string name="tempo_audio_track">Tempó az AudioTrack úton (újraindítás után)</string>
+    <string name="tempo_sonic">Sonic tempóút (újraindítás után)</string>
     <string name="tempo_glide">Tempó visszaúsztatása mix után</string>
     <string name="tempo_mt">MT</string>
     <string name="tempo_vinyl">Vinyl</string>
@@ -247,9 +247,11 @@
     <string name="tempo_measure">Tempómérés</string>
     <string name="tempo2_sonic">T-TEMPO-2 Sonic</string>
     <string name="tempo2_track">T-TEMPO-2 AudioTrack</string>
-    <string name="tempo3_vinyl">T-TEMPO-3 vinyl, 10 perc</string>
-    <string name="tempo3_mt">T-TEMPO-3 Master Tempo, 10 perc</string>
-    <string name="tempo5_lock">T-TEMPO-5 sync lock, 10 perc</string>
+    <string name="tempo3_vinyl">T-TEMPO-3 vinyl, Sonic, 10 perc</string>
+    <string name="tempo3_mt">T-TEMPO-3 Master Tempo, Sonic, 10 perc</string>
+    <string name="tempo3_vinyl_track">T-TEMPO-3 vinyl, AudioTrack, 10 perc</string>
+    <string name="tempo3_mt_track">T-TEMPO-3 Master Tempo, AudioTrack, 10 perc</string>
+    <string name="tempo5_lock">T-TEMPO-5 sync lock, AudioTrack, 10 perc</string>
     <string name="export_grids_done">A CSV a fájlok közé került.</string>
     <string name="permission_needed">Az engedély kell a folytatáshoz.</string>
     <string name="drive_root">Saját Drive</string>

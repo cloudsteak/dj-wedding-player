@@ -159,6 +159,7 @@ object BackupCodec {
             .put("masterTempoB", settings.masterTempoB)
             .put("invertTempoFader", settings.invertTempoFader)
             .put("audioTrackTempo", settings.audioTrackTempo)
+            .put("audioTrackTempoChosen", settings.audioTrackTempoChosen)
             .put("glideTempoAfterMix", settings.glideTempoAfterMix)
             .put(
                 "mixer",
@@ -222,7 +223,12 @@ object BackupCodec {
             masterTempoA = json.optBoolean("masterTempoA", true),
             masterTempoB = json.optBoolean("masterTempoB", true),
             invertTempoFader = json.optBoolean("invertTempoFader", true),
-            audioTrackTempo = json.optBoolean("audioTrackTempo", false),
+            audioTrackTempo = if (json.has("audioTrackTempoChosen") && json.optBoolean("audioTrackTempoChosen")) {
+                json.optBoolean("audioTrackTempo", true)
+            } else {
+                true
+            },
+            audioTrackTempoChosen = json.has("audioTrackTempoChosen") && json.optBoolean("audioTrackTempoChosen"),
             glideTempoAfterMix = json.optBoolean("glideTempoAfterMix", false),
             mixer = MixerState(
                 gainAutoA = mixer.optBoolean("gainAutoA", true),

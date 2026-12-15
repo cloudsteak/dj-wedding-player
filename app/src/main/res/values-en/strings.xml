@@ -237,7 +237,7 @@
     <string name="waveform_bands">3-band</string>
     <string name="tempo_reset_on_load">Reset tempo when a track loads</string>
     <string name="tempo_invert_fader">Invert the tempo fader</string>
-    <string name="tempo_audio_track">Tempo via AudioTrack (after restart)</string>
+    <string name="tempo_sonic">Sonic tempo path (after restart)</string>
     <string name="tempo_glide">Glide tempo back after a mix</string>
     <string name="tempo_mt">MT</string>
     <string name="tempo_vinyl">Vinyl</string>
@@ -247,9 +247,11 @@
     <string name="tempo_measure">Tempo measurement</string>
     <string name="tempo2_sonic">T-TEMPO-2 Sonic</string>
     <string name="tempo2_track">T-TEMPO-2 AudioTrack</string>
-    <string name="tempo3_vinyl">T-TEMPO-3 vinyl, 10 min</string>
-    <string name="tempo3_mt">T-TEMPO-3 Master Tempo, 10 min</string>
-    <string name="tempo5_lock">T-TEMPO-5 sync lock, 10 min</string>
+    <string name="tempo3_vinyl">T-TEMPO-3 vinyl, Sonic, 10 min</string>
+    <string name="tempo3_mt">T-TEMPO-3 Master Tempo, Sonic, 10 min</string>
+    <string name="tempo3_vinyl_track">T-TEMPO-3 vinyl, AudioTrack, 10 min</string>
+    <string name="tempo3_mt_track">T-TEMPO-3 Master Tempo, AudioTrack, 10 min</string>
+    <string name="tempo5_lock">T-TEMPO-5 sync lock, AudioTrack, 10 min</string>
     <string name="export_grids_done">The CSV is in the app files.</string>
     <string name="permission_needed">Permission is needed to continue.</string>
     <string name="drive_root">My Drive</string>

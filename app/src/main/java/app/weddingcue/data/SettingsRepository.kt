@@ -49,7 +49,8 @@ data class PersistedSettings(
     val masterTempoA: Boolean = true,
     val masterTempoB: Boolean = true,
     val invertTempoFader: Boolean = true,
-    val audioTrackTempo: Boolean = false,
+    val audioTrackTempo: Boolean = true,
+    val audioTrackTempoChosen: Boolean = false,
     val glideTempoAfterMix: Boolean = false,
 ) {
     companion object {
@@ -86,7 +87,8 @@ data class PersistedSettings(
             masterTempoA = true,
             masterTempoB = true,
             invertTempoFader = true,
-            audioTrackTempo = false,
+            audioTrackTempo = true,
+            audioTrackTempoChosen = false,
             glideTempoAfterMix = false,
         )
     }
@@ -308,6 +310,7 @@ class SettingsRepository(context: Context) {
             .putFloat(KEY_CH_B, mixer.channelB)
             .putFloat(KEY_CROSS, mixer.crossfader)
             .putFloat(KEY_MASTER, mixer.master)
+            .putBoolean(KEY_AUDIO_TRACK_TEMPO, saved.audioTrackTempo)
             .apply()
         applyLanguage(saved.language)
         emit()
@@ -393,7 +396,12 @@ class SettingsRepository(context: Context) {
             masterTempoA = prefs.getBoolean(KEY_MASTER_A, true),
             masterTempoB = prefs.getBoolean(KEY_MASTER_B, true),
             invertTempoFader = prefs.getBoolean(KEY_INVERT_FADER, true),
-            audioTrackTempo = prefs.getBoolean(KEY_AUDIO_TRACK_TEMPO, false),
+            audioTrackTempo = if (prefs.contains(KEY_AUDIO_TRACK_TEMPO)) {
+                prefs.getBoolean(KEY_AUDIO_TRACK_TEMPO, true)
+            } else {
+                true
+            },
+            audioTrackTempoChosen = prefs.contains(KEY_AUDIO_TRACK_TEMPO),
             glideTempoAfterMix = prefs.getBoolean(KEY_GLIDE_TEMPO, false),
         )
     }

@@ -31,7 +31,7 @@ internal class DeckPlayer(
     private val handler: Handler,
     private val onEnded: () -> Unit,
     private val onError: () -> Unit,
-    audioTrackTempo: Boolean = false,
+    audioTrackTempo: Boolean = true,
 ) {
     var onSession: ((Int) -> Unit)? = null
     var onPlayingChanged: (() -> Unit)? = null
