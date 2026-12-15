@@ -197,6 +197,11 @@ object TempoProbe {
             }
             awaitMoving(leader)
             awaitMoving(follower)
+            onMain {
+                leader.applyTempo()
+                follower.applyTempo()
+            }
+            report(TAG5, "path=audiotrack speeds=${speeds(leader, follower)}")
             var seekLatencyMs = 50L
             seekLatencyMs = seekLocked(follower, leader, seekLatencyMs)
             val started = System.nanoTime()
@@ -317,14 +322,16 @@ object TempoProbe {
 
     /**
      * Seek to the leader's phase, including the time the seek itself takes.
-     * The leader keeps playing during the jump, so the target is where the leader will be.
+     * A jump of a few milliseconds is left to the nudge. A larger jump waits until
+     * the playhead actually moves, because currentPosition stays put for a while after seekTo.
      */
     private fun seekLocked(follower: DeckPlayer, leader: DeckPlayer, latencyMs: Long, attempt: Int = 0): Long {
         val rate = onMain { leader.tempo.rate }
         val lead = (latencyMs * rate).toLong()
+        val before = onMain { follower.position() }
         val target = onMain {
             SyncMath.alignedPositionMs(
-                thisPositionMs = follower.position(),
+                thisPositionMs = before,
                 thisFirstBeatMs = follower.firstBeatMs ?: 0L,
                 thisBpm = follower.bpm ?: 126f,
                 otherPositionMs = leader.position() + lead,
@@ -333,11 +340,18 @@ object TempoProbe {
                 thisDurationMs = follower.duration(),
             )
         }
+        val jump = target - before
+        if (kotlin.math.abs(jump) <= 40L) {
+            report(TAG5, "action=seek skip jumpMs=$jump attempt=${attempt + 1}")
+            return latencyMs
+        }
         onMain { follower.seekTo(target) }
         val deadline = SystemClock.elapsedRealtime() + 400L
         while (SystemClock.elapsedRealtime() < deadline) {
-            val near = onMain { kotlin.math.abs(follower.position() - target) <= 35L }
-            if (near) break
+            val pos = onMain { follower.position() }
+            val moved = kotlin.math.abs(pos - before) > 8L
+            val near = kotlin.math.abs(pos - target) <= 35L
+            if (moved && near) break
             Thread.sleep(8)
         }
         val mediaSlip = onMain {
@@ -354,12 +368,21 @@ object TempoProbe {
         val updated = (lead + mediaSlip).coerceIn(0L, 180L)
         report(
             TAG5,
-            "action=seek attempt=${attempt + 1} leadMs=$lead mediaSlipMs=$mediaSlip latencyMs=$updated",
+            "action=seek attempt=${attempt + 1} jumpMs=$jump leadMs=$lead mediaSlipMs=$mediaSlip latencyMs=$updated",
         )
-        if (kotlin.math.abs(mediaSlip) > 8L && attempt < 3) {
+        if (kotlin.math.abs(mediaSlip) > 40L && attempt < 2) {
             return seekLocked(follower, leader, updated, attempt + 1)
         }
         return updated
+    }
+
+    private fun speeds(leader: DeckPlayer, follower: DeckPlayer): String {
+        val start = onMain { leader.position() to follower.position() }
+        Thread.sleep(1_000)
+        val end = onMain { leader.position() to follower.position() }
+        val leaderSpeed = (end.first - start.first) / 1_000.0
+        val followerSpeed = (end.second - start.second) / 1_000.0
+        return "leader=${format(leaderSpeed)} follower=${format(followerSpeed)} targetFollower=${format(onMain { follower.tempo.rate })}"
     }
 
     private fun clockRun(deck: DeckPlayer, rate: Double, minutes: Int): DoubleArray {
