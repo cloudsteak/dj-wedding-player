@@ -196,17 +196,22 @@ object TempoProbe {
                 if (second != lastLoggedSecond) {
                     lastLoggedSecond = second
                     val now = System.nanoTime()
+                    val first = onMain { engine.syncProbeSample() }
+                    Thread.sleep(40)
+                    val middle = onMain { engine.syncProbeSample() }
+                    Thread.sleep(40)
                     val sample = onMain { engine.syncProbeSample() }
+                    val slip = TempoMath.median3(first.heardSlip, middle.heardSlip, sample.heardSlip)
                     val elapsed = (now - previousAt) / 1_000_000.0
                     val leaderDPos = if (elapsed > 0.0) (sample.leaderPos - previous.leaderPos) / elapsed else 0.0
                     val followerDPos = if (elapsed > 0.0) (sample.followerPos - previous.followerPos) / elapsed else 0.0
                     previous = sample
                     previousAt = now
                     val minute = elapsedMs(started) / 60_000.0
-                    samples += minute to sample.heardSlip
+                    samples += minute to slip
                     report(
                         TAG5,
-                        "tSec=$second slipMs=${format(sample.heardSlip)} " +
+                        "tSec=$second slipMs=${format(slip)} rawMs=${format(middle.heardSlip)} " +
                             "followerSpeed=${format(sample.followerSpeed.toDouble())} " +
                             "followerRate=${format(sample.followerRate)} " +
                             "followerDPos=${format(followerDPos)} leaderDPos=${format(leaderDPos)} " +
@@ -229,7 +234,7 @@ object TempoProbe {
             report(
                 TAG5,
                 "path=engine medianMs=${format(result.medianMs)} maxAbsMs=${format(result.maxAbsMs)} " +
-                    "trendMsPerMin=${format(result.trendMsPerMin)} lockInSec=${format(result.lockInSec)}",
+                    "trendMsPerMin=${format(result.trendMsPerMin)} lockInSec=${format(result.lockInSec)} samples=3",
             )
             return result
         } finally {
