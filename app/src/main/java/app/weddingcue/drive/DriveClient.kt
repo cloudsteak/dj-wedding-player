@@ -5,9 +5,11 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import app.weddingcue.BuildConfig
 import app.weddingcue.R
 import app.weddingcue.data.LibraryRepository
+import app.weddingcue.data.SettingsRepository
 import app.weddingcue.security.BoundedRead
 import app.weddingcue.security.DriveSecurity
 import com.google.android.gms.auth.GoogleAuthUtil
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -39,6 +42,15 @@ data class DriveEntry(
 
 data class DownloadState(val progress: Float, val error: String?)
 
+data class DownloadJob(
+    val id: String,
+    val name: String,
+    val sizeBytes: Long,
+    val progress: Float,
+    val error: String?,
+    val active: Boolean,
+)
+
 data class DriveUi(
     val email: String?,
     val online: Boolean,
@@ -47,21 +59,102 @@ data class DriveUi(
     val canGoUp: Boolean,
     val entries: List<DriveEntry>,
     val downloads: Map<String, DownloadState>,
+    val jobs: List<DownloadJob>,
     val error: String?,
     val authIntent: Intent?,
+    val pendingDownloads: Int,
 )
 
 class DriveClient(
     private val context: Context,
     private val library: LibraryRepository,
+    private val settings: SettingsRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val stack = ArrayDeque<Pair<String, String>>()
     private var raw = emptyList<DriveEntry>()
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val downloads = HashMap<String, DownloadState>()
-    private val flow = MutableStateFlow(DriveUi(null, true, false, "", false, emptyList(), emptyMap(), null, null))
+    private val catalog = HashMap<String, DriveEntry>()
+    private val downloadQueue = ArrayDeque<DriveEntry>()
+    private var activeDownloadId: String? = null
+    private var activeEntry: DriveEntry? = null
+    @Volatile private var pausedOutsideApp = false
+    @Volatile private var activeConnection: HttpURLConnection? = null
+    private val flow = MutableStateFlow(
+        DriveUi(null, true, false, "", false, emptyList(), emptyMap(), emptyList(), null, null, 0),
+    )
     val state: StateFlow<DriveUi> = flow
     var onLibraryChanged: (() -> Unit)? = null
+
+    init {
+        scope.launch {
+            settings.state.collect {
+                if (it.runInBackground) ensureDownloadService()
+            }
+        }
+    }
+
+    fun restoreDownloads() {
+        scope.launch {
+            val pending = loadPersistedQueue()
+            if (pending.isEmpty()) return@launch
+            for (entry in pending) {
+                catalog[entry.id] = entry
+                if (entry.id == activeDownloadId || downloadQueue.any { it.id == entry.id }) continue
+                val track = library.track(LibraryRepository.driveId(entry.id))
+                if (track?.downloaded == true && library.uriExists(track.playUri.orEmpty())) {
+                    catalog.remove(entry.id)
+                    downloads.remove(entry.id)
+                    continue
+                }
+                val partial = partialBytes(entry)
+                if (partial > 0L && entry.sizeBytes > 0L) {
+                    downloads[entry.id] = DownloadState(
+                        (partial.toFloat() / entry.sizeBytes.toFloat()).coerceIn(0f, 1f),
+                        null,
+                    )
+                } else {
+                    downloads.remove(entry.id)
+                }
+                downloadQueue.addLast(entry)
+            }
+            persistQueue()
+            publish(downloads = downloads.toMap())
+            ensureDownloadService()
+            if (GoogleSignIn.getLastSignedInAccount(context) != null) pumpDownloads()
+        }
+    }
+
+    fun onServiceStart() {
+        if (downloadQueue.isEmpty() && activeDownloadId == null && loadPersistedQueue().isNotEmpty()) {
+            restoreDownloads()
+        } else {
+            ensureDownloadService()
+            pumpDownloads()
+        }
+    }
+
+    fun retryDownload(id: String) {
+        val entry = catalog[id] ?: return
+        downloads.remove(id)
+        if (id == activeDownloadId || downloadQueue.any { it.id == id }) {
+            publish(downloads = downloads.toMap())
+            return
+        }
+        download(entry)
+    }
+
+    fun pauseOutsideApp() {
+        pausedOutsideApp = true
+        activeConnection?.disconnect()
+    }
+
+    fun resumeOutsideApp() {
+        if (!pausedOutsideApp) return
+        pausedOutsideApp = false
+        pumpDownloads()
+    }
 
     fun refreshAccount() {
         val email = GoogleSignIn.getLastSignedInAccount(context)?.email
@@ -130,6 +223,24 @@ class DriveClient(
         browse(reset = false)
     }
 
+    fun currentFolder(): Pair<String, String> {
+        if (stack.isEmpty()) return "root" to context.getString(R.string.drive_root)
+        return stack.last()
+    }
+
+    fun reveal(folderId: String, folderName: String) {
+        if (DriveSecurity.fileId(folderId) == null) return
+        if (stack.lastOrNull()?.first == folderId) {
+            browse(reset = false)
+            return
+        }
+        val rootName = context.getString(R.string.drive_root)
+        stack.clear()
+        stack.addLast("root" to rootName)
+        if (folderId != "root") stack.addLast(folderId to folderName.ifBlank { folderId })
+        browse(reset = false)
+    }
+
     fun up() {
         if (stack.size > 1) stack.removeLast()
         browse(reset = false)
@@ -141,67 +252,177 @@ class DriveClient(
     }
 
     fun download(entry: DriveEntry) {
-        val running = downloads[entry.id]?.progress
-        if (!entry.folder && running != null && running in 0f..0.99f) return
+        if (entry.folder) return
+        catalog[entry.id] = entry
+        if (entry.id == activeDownloadId || downloadQueue.any { it.id == entry.id }) return
         if (!online()) {
             downloads[entry.id] = DownloadState(0f, context.getString(R.string.drive_need_network))
+            persistQueue()
             publish(downloads = downloads.toMap())
             return
         }
-        if (entry.sizeBytes > 0 && entry.sizeBytes + 32L * 1024 * 1024 > library.freeBytes()) {
-            downloads[entry.id] = DownloadState(0f, context.getString(R.string.no_space))
-            publish(downloads = downloads.toMap())
-            return
-        }
-        downloads[entry.id] = DownloadState(0f, null)
+        downloads.remove(entry.id)
+        downloadQueue.addLast(entry)
+        persistQueue()
         publish(downloads = downloads.toMap())
+        ensureDownloadService()
+        pumpDownloads()
+    }
+
+    private fun pumpDownloads() {
+        if (activeDownloadId != null) return
+        if (pausedOutsideApp) return
+        val entry = downloadQueue.removeFirstOrNull() ?: return
+        catalog[entry.id] = entry
+        if (!online()) {
+            downloads[entry.id] = DownloadState(0f, context.getString(R.string.drive_need_network))
+            if (downloadQueue.none { it.id == entry.id }) downloadQueue.addFirst(entry)
+            persistQueue()
+            publish(downloads = downloads.toMap(), online = false)
+            return
+        }
+        if (GoogleSignIn.getLastSignedInAccount(context) == null) {
+            downloads[entry.id] = DownloadState(0f, context.getString(R.string.drive_connect))
+            if (downloadQueue.none { it.id == entry.id }) downloadQueue.addFirst(entry)
+            persistQueue()
+            publish(downloads = downloads.toMap())
+            return
+        }
+        val already = partialBytes(entry)
+        val remaining = if (entry.sizeBytes > 0) (entry.sizeBytes - already).coerceAtLeast(0L) else entry.sizeBytes
+        if (remaining > 0 && remaining + 32L * 1024 * 1024 > library.freeBytes()) {
+            downloads[entry.id] = DownloadState(0f, context.getString(R.string.no_space))
+            persistQueue()
+            publish(downloads = downloads.toMap())
+            return
+        }
+        activeDownloadId = entry.id
+        activeEntry = entry
+        val startProgress = if (entry.sizeBytes > 0 && already > 0) {
+            (already.toFloat() / entry.sizeBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        downloads[entry.id] = DownloadState(startProgress, null)
+        persistQueue()
+        publish(downloads = downloads.toMap())
+        ensureDownloadService()
         scope.launch {
             val result = runCatching { save(entry) }
             result.onSuccess {
                 downloads.remove(entry.id)
+                catalog.remove(entry.id)
                 raw = raw.map { if (it.id == entry.id) it.copy(downloaded = true) else it }
                 publish(entries = raw, downloads = downloads.toMap())
                 onLibraryChanged?.invoke()
             }.onFailure { error ->
-                val message = if (error is UserRecoverableAuthException) {
-                    publish(authIntent = error.intent)
-                    context.getString(R.string.retry)
-                } else if (!online()) {
-                    context.getString(R.string.drive_need_network)
+                if (pausedOutsideApp || error.message == "paused") {
+                    val partial = partialBytes(entry)
+                    if (partial > 0L && entry.sizeBytes > 0L) {
+                        downloads[entry.id] = DownloadState(
+                            (partial.toFloat() / entry.sizeBytes.toFloat()).coerceIn(0f, 1f),
+                            null,
+                        )
+                    } else {
+                        downloads.remove(entry.id)
+                    }
+                    if (downloadQueue.none { it.id == entry.id }) downloadQueue.addFirst(entry)
+                    publish(downloads = downloads.toMap())
                 } else {
-                    context.getString(R.string.unreadable)
+                    val message = if (error is UserRecoverableAuthException) {
+                        publish(authIntent = error.intent)
+                        context.getString(R.string.retry)
+                    } else if (!online()) {
+                        context.getString(R.string.drive_need_network)
+                    } else {
+                        context.getString(R.string.unreadable)
+                    }
+                    val partial = partialBytes(entry)
+                    val progress = if (partial > 0L && entry.sizeBytes > 0L) {
+                        (partial.toFloat() / entry.sizeBytes.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    downloads[entry.id] = DownloadState(progress, message)
+                    publish(downloads = downloads.toMap(), online = online())
                 }
-                downloads[entry.id] = DownloadState(0f, message)
-                publish(downloads = downloads.toMap(), online = online())
             }
+            activeDownloadId = null
+            activeEntry = null
+            activeConnection = null
+            persistQueue()
+            pumpDownloads()
         }
+    }
+
+    private fun ensureDownloadService() {
+        if (!settings.snapshot().runInBackground) return
+        if (activeDownloadId == null && downloadQueue.isEmpty()) return
+        ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
     }
 
     private suspend fun save(entry: DriveEntry) = withContext(Dispatchers.IO) {
         val file = library.cacheFile(entry.id, entry.name)
         file.parentFile?.mkdirs()
+        var keepPartial = false
         try {
+            var existing = if (file.exists()) file.length() else 0L
+            if (entry.sizeBytes > 0 && existing > entry.sizeBytes) {
+                file.delete()
+                existing = 0L
+            }
+            if (entry.sizeBytes > 0 && existing >= entry.sizeBytes && existing > 0L) {
+                finishDownload(entry, file)
+                return@withContext
+            }
             var token = token()
-            var connection = followGet(mediaUrl(entry.id), token)
+            var connection = followGet(mediaUrl(entry.id), token, existing.takeIf { it > 0L })
+            activeConnection = connection
             if (connection.responseCode == 401) {
                 GoogleAuthUtil.clearToken(context, token)
                 token = token()
                 connection.disconnect()
-                connection = followGet(mediaUrl(entry.id), token)
+                connection = followGet(mediaUrl(entry.id), token, existing.takeIf { it > 0L })
+                activeConnection = connection
+            }
+            if (pausedOutsideApp) {
+                keepPartial = true
+                connection.disconnect()
+                error("paused")
+            }
+            val code = connection.responseCode
+            if (code == 416) {
+                connection.disconnect()
+                file.delete()
+                existing = 0L
+                connection = followGet(mediaUrl(entry.id), token, null)
+                activeConnection = connection
             }
             if (connection.responseCode !in 200..299) {
                 connection.disconnect()
-                file.delete()
                 error("drive")
             }
-            val declared = entry.sizeBytes.takeIf { it > 0 } ?: connection.contentLengthLong.coerceAtLeast(0L)
+            val append = connection.responseCode == 206 && existing > 0L
+            if (!append && existing > 0L) {
+                file.delete()
+                existing = 0L
+            }
+            val declared = when {
+                entry.sizeBytes > 0 -> entry.sizeBytes
+                connection.responseCode == 206 -> existing + connection.contentLengthLong.coerceAtLeast(0L)
+                else -> connection.contentLengthLong.coerceAtLeast(0L)
+            }
             val cap = if (declared > 0) declared + 1024 * 1024 else MAX_DOWNLOAD_BYTES
             val total = declared.coerceAtLeast(1L)
             connection.inputStream.use { input ->
-                FileOutputStream(file).use { output ->
+                FileOutputStream(file, append).use { output ->
                     val buffer = ByteArray(16 * 1024)
-                    var readSum = 0L
+                    var readSum = existing
                     while (true) {
+                        if (pausedOutsideApp) {
+                            keepPartial = true
+                            error("paused")
+                        }
                         val read = input.read(buffer)
                         if (read < 0) break
                         readSum += read
@@ -218,10 +439,21 @@ class DriveClient(
                 }
             }
             connection.disconnect()
+            finishDownload(entry, file)
         } catch (error: Throwable) {
-            file.delete()
+            if (!keepPartial && error.message != "paused") {
+                // Keep partial bytes for network/auth failures so retry can resume.
+                if (error.message == "drive" && file.exists() && entry.sizeBytes > 0 && file.length() > entry.sizeBytes) {
+                    file.delete()
+                }
+            }
             throw error
+        } finally {
+            activeConnection = null
         }
+    }
+
+    private suspend fun finishDownload(entry: DriveEntry, file: java.io.File) {
         val track = library.ensureDriveTrack(entry.id, entry.name, file.length(), Uri.fromFile(file).toString(), true)
         val updated = track.copy(
             playUri = Uri.fromFile(file).toString(),
@@ -232,6 +464,87 @@ class DriveClient(
             fileName = entry.name,
         )
         library.markDownloaded(updated)
+    }
+
+    private fun partialBytes(entry: DriveEntry): Long {
+        val file = runCatching { library.cacheFile(entry.id, entry.name) }.getOrNull() ?: return 0L
+        return if (file.exists()) file.length() else 0L
+    }
+
+    private fun jobList(): List<DownloadJob> {
+        val out = ArrayList<DownloadJob>()
+        val seen = HashSet<String>()
+        fun add(entry: DriveEntry, active: Boolean) {
+            if (!seen.add(entry.id)) return
+            val state = downloads[entry.id]
+            val partial = if (state == null) partialBytes(entry) else 0L
+            val progress = state?.progress
+                ?: if (partial > 0L && entry.sizeBytes > 0L) {
+                    (partial.toFloat() / entry.sizeBytes.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+            out += DownloadJob(
+                id = entry.id,
+                name = entry.name,
+                sizeBytes = entry.sizeBytes,
+                progress = progress,
+                error = state?.error,
+                active = active,
+            )
+        }
+        activeEntry?.let { add(it, true) }
+        downloadQueue.forEach { add(it, false) }
+        for ((id, state) in downloads) {
+            if (state.error == null) continue
+            catalog[id]?.let { add(it, false) }
+        }
+        return out
+    }
+
+    private fun persistQueue() {
+        val items = ArrayList<DriveEntry>()
+        val seen = HashSet<String>()
+        fun add(entry: DriveEntry) {
+            if (!seen.add(entry.id)) return
+            items.add(entry)
+        }
+        activeEntry?.let(::add)
+        downloadQueue.forEach(::add)
+        for ((id, state) in downloads) {
+            if (state.error == null) continue
+            catalog[id]?.let(::add)
+        }
+        val array = JSONArray()
+        for (entry in items) {
+            array.put(
+                JSONObject()
+                    .put("id", entry.id)
+                    .put("name", entry.name)
+                    .put("sizeBytes", entry.sizeBytes),
+            )
+        }
+        prefs.edit().putString(KEY_QUEUE, array.toString()).apply()
+    }
+
+    private fun loadPersistedQueue(): List<DriveEntry> {
+        val raw = prefs.getString(KEY_QUEUE, null) ?: return emptyList()
+        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<DriveEntry>(array.length())
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val id = item.optString("id")
+            val name = item.optString("name")
+            if (DriveSecurity.fileId(id) == null || name.isBlank()) continue
+            out += DriveEntry(
+                id = id,
+                name = name,
+                folder = false,
+                sizeBytes = item.optLong("sizeBytes", 0L),
+                downloaded = false,
+            )
+        }
+        return out
     }
 
     private suspend fun listFolder(folderId: String): List<DriveEntry> = withContext(Dispatchers.IO) {
@@ -296,12 +609,12 @@ class DriveClient(
         return body
     }
 
-    private fun followGet(url: String, token: String): HttpURLConnection {
+    private fun followGet(url: String, token: String, rangeStart: Long? = null): HttpURLConnection {
         var current = url
         var authorization: String? = token
         repeat(3) {
             if (!DriveSecurity.allowed(current)) error("drive")
-            val connection = openGet(current, authorization)
+            val connection = openGet(current, authorization, rangeStart)
             val code = connection.responseCode
             if (code !in 300..399) return connection
             val next = DriveSecurity.resolveRedirect(current, connection.getHeaderField("Location"))
@@ -313,11 +626,14 @@ class DriveClient(
         error("drive")
     }
 
-    private fun openGet(url: String, token: String?): HttpURLConnection {
+    private fun openGet(url: String, token: String?, rangeStart: Long? = null): HttpURLConnection {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = false
         connection.requestMethod = "GET"
         if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
+        if (rangeStart != null && rangeStart > 0L) {
+            connection.setRequestProperty("Range", "bytes=$rangeStart-")
+        }
         connection.connectTimeout = 20_000
         connection.readTimeout = 60_000
         return connection
@@ -442,8 +758,27 @@ class DriveClient(
         downloads: Map<String, DownloadState> = flow.value.downloads,
         error: String? = flow.value.error,
         authIntent: Intent? = flow.value.authIntent,
+        pendingDownloads: Int = -1,
     ) {
-        flow.value = DriveUi(email, online, loading, folderName, canGoUp, entries, downloads, error, authIntent)
+        val jobs = jobList()
+        val pending = if (pendingDownloads >= 0) {
+            pendingDownloads
+        } else {
+            jobs.count { it.error == null }
+        }
+        flow.value = DriveUi(
+            email,
+            online,
+            loading,
+            folderName,
+            canGoUp,
+            entries,
+            downloads,
+            jobs,
+            error,
+            authIntent,
+            pending,
+        )
     }
 
     companion object {
@@ -452,5 +787,7 @@ class DriveClient(
         private const val SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
         private const val BACKUP_NAME = "WeddingCue-backup.json"
         private const val MAX_DOWNLOAD_BYTES = 512L * 1024 * 1024
+        private const val PREFS = "weddingcue_downloads"
+        private const val KEY_QUEUE = "queue"
     }
 }
