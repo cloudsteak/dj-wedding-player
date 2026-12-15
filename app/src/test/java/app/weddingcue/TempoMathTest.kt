@@ -59,6 +59,12 @@ class TempoMathTest {
     }
 
     @Test
+    fun correctedClockErrorRemovesTheOutputClock() {
+        assertEquals(1.0e-5, TempoMath.correctedClockError(3.92e-5, 2.92e-5), 1e-12)
+        assertEquals(-1.0e-5, TempoMath.correctedClockError(-4.96e-5, -3.96e-5), 1e-12)
+    }
+
+    @Test
     fun breakpointFindsTheRateStep() {
         val breakMs = 200.0
         val times = ArrayList<Double>()

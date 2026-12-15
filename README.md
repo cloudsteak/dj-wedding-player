@@ -544,7 +544,7 @@ In another PowerShell window, from the project root, run these one at a time. `c
 | `EncoderDelayTest` | Encoder delay and grid/player agreement across five formats, within ±2 ms | 2 minutes | `T2` |
 | `tempo2Sonic` | Sonic reaction time. It logs the result and does not fail the 300 ms bar | 2 minutes | `TEMPO2` |
 | `tempo2AudioTrack` | AudioTrack reaction time. Median must be ≤ 300 ms | 2 minutes | `TEMPO2` |
-| `tempo3VinylAudioTrack`, `tempo3MasterTempoAudioTrack` | Tempo accuracy on the AudioTrack path, vinyl and Master Tempo | 10 minutes each | `TEMPO3` |
+| `tempo3VinylAudioTrack`, `tempo3MasterTempoAudioTrack` | Tempo accuracy on the AudioTrack path. Two minutes at rate 1.00, then ten minutes. The logged error is raw minus that baseline | 12 minutes each | `TEMPO3` |
 | `tempo5` | Two-deck sync lock on the AudioTrack path | 10 minutes | `TEMPO5` |
 
 ### 6. Results

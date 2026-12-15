@@ -125,6 +125,9 @@ object TempoMath {
     }
 
     /** Slip in heard milliseconds. Positive means this deck is behind. */
+    /** Output-clock error measured at rate 1.00, subtracted from the rated run. */
+    fun correctedClockError(raw: Double, baseline: Double): Double = raw - baseline
+
     fun heardSlipMs(mediaSlipMs: Long, rate: Double): Double {
         val speed = if (rate <= 0.0) 1.0 else rate
         return mediaSlipMs / speed

@@ -123,8 +123,9 @@ object TempoProbe {
     }
 
     /**
-     * Ten minutes at rate 128/124. The logged error is
-     * (currentPosition - start) / (elapsed nanoTime in ms * rate) - 1.
+     * Ten minutes at rate 128/124, after two minutes at rate 1.00 on the same path.
+     * The raw error compares currentPosition with nanoTime. The output clock is not
+     * nanoTime, so the reported error is raw minus that baseline.
      */
     fun measureTempo3(
         context: Context,
@@ -135,24 +136,33 @@ object TempoProbe {
         val mode = if (masterTempo) "mt" else "vinyl"
         val path = if (audioTrack) "audiotrack" else "sonic"
         val rate = 128.0 / 124.0
-        report(TAG3, "path=$path mode=$mode minutes=$minutes start")
-        val file = toneFile(context, "tempo3-$path-$mode.wav", minutes * 60_000L + 20_000L)
-        val deck = open(context, file, DeckId.A, audioTrack = audioTrack, masterTempo = masterTempo, rate = rate)
+        report(TAG3, "path=$path mode=$mode minutes=$minutes baselineMinutes=$BASELINE_MINUTES start")
+        val mediaMs = BASELINE_MINUTES * 60_000L + (minutes * 60_000L * rate).toLong() + 40_000L
+        val file = toneFile(context, "tempo3-$path-$mode.wav", mediaMs)
+        val deck = open(context, file, DeckId.A, audioTrack, masterTempo = masterTempo, rate = 1.0)
         try {
             awaitMoving(deck)
-            val start = onMain { System.nanoTime() to deck.position().toDouble() }
-            val startNanos = start.first
-            val startPos = start.second
-            val errors = ArrayList<Double>(minutes)
-            for (minute in 1..minutes) {
-                sleepUntil(startNanos, minute * 60_000L)
-                val sample = onMain { System.nanoTime() to deck.position().toDouble() }
-                val error = clockError(sample.second, startPos, startNanos, rate, sample.first)
-                errors += error
-                report(TAG3, "path=$path mode=$mode minute=$minute error=${format(error)}")
+            val baseline = clockRun(deck, 1.0, BASELINE_MINUTES).last()
+            report(TAG3, "path=$path mode=$mode baseline=${format(baseline)} baselineMinutes=$BASELINE_MINUTES")
+            onMain {
+                deck.tempo = deck.tempo.copy(rate = rate, masterTempo = masterTempo)
+                deck.applyTempo()
             }
-            val result = Tempo3Result(mode, errors.last(), errors)
-            report(TAG3, "path=$path mode=$mode endError=${format(result.endError)} minutes=$minutes")
+            val raws = clockRun(deck, rate, minutes)
+            val corrected = raws.map { TempoMath.correctedClockError(it, baseline) }
+            for (minute in raws.indices) {
+                report(
+                    TAG3,
+                    "path=$path mode=$mode minute=${minute + 1} raw=${format(raws[minute])} " +
+                        "baseline=${format(baseline)} corrected=${format(corrected[minute])}",
+                )
+            }
+            val result = Tempo3Result(mode, corrected.last(), raws.last(), baseline, corrected)
+            report(
+                TAG3,
+                "path=$path mode=$mode raw=${format(result.rawError)} baseline=${format(result.baselineError)} " +
+                    "corrected=${format(result.endError)} minutes=$minutes",
+            )
             return result
         } finally {
             release(deck)
@@ -187,23 +197,21 @@ object TempoProbe {
             }
             awaitMoving(leader)
             awaitMoving(follower)
-            onMain { follower.seekTo(aligned(follower, leader)) }
-            Thread.sleep(400)
+            var seekLatencyMs = 50L
+            seekLatencyMs = seekLocked(follower, leader, seekLatencyMs)
             val started = System.nanoTime()
             var lastSlipAt = 0L
             var lastLoggedSecond = -1
             val samples = ArrayList<Pair<Double, Double>>()
             while (elapsedMs(started) < minutes * 60_000L) {
                 val now = SystemClock.elapsedRealtime()
-                if (!follower.nudging() && now - lastSlipAt >= 500L) {
+                if (!onMain { follower.nudging() } && now - lastSlipAt >= 500L) {
                     lastSlipAt = now
                     val slip = slipMs(follower, leader)
-                    onMain {
-                        when (val move = TempoMath.lockMove(slip, follower.tempo.masterTempo)) {
-                            LockMove.Hold -> Unit
-                            LockMove.Seek -> follower.seekTo(aligned(follower, leader))
-                            is LockMove.Nudge -> follower.nudge(move.factor)
-                        }
+                    when (val move = TempoMath.lockMove(slip, onMain { follower.tempo.masterTempo })) {
+                        LockMove.Hold -> Unit
+                        LockMove.Seek -> seekLatencyMs = seekLocked(follower, leader, seekLatencyMs)
+                        is LockMove.Nudge -> onMain { follower.nudge(move.factor) }
                     }
                 }
                 val second = (elapsedMs(started) / 1000L).toInt()
@@ -307,6 +315,64 @@ object TempoProbe {
         return TempoMath.fitRateBreakpoint(times, positions, 1.0, TARGET_RATE)
     }
 
+    /**
+     * Seek to the leader's phase, including the time the seek itself takes.
+     * The leader keeps playing during the jump, so the target is where the leader will be.
+     */
+    private fun seekLocked(follower: DeckPlayer, leader: DeckPlayer, latencyMs: Long, attempt: Int = 0): Long {
+        val rate = onMain { leader.tempo.rate }
+        val lead = (latencyMs * rate).toLong()
+        val target = onMain {
+            SyncMath.alignedPositionMs(
+                thisPositionMs = follower.position(),
+                thisFirstBeatMs = follower.firstBeatMs ?: 0L,
+                thisBpm = follower.bpm ?: 126f,
+                otherPositionMs = leader.position() + lead,
+                otherFirstBeatMs = leader.firstBeatMs ?: 0L,
+                otherBpm = leader.bpm ?: 120f,
+                thisDurationMs = follower.duration(),
+            )
+        }
+        onMain { follower.seekTo(target) }
+        val deadline = SystemClock.elapsedRealtime() + 400L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val near = onMain { kotlin.math.abs(follower.position() - target) <= 35L }
+            if (near) break
+            Thread.sleep(8)
+        }
+        val mediaSlip = onMain {
+            SyncMath.phaseSlipMs(
+                thisPositionMs = follower.position(),
+                thisFirstBeatMs = follower.firstBeatMs ?: 0L,
+                thisBpm = follower.bpm ?: 126f,
+                otherPositionMs = leader.position(),
+                otherFirstBeatMs = leader.firstBeatMs ?: 0L,
+                otherBpm = leader.bpm ?: 120f,
+                thisDurationMs = follower.duration(),
+            )
+        }
+        val updated = (lead + mediaSlip).coerceIn(0L, 180L)
+        report(
+            TAG5,
+            "action=seek attempt=${attempt + 1} leadMs=$lead mediaSlipMs=$mediaSlip latencyMs=$updated",
+        )
+        if (kotlin.math.abs(mediaSlip) > 8L && attempt < 3) {
+            return seekLocked(follower, leader, updated, attempt + 1)
+        }
+        return updated
+    }
+
+    private fun clockRun(deck: DeckPlayer, rate: Double, minutes: Int): DoubleArray {
+        val start = onMain { System.nanoTime() to deck.position().toDouble() }
+        val errors = DoubleArray(minutes)
+        for (minute in 1..minutes) {
+            sleepUntil(start.first, minute * 60_000L)
+            val sample = onMain { System.nanoTime() to deck.position().toDouble() }
+            errors[minute - 1] = clockError(sample.second, start.second, start.first, rate, sample.first)
+        }
+        return errors
+    }
+
     private fun clockError(
         position: Double,
         startPos: Double,
@@ -329,18 +395,6 @@ object TempoProbe {
             thisDurationMs = follower.duration(),
         )
         TempoMath.heardSlipMs(media, follower.tempo.rate)
-    }
-
-    private fun aligned(follower: DeckPlayer, leader: DeckPlayer): Long = onMain {
-        SyncMath.alignedPositionMs(
-            thisPositionMs = follower.position(),
-            thisFirstBeatMs = follower.firstBeatMs ?: 0L,
-            thisBpm = follower.bpm ?: 126f,
-            otherPositionMs = leader.position(),
-            otherFirstBeatMs = leader.firstBeatMs ?: 0L,
-            otherBpm = leader.bpm ?: 120f,
-            thisDurationMs = follower.duration(),
-        )
     }
 
     private fun toneFile(context: Context, name: String, durationMs: Long): File {
@@ -456,6 +510,7 @@ object TempoProbe {
 
     private const val REPEATS = 20
     private const val TARGET_RATE = 1.05
+    private const val BASELINE_MINUTES = 2
     const val TAG2 = "TEMPO2"
     const val TAG3 = "TEMPO3"
     const val TAG5 = "TEMPO5"
@@ -469,6 +524,12 @@ data class Tempo2Result(
     val validSteps: Int,
 )
 
-data class Tempo3Result(val mode: String, val endError: Double, val errors: List<Double>)
+data class Tempo3Result(
+    val mode: String,
+    val endError: Double,
+    val rawError: Double,
+    val baselineError: Double,
+    val errors: List<Double>,
+)
 
 data class Tempo5Result(val medianMs: Double, val maxAbsMs: Double, val trendMsPerMin: Double)

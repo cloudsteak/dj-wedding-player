@@ -37,28 +37,40 @@ class TempoProbeTest {
         )
     }
 
-    @Test(timeout = 1_200_000)
+    @Test(timeout = 1_500_000)
     fun tempo3Vinyl() {
         val result = TempoProbe.measureTempo3(context, masterTempo = false)
-        assertTrue("end error ${result.endError}", abs(result.endError) <= 3e-5)
+        assertTrue(
+            "corrected ${result.endError} raw ${result.rawError} baseline ${result.baselineError}",
+            abs(result.endError) <= 3e-5,
+        )
     }
 
-    @Test(timeout = 1_200_000)
+    @Test(timeout = 1_500_000)
     fun tempo3MasterTempo() {
         val result = TempoProbe.measureTempo3(context, masterTempo = true, audioTrack = false)
-        assertTrue("end error ${result.endError}", abs(result.endError) <= 1e-5)
+        assertTrue(
+            "corrected ${result.endError} raw ${result.rawError} baseline ${result.baselineError}",
+            abs(result.endError) <= 1e-5,
+        )
     }
 
-    @Test(timeout = 1_200_000)
+    @Test(timeout = 1_500_000)
     fun tempo3VinylAudioTrack() {
         val result = TempoProbe.measureTempo3(context, masterTempo = false, audioTrack = true)
-        assertTrue("end error ${result.endError}", abs(result.endError) <= 3e-5)
+        assertTrue(
+            "corrected ${result.endError} raw ${result.rawError} baseline ${result.baselineError}",
+            abs(result.endError) <= 3e-5,
+        )
     }
 
-    @Test(timeout = 1_200_000)
+    @Test(timeout = 1_500_000)
     fun tempo3MasterTempoAudioTrack() {
         val result = TempoProbe.measureTempo3(context, masterTempo = true, audioTrack = true)
-        assertTrue("end error ${result.endError}", abs(result.endError) <= 1e-5)
+        assertTrue(
+            "corrected ${result.endError} raw ${result.rawError} baseline ${result.baselineError}",
+            abs(result.endError) <= 1e-5,
+        )
     }
 
     @Test(timeout = 1_200_000)
