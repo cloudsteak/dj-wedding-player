@@ -76,6 +76,7 @@ class TempoProbeTest {
     @Test(timeout = 1_200_000)
     fun tempo5() {
         val result = TempoProbe.measureTempo5(context)
+        assertTrue("lock-in ${result.lockInSec} s", result.lockInSec in 0.0..5.0)
         assertTrue("max ${result.maxAbsMs} ms", result.maxAbsMs <= 10.0)
         assertTrue("trend ${result.trendMsPerMin} ms/min", abs(result.trendMsPerMin) < 1.0)
     }

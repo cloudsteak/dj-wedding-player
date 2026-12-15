@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.MediaItem
+import app.weddingcue.WeddingCueApp
 import androidx.media3.common.util.UnstableApi
 import app.weddingcue.model.DeckId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -171,86 +172,82 @@ object TempoProbe {
     }
 
     /**
-     * Two decks, 120 against 126, held by the same lock step the engine uses.
-     * The logged phase is the median of three readings, because one currentPosition
-     * sample jumps by about 15 ms on this tablet. Loopback recording is not part of this run.
+     * Two decks, 120 against 126, held by [AudioEngine.sync] and its tick.
+     * The per-second line logs the speed the player was given, the speed currentPosition
+     * actually advances at, and whether the lock is still on.
+     * Loopback recording is not part of this run.
      */
     fun measureTempo5(context: Context, minutes: Int = 10): Tempo5Result {
-        report(TAG5, "path=audiotrack start")
+        val engine = (context.applicationContext as WeddingCueApp).graph.engine
+        val rate = TempoMath.matchRate(120.0, 1.0, 126.0)
+        report(TAG5, "path=engine start fold=1 followerRate=${format(rate)}")
         val file = toneFile(context, "tempo5.wav", minutes * 60_000L + 30_000L)
-        val leader = open(context, file, DeckId.A, audioTrack = true, masterTempo = false, rate = 1.0)
-        val follower = open(
-            context,
-            file,
-            DeckId.B,
-            audioTrack = true,
-            masterTempo = false,
-            rate = TempoMath.matchRate(120.0, 1.0, 126.0),
-        )
         try {
-            onMain {
-                leader.bpm = 120f
-                leader.firstBeatMs = 0L
-                follower.bpm = 126f
-                follower.firstBeatMs = 0L
-                follower.baseRate = follower.tempo.rate
-                follower.tempo = follower.tempo.copy(syncLocked = true)
-            }
-            awaitMoving(leader)
-            awaitMoving(follower)
-            onMain {
-                leader.applyTempo()
-                follower.applyTempo()
-            }
-            report(TAG5, "path=audiotrack speeds=${speeds(leader, follower)}")
-            var seekLatencyMs = 50L
-            seekLatencyMs = seekLocked(follower, leader, seekLatencyMs)
+            onMain { engine.armSyncProbe(file, 120f, 126f) }
+            awaitProbe(engine)
+            onMain { engine.sync(DeckId.B) }
             val started = System.nanoTime()
-            var lastSlipAt = 0L
             var lastLoggedSecond = -1
+            var previous = onMain { engine.syncProbeSample() }
+            var previousAt = System.nanoTime()
             val samples = ArrayList<Pair<Double, Double>>()
             while (elapsedMs(started) < minutes * 60_000L) {
-                val now = SystemClock.elapsedRealtime()
                 val second = (elapsedMs(started) / 1000L).toInt()
-                val logNow = second != lastLoggedSecond
-                val lockDue = !onMain { follower.nudging() } && now - lastSlipAt >= 500L
-                if (logNow || lockDue) {
-                    val reading = stableSlip(follower, leader)
-                    if (logNow) {
-                        lastLoggedSecond = second
-                        val minute = elapsedMs(started) / 60_000.0
-                        samples += minute to reading.heard
-                        report(TAG5, "tSec=$second slipMs=${format(reading.heard)}")
-                    }
-                    if (lockDue) {
-                        lastSlipAt = now
-                        when (val move = TempoMath.lockMove(reading.heard, onMain { follower.tempo.masterTempo })) {
-                            LockMove.Hold -> Unit
-                            LockMove.Seek -> seekLatencyMs = seekLocked(follower, leader, seekLatencyMs)
-                            is LockMove.Nudge -> onMain { follower.nudge(move.factor) }
-                        }
-                    }
+                if (second != lastLoggedSecond) {
+                    lastLoggedSecond = second
+                    val now = System.nanoTime()
+                    val sample = onMain { engine.syncProbeSample() }
+                    val elapsed = (now - previousAt) / 1_000_000.0
+                    val leaderDPos = if (elapsed > 0.0) (sample.leaderPos - previous.leaderPos) / elapsed else 0.0
+                    val followerDPos = if (elapsed > 0.0) (sample.followerPos - previous.followerPos) / elapsed else 0.0
+                    previous = sample
+                    previousAt = now
+                    val minute = elapsedMs(started) / 60_000.0
+                    samples += minute to sample.heardSlip
+                    report(
+                        TAG5,
+                        "tSec=$second slipMs=${format(sample.heardSlip)} " +
+                            "followerSpeed=${format(sample.followerSpeed.toDouble())} " +
+                            "followerRate=${format(sample.followerRate)} " +
+                            "followerDPos=${format(followerDPos)} leaderDPos=${format(leaderDPos)} " +
+                            "locked=${sample.syncLocked} nudging=${sample.nudging}",
+                    )
                 }
                 Thread.sleep(50)
             }
-            val scored = samples.filter { it.first * 60_000.0 >= 2_000.0 }
+            val lockAt = samples.indexOfFirst { abs(it.second) <= 10.0 }
+            val lockInSec = if (lockAt < 0) -1.0 else samples[lockAt].first * 60.0
+            val scored = if (lockAt < 0) samples else samples.drop(lockAt)
             val slips = scored.map { it.second }
             val result = Tempo5Result(
                 medianMs = median(slips.toDoubleArray()),
                 maxAbsMs = slips.maxOfOrNull { abs(it) } ?: 0.0,
                 trendMsPerMin = trend(scored),
+                lockInSec = lockInSec,
             )
             report(
                 TAG5,
-                "path=audiotrack medianMs=${format(result.medianMs)} maxAbsMs=${format(result.maxAbsMs)} " +
-                    "trendMsPerMin=${format(result.trendMsPerMin)} scoredFromSec=2 samples=3",
+                "path=engine medianMs=${format(result.medianMs)} maxAbsMs=${format(result.maxAbsMs)} " +
+                    "trendMsPerMin=${format(result.trendMsPerMin)} lockInSec=${format(result.lockInSec)}",
             )
             return result
         } finally {
-            release(follower)
-            release(leader)
+            onMain { engine.stopSyncProbe() }
             file.delete()
         }
+    }
+
+    private fun awaitProbe(engine: AudioEngine) {
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val moving = onMain {
+                val sample = engine.syncProbeSample()
+                sample.leaderPos > 100L && sample.followerPos > 100L
+            }
+            if (moving) return
+            Thread.sleep(20)
+        }
+        error("playback did not start")
     }
 
     private fun open(
@@ -324,78 +321,6 @@ object TempoProbe {
         return TempoMath.fitRateBreakpoint(times, positions, 1.0, TARGET_RATE)
     }
 
-    /**
-     * Seek onto the leader's phase, including the time the seek itself takes.
-     * The decision uses the median of three readings. A single sample of currentPosition
-     * jumps by about 15 ms, so it cannot tell a landed seek from one that has not moved.
-     */
-    private fun seekLocked(follower: DeckPlayer, leader: DeckPlayer, latencyMs: Long, attempt: Int = 0): Long {
-        val before = stableSlip(follower, leader)
-        if (abs(before.heard) <= 8.0) {
-            report(TAG5, "action=seek skip slipMs=${format(before.heard)} attempt=${attempt + 1}")
-            return latencyMs
-        }
-        val rate = onMain { leader.tempo.rate }
-        val lead = (latencyMs * rate).toLong()
-        val target = onMain {
-            SyncMath.alignedPositionMs(
-                thisPositionMs = follower.position(),
-                thisFirstBeatMs = follower.firstBeatMs ?: 0L,
-                thisBpm = follower.bpm ?: 126f,
-                otherPositionMs = leader.position() + lead,
-                otherFirstBeatMs = leader.firstBeatMs ?: 0L,
-                otherBpm = leader.bpm ?: 120f,
-                thisDurationMs = follower.duration(),
-            )
-        }
-        val landed = CountDownLatch(1)
-        onMain { follower.seekTo(target) { landed.countDown() } }
-        landed.await(400, TimeUnit.MILLISECONDS)
-        val deadline = SystemClock.elapsedRealtime() + 200L
-        while (SystemClock.elapsedRealtime() < deadline) {
-            val near = onMain { abs(follower.position() - target) <= 35L }
-            if (near) break
-            Thread.sleep(8)
-        }
-        val after = stableSlip(follower, leader)
-        val updated = (lead + after.media).coerceIn(0L, 180L)
-        report(
-            TAG5,
-            "action=seek attempt=${attempt + 1} leadMs=$lead mediaSlipMs=${after.media} " +
-                "slipMs=${format(after.heard)} latencyMs=$updated",
-        )
-        if (abs(after.heard) > 8.0 && attempt < 3) {
-            return seekLocked(follower, leader, updated, attempt + 1)
-        }
-        return updated
-    }
-
-    private data class SlipReading(val heard: Double, val media: Long)
-
-    /** Three readings, 40 ms apart. The lock and the log both use the middle one. */
-    private fun stableSlip(follower: DeckPlayer, leader: DeckPlayer): SlipReading {
-        val heard = DoubleArray(3)
-        val media = LongArray(3)
-        for (index in 0..2) {
-            if (index > 0) Thread.sleep(40)
-            val sample = readSlip(follower, leader)
-            heard[index] = sample.heard
-            media[index] = sample.media
-        }
-        heard.sort()
-        media.sort()
-        return SlipReading(heard[1], media[1])
-    }
-
-    private fun speeds(leader: DeckPlayer, follower: DeckPlayer): String {
-        val start = onMain { leader.position() to follower.position() }
-        Thread.sleep(1_000)
-        val end = onMain { leader.position() to follower.position() }
-        val leaderSpeed = (end.first - start.first) / 1_000.0
-        val followerSpeed = (end.second - start.second) / 1_000.0
-        return "leader=${format(leaderSpeed)} follower=${format(followerSpeed)} targetFollower=${format(onMain { follower.tempo.rate })}"
-    }
-
     private fun clockRun(deck: DeckPlayer, rate: Double, minutes: Int): DoubleArray {
         val start = onMain { System.nanoTime() to deck.position().toDouble() }
         val errors = DoubleArray(minutes)
@@ -416,19 +341,6 @@ object TempoProbe {
     ): Double {
         val elapsedMs = (nowNanos - startNanos) / 1_000_000.0
         return (position - startPos) / (elapsedMs * rate) - 1.0
-    }
-
-    private fun readSlip(follower: DeckPlayer, leader: DeckPlayer): SlipReading = onMain {
-        val media = SyncMath.phaseSlipMs(
-            thisPositionMs = follower.position(),
-            thisFirstBeatMs = follower.firstBeatMs ?: 0L,
-            thisBpm = follower.bpm ?: 126f,
-            otherPositionMs = leader.position(),
-            otherFirstBeatMs = leader.firstBeatMs ?: 0L,
-            otherBpm = leader.bpm ?: 120f,
-            thisDurationMs = follower.duration(),
-        )
-        SlipReading(TempoMath.heardSlipMs(media, follower.tempo.rate), media)
     }
 
     private fun toneFile(context: Context, name: String, durationMs: Long): File {
@@ -566,4 +478,9 @@ data class Tempo3Result(
     val errors: List<Double>,
 )
 
-data class Tempo5Result(val medianMs: Double, val maxAbsMs: Double, val trendMsPerMin: Double)
+data class Tempo5Result(
+    val medianMs: Double,
+    val maxAbsMs: Double,
+    val trendMsPerMin: Double,
+    val lockInSec: Double,
+)

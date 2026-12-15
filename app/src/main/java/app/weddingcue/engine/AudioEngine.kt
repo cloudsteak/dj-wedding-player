@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -38,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlin.math.max
@@ -574,6 +576,63 @@ class AudioEngine(
         if (range != settings.snapshot().let { if (deck.id == DeckId.A) it.tempoRangeA else it.tempoRangeB }) {
             settings.setTempoRange(deck.id, range)
         }
+    }
+
+    /**
+     * T-TEMPO-5 plays through these decks and [sync], so the measurement runs the real lock.
+     * A copied lock on two extra players never reaches [runSyncLock].
+     */
+    internal fun armSyncProbe(file: File, leaderBpm: Float, followerBpm: Float) {
+        program = DeckId.A
+        prepareProbeDeck(deckA, file, leaderBpm)
+        prepareProbeDeck(deckB, file, followerBpm)
+    }
+
+    internal fun syncProbeSample(): SyncProbeSample {
+        val follower = deckB
+        val leader = deckA
+        val media = phaseSlip(follower, leader)
+        return SyncProbeSample(
+            leaderPos = leader.position(),
+            followerPos = follower.position(),
+            leaderSpeed = leader.player.playbackParameters.speed,
+            followerSpeed = follower.player.playbackParameters.speed,
+            leaderRate = leader.tempo.rate,
+            followerRate = follower.tempo.rate,
+            syncLocked = follower.tempo.syncLocked,
+            nudging = follower.nudging(),
+            heardSlip = TempoMath.heardSlipMs(media, follower.tempo.rate) - follower.phaseOffsetMs,
+        )
+    }
+
+    internal fun stopSyncProbe() {
+        pause(DeckId.A)
+        pause(DeckId.B)
+        deckA.tempo = deckA.tempo.copy(syncLocked = false)
+        deckB.tempo = deckB.tempo.copy(syncLocked = false)
+        deckA.syncLockHeld = false
+        deckB.syncLockHeld = false
+        deckA.player.clearMediaItems()
+        deckB.player.clearMediaItems()
+        publish()
+    }
+
+    private fun prepareProbeDeck(deck: DeckPlayer, file: File, bpm: Float) {
+        deck.phaseToken += 1
+        deck.trackId = "tempo5"
+        deck.bpm = bpm
+        deck.firstBeatMs = 0L
+        deck.tempoStable = true
+        deck.syncLockHeld = false
+        deck.storedDuration = 3_600_000L
+        deck.baseRate = 1.0
+        deck.endNudge()
+        deck.tempo = DeckTempo(rate = 1.0, range = TempoRange.R16, masterTempo = false)
+        deck.player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+        deck.player.prepare()
+        deck.player.playWhenReady = true
+        deck.player.play()
+        deck.applyTempo()
     }
 
     fun onCue(deckId: DeckId, slot: Int, delete: Boolean) {
@@ -1901,3 +1960,15 @@ class AudioEngine(
         private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
     }
 }
+
+internal data class SyncProbeSample(
+    val leaderPos: Long,
+    val followerPos: Long,
+    val leaderSpeed: Float,
+    val followerSpeed: Float,
+    val leaderRate: Double,
+    val followerRate: Double,
+    val syncLocked: Boolean,
+    val nudging: Boolean,
+    val heardSlip: Double,
+)

@@ -279,6 +279,10 @@ internal class DeckPlayer(
 
     fun nudging(): Boolean = SystemClock.elapsedRealtime() < nudgeUntilMs
 
+    fun endNudge() {
+        nudgeUntilMs = 0L
+    }
+
     fun captureAnchor() {
         val frame = System.nanoTime()
         if (!clocksLogged) {
