@@ -94,6 +94,8 @@ internal class DeckPlayer(
     private var nudgeUntilMs = 0L
     var baseRate = 1.0
     var lastSlipAt = 0L
+    var slipCollect = 0
+    val slipSample = DoubleArray(3)
     var phaseOffsetMs = 0.0
     var rateSampleAt = 0L
     var rateSamplePos = 0L

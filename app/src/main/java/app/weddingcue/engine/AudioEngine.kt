@@ -1252,7 +1252,10 @@ class AudioEngine(
     private fun runSyncLock() {
         val now = android.os.SystemClock.elapsedRealtime()
         for (deck in listOf(deckA, deckB)) {
-            if (!deck.tempo.syncLocked || deck.nudging()) continue
+            if (!deck.tempo.syncLocked || deck.nudging()) {
+                deck.slipCollect = 0
+                continue
+            }
             val leader = deck(deck.id.other())
             if (!leader.player.isPlaying) {
                 deck.tempo = deck.tempo.copy(syncLocked = false)
@@ -1268,10 +1271,15 @@ class AudioEngine(
                     deck.setRate(matched)
                 }
             }
-            if (now - deck.lastSlipAt < 500L) continue
-            deck.lastSlipAt = now
+            if (deck.slipCollect == 0 && now - deck.lastSlipAt < 500L) continue
+            if (deck.slipCollect == 0) deck.lastSlipAt = now
             val slip = TempoMath.heardSlipMs(phaseSlip(deck, leader), deck.tempo.rate) - deck.phaseOffsetMs
-            when (val move = TempoMath.lockMove(slip, deck.tempo.masterTempo)) {
+            deck.slipSample[deck.slipCollect] = slip
+            deck.slipCollect += 1
+            if (deck.slipCollect < 3) continue
+            deck.slipCollect = 0
+            val stable = TempoMath.median3(deck.slipSample[0], deck.slipSample[1], deck.slipSample[2])
+            when (val move = TempoMath.lockMove(stable, deck.tempo.masterTempo)) {
                 LockMove.Hold -> Unit
                 LockMove.Seek -> seekInPhase(deck, leader)
                 is LockMove.Nudge -> deck.nudge(move.factor)

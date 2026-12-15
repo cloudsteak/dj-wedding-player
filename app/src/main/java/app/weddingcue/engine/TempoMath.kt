@@ -133,6 +133,13 @@ object TempoMath {
         return mediaSlipMs / speed
     }
 
+    /** Middle of three phase readings, so one jumped position does not move the lock. */
+    fun median3(a: Double, b: Double, c: Double): Double {
+        val low = if (a < b) a else b
+        val high = if (a < b) b else a
+        return if (c < low) low else if (c > high) high else c
+    }
+
     fun lockMove(slipMs: Double, masterTempo: Boolean): LockMove {
         if (abs(slipMs) > 40.0) return LockMove.Seek
         if (abs(slipMs) <= 4.0) return LockMove.Hold

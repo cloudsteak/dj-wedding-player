@@ -11,6 +11,12 @@ import kotlin.math.abs
 
 class TempoMathTest {
     @Test
+    fun medianOfThreeIgnoresOneJumpedReading() {
+        assertEquals(4.0, TempoMath.median3(4.0, 22.0, 3.0), 1e-9)
+        assertEquals(-5.0, TempoMath.median3(-5.0, -4.0, -20.0), 1e-9)
+    }
+
+    @Test
     fun matchRateFoldsHalfAndDouble() {
         assertEquals(128.0 / 124.0, TempoMath.matchRate(128.0, 1.0, 124.0), 1e-9)
         assertEquals(1.0, TempoMath.matchRate(174.0, 1.0, 87.0), 1e-9)

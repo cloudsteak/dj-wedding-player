@@ -172,7 +172,8 @@ object TempoProbe {
 
     /**
      * Two decks, 120 against 126, held by the same lock step the engine uses.
-     * Phase error is logged every second. Loopback recording is not part of this run.
+     * The logged phase is the median of three readings, because one currentPosition
+     * sample jumps by about 15 ms on this tablet. Loopback recording is not part of this run.
      */
     fun measureTempo5(context: Context, minutes: Int = 10): Tempo5Result {
         report(TAG5, "path=audiotrack start")
@@ -210,22 +211,25 @@ object TempoProbe {
             val samples = ArrayList<Pair<Double, Double>>()
             while (elapsedMs(started) < minutes * 60_000L) {
                 val now = SystemClock.elapsedRealtime()
-                if (!onMain { follower.nudging() } && now - lastSlipAt >= 500L) {
-                    lastSlipAt = now
-                    val slip = slipMs(follower, leader)
-                    when (val move = TempoMath.lockMove(slip, onMain { follower.tempo.masterTempo })) {
-                        LockMove.Hold -> Unit
-                        LockMove.Seek -> seekLatencyMs = seekLocked(follower, leader, seekLatencyMs)
-                        is LockMove.Nudge -> onMain { follower.nudge(move.factor) }
-                    }
-                }
                 val second = (elapsedMs(started) / 1000L).toInt()
-                if (second != lastLoggedSecond) {
-                    lastLoggedSecond = second
-                    val slip = slipMs(follower, leader)
-                    val minute = elapsedMs(started) / 60_000.0
-                    samples += minute to slip
-                    report(TAG5, "tSec=$second slipMs=${format(slip)}")
+                val logNow = second != lastLoggedSecond
+                val lockDue = !onMain { follower.nudging() } && now - lastSlipAt >= 500L
+                if (logNow || lockDue) {
+                    val reading = stableSlip(follower, leader)
+                    if (logNow) {
+                        lastLoggedSecond = second
+                        val minute = elapsedMs(started) / 60_000.0
+                        samples += minute to reading.heard
+                        report(TAG5, "tSec=$second slipMs=${format(reading.heard)}")
+                    }
+                    if (lockDue) {
+                        lastSlipAt = now
+                        when (val move = TempoMath.lockMove(reading.heard, onMain { follower.tempo.masterTempo })) {
+                            LockMove.Hold -> Unit
+                            LockMove.Seek -> seekLatencyMs = seekLocked(follower, leader, seekLatencyMs)
+                            is LockMove.Nudge -> onMain { follower.nudge(move.factor) }
+                        }
+                    }
                 }
                 Thread.sleep(50)
             }
@@ -239,7 +243,7 @@ object TempoProbe {
             report(
                 TAG5,
                 "path=audiotrack medianMs=${format(result.medianMs)} maxAbsMs=${format(result.maxAbsMs)} " +
-                    "trendMsPerMin=${format(result.trendMsPerMin)} scoredFromSec=2",
+                    "trendMsPerMin=${format(result.trendMsPerMin)} scoredFromSec=2 samples=3",
             )
             return result
         } finally {
@@ -321,17 +325,21 @@ object TempoProbe {
     }
 
     /**
-     * Seek to the leader's phase, including the time the seek itself takes.
-     * A jump of a few milliseconds is left to the nudge. A larger jump waits until
-     * the playhead actually moves, because currentPosition stays put for a while after seekTo.
+     * Seek onto the leader's phase, including the time the seek itself takes.
+     * The decision uses the median of three readings. A single sample of currentPosition
+     * jumps by about 15 ms, so it cannot tell a landed seek from one that has not moved.
      */
     private fun seekLocked(follower: DeckPlayer, leader: DeckPlayer, latencyMs: Long, attempt: Int = 0): Long {
+        val before = stableSlip(follower, leader)
+        if (abs(before.heard) <= 8.0) {
+            report(TAG5, "action=seek skip slipMs=${format(before.heard)} attempt=${attempt + 1}")
+            return latencyMs
+        }
         val rate = onMain { leader.tempo.rate }
         val lead = (latencyMs * rate).toLong()
-        val before = onMain { follower.position() }
         val target = onMain {
             SyncMath.alignedPositionMs(
-                thisPositionMs = before,
+                thisPositionMs = follower.position(),
                 thisFirstBeatMs = follower.firstBeatMs ?: 0L,
                 thisBpm = follower.bpm ?: 126f,
                 otherPositionMs = leader.position() + lead,
@@ -340,40 +348,43 @@ object TempoProbe {
                 thisDurationMs = follower.duration(),
             )
         }
-        val jump = target - before
-        if (kotlin.math.abs(jump) <= 40L) {
-            report(TAG5, "action=seek skip jumpMs=$jump attempt=${attempt + 1}")
-            return latencyMs
-        }
-        onMain { follower.seekTo(target) }
-        val deadline = SystemClock.elapsedRealtime() + 400L
+        val landed = CountDownLatch(1)
+        onMain { follower.seekTo(target) { landed.countDown() } }
+        landed.await(400, TimeUnit.MILLISECONDS)
+        val deadline = SystemClock.elapsedRealtime() + 200L
         while (SystemClock.elapsedRealtime() < deadline) {
-            val pos = onMain { follower.position() }
-            val moved = kotlin.math.abs(pos - before) > 8L
-            val near = kotlin.math.abs(pos - target) <= 35L
-            if (moved && near) break
+            val near = onMain { abs(follower.position() - target) <= 35L }
+            if (near) break
             Thread.sleep(8)
         }
-        val mediaSlip = onMain {
-            SyncMath.phaseSlipMs(
-                thisPositionMs = follower.position(),
-                thisFirstBeatMs = follower.firstBeatMs ?: 0L,
-                thisBpm = follower.bpm ?: 126f,
-                otherPositionMs = leader.position(),
-                otherFirstBeatMs = leader.firstBeatMs ?: 0L,
-                otherBpm = leader.bpm ?: 120f,
-                thisDurationMs = follower.duration(),
-            )
-        }
-        val updated = (lead + mediaSlip).coerceIn(0L, 180L)
+        val after = stableSlip(follower, leader)
+        val updated = (lead + after.media).coerceIn(0L, 180L)
         report(
             TAG5,
-            "action=seek attempt=${attempt + 1} jumpMs=$jump leadMs=$lead mediaSlipMs=$mediaSlip latencyMs=$updated",
+            "action=seek attempt=${attempt + 1} leadMs=$lead mediaSlipMs=${after.media} " +
+                "slipMs=${format(after.heard)} latencyMs=$updated",
         )
-        if (kotlin.math.abs(mediaSlip) > 40L && attempt < 2) {
+        if (abs(after.heard) > 8.0 && attempt < 3) {
             return seekLocked(follower, leader, updated, attempt + 1)
         }
         return updated
+    }
+
+    private data class SlipReading(val heard: Double, val media: Long)
+
+    /** Three readings, 40 ms apart. The lock and the log both use the middle one. */
+    private fun stableSlip(follower: DeckPlayer, leader: DeckPlayer): SlipReading {
+        val heard = DoubleArray(3)
+        val media = LongArray(3)
+        for (index in 0..2) {
+            if (index > 0) Thread.sleep(40)
+            val sample = readSlip(follower, leader)
+            heard[index] = sample.heard
+            media[index] = sample.media
+        }
+        heard.sort()
+        media.sort()
+        return SlipReading(heard[1], media[1])
     }
 
     private fun speeds(leader: DeckPlayer, follower: DeckPlayer): String {
@@ -407,7 +418,7 @@ object TempoProbe {
         return (position - startPos) / (elapsedMs * rate) - 1.0
     }
 
-    private fun slipMs(follower: DeckPlayer, leader: DeckPlayer): Double = onMain {
+    private fun readSlip(follower: DeckPlayer, leader: DeckPlayer): SlipReading = onMain {
         val media = SyncMath.phaseSlipMs(
             thisPositionMs = follower.position(),
             thisFirstBeatMs = follower.firstBeatMs ?: 0L,
@@ -417,7 +428,7 @@ object TempoProbe {
             otherBpm = leader.bpm ?: 120f,
             thisDurationMs = follower.duration(),
         )
-        TempoMath.heardSlipMs(media, follower.tempo.rate)
+        SlipReading(TempoMath.heardSlipMs(media, follower.tempo.rate), media)
     }
 
     private fun toneFile(context: Context, name: String, durationMs: Long): File {
