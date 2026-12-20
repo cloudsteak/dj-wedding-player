@@ -1,5 +1,7 @@
 package app.weddingcue.model
 
+import app.weddingcue.engine.WaveformData
+
 enum class DeckId {
     A,
     B,
@@ -19,6 +21,11 @@ enum class DeckView {
     DECK,
 }
 
+enum class WaveformStyle {
+    RGB,
+    THREE_BAND,
+}
+
 enum class OutputKind {
     TABLET,
     JACK,
@@ -27,12 +34,23 @@ enum class OutputKind {
     USB_C,
 }
 
-/** Peak waveform. Values are 0..255. Shared by reference, so ticks do not copy the samples. */
-class Waveform(val peaks: ByteArray) {
+/**
+ * Multi-resolution waveform. [peaks] is the coarsest loudness, kept so older call sites
+ * can tell an empty wave from a measured one.
+ */
+class Waveform(val data: WaveformData) {
+    val peaks: ByteArray = ByteArray(data.bucketCount(data.levels.lastIndex)) { index ->
+        val level = data.levels.lastIndex
+        val unit = kotlin.math.sqrt(data.peak(level, index))
+        (unit * 255f).toInt().coerceIn(0, 255).toByte()
+    }
+
     fun peakAt(fraction: Float): Float {
-        if (peaks.isEmpty()) return 0f
-        val index = (fraction.coerceIn(0f, 1f) * (peaks.size - 1)).toInt()
-        return (peaks[index].toInt() and 0xFF) / 255f
+        val level = data.levels.lastIndex
+        val count = data.bucketCount(level)
+        if (count == 0) return 0f
+        val index = (fraction.coerceIn(0f, 1f) * (count - 1)).toInt()
+        return kotlin.math.sqrt(data.peak(level, index))
     }
 }
 

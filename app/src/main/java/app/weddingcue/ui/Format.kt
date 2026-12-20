@@ -1,5 +1,11 @@
 package app.weddingcue.ui
 
+fun namedArtist(value: String): String? {
+    val artist = value.trim()
+    if (artist.isEmpty() || artist.equals("<unknown>", ignoreCase = true)) return null
+    return artist
+}
+
 fun formatClock(ms: Long): String {
     val safe = ms.coerceAtLeast(0L) / 1000L
     val seconds = safe % 60
