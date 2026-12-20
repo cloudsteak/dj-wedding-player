@@ -155,8 +155,8 @@ class AudioEngine(
             ensureTick()
             publish()
         }
-        deckA.attachSession(deckA.player.audioSessionId)
-        deckB.attachSession(deckB.player.audioSessionId)
+        deckA.attachSession(deckA.audioSessionId())
+        deckB.attachSession(deckB.audioSessionId())
         val isolator = settings.snapshot().isolator
         deckA.setIsolator(isolator)
         deckB.setIsolator(isolator)

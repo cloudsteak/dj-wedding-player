@@ -206,6 +206,8 @@ internal class DeckPlayer(
 
     fun position(): Long = player.currentPosition.coerceAtLeast(0L)
 
+    fun audioSessionId(): Int = player.audioSessionId
+
     fun duration(): Long {
         val live = player.duration
         // Only trust ExoPlayer after READY. During BUFFERING it can still report

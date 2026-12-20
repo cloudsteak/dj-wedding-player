@@ -1,5 +1,3 @@
-@file:OptIn(androidx.media3.common.util.UnstableApi::class)
-
 package app.weddingcue.engine
 
 import android.content.Context
@@ -8,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import app.weddingcue.WeddingCueApp
 import androidx.media3.common.util.UnstableApi
@@ -28,7 +27,7 @@ import kotlin.math.sin
  * Each run logs under its own tag and can be started from a debug build or an instrumented test.
  * The players are separate from the decks on screen.
  */
-@UnstableApi
+@OptIn(UnstableApi::class)
 object TempoProbe {
     val status = MutableStateFlow("idle")
 
