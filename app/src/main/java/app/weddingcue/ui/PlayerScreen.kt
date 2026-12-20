@@ -793,15 +793,17 @@ private fun DeckPane(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                DeckAction(
-                    playIcon,
-                    playLabel,
-                    filled = true,
-                    enabled = !deck.empty,
-                    wide = true,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    engine.toggle(deck.id)
+                Box(Modifier.weight(1f)) {
+                    DeckAction(
+                        playIcon,
+                        playLabel,
+                        filled = true,
+                        enabled = !deck.empty,
+                        wide = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        engine.toggle(deck.id)
+                    }
                 }
                 CueButton(!deck.empty, atCue, hotCueColor, { engine.cueDown(deck.id) }, { engine.cueUp(deck.id) })
             }
