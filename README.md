@@ -561,22 +561,16 @@ Copy-Item .\app\build\reports\androidTests\connected\debug -Destination .\test-r
 
 ## License / Licenc
 
-Copyright © 2026 CloudMentor (Kiss Tibor, sole proprietor / egyéni vállalkozó). All rights reserved. / Minden jog fenntartva.
+Copyright © 2026 CloudMentor (Kiss Tibor, sole proprietor / egyéni vállalkozó).
 
-The full terms are in `LICENSE`, in Hungarian and in English. If the two texts differ, the Hungarian text prevails. A teljes szöveg a `LICENSE` fájlban van, magyarul és angolul. Eltérés esetén a magyar szöveg az irányadó.
+WeddingCue is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. The full terms are in `LICENSE`.
 
-WeddingCue is proprietary software. Written permission from the copyright holder is required before anyone may copy, modify, fork, reuse, or distribute this software, or use its source. Permission can be requested at info@cloudmentor.hu.
+A WeddingCue szabad szoftver: terjeszthető és módosítható a Free Software Foundation által kiadott GNU General Public License 3. változata, vagy (választás szerint) bármely későbbi változata szerint. A teljes szöveg a `LICENSE` fájlban van.
 
-A WeddingCue zárt, tulajdonosi szoftver. A másoláshoz, a módosításhoz, a forkhoz, az újrafelhasználáshoz, a terjesztéshez és a forrás felhasználásához a jogosult előzetes írásos hozzájárulása kell. Engedély az info@cloudmentor.hu címen kérhető.
+A published version whose `LICENSE` file is the Apache License 2.0 stays under that Apache license. A published version whose `LICENSE` file is the earlier proprietary text stays under that proprietary license. Those earlier grants cover only the version published with them.
 
-An unmodified copy obtained from the copyright holder, or from the official Google Play listing, may be installed and run on the recipient's own device, including at a wedding. Changing the app, forking it, reusing it, or passing it on still requires separate written permission.
+Amelyik közzétett változat `LICENSE` fájlja az Apache License 2.0 szövege, arra a változatra az Apache licenc vonatkozik. Amelyik közzétett változat `LICENSE` fájlja a korábbi zárt szöveg, arra a változatra az a zárt licenc vonatkozik. Ezek a korábbi engedélyek csak az azzal közzétett változatra terjednek ki.
 
-A jogosulttól vagy a hivatalos Google Play-adatlapról származó módosítatlan példány a saját készülékre telepíthető és ott futtatható, esküvőn is. A módosítás, a fork, az újrafelhasználás és a továbbadás továbbra is külön írásos hozzájáruláshoz kötött.
+The native DJ engine is derived from SideDeck (GPL-3.0-or-later). Libraries from other authors keep their own licenses; see `NOTICE`.
 
-A published version whose `LICENSE` file is the Apache License 2.0 stays under that Apache license. This proprietary license applies to every version that carries this text. The Apache grant covers only the version published with it.
-
-Amelyik közzétett változat `LICENSE` fájlja az Apache License 2.0 szövege, arra a változatra az Apache licenc vonatkozik. Ez a zárt licenc minden olyan változatra szól, amelyben ez a szöveg szerepel. Az Apache-engedély csak az azzal közzétett változatra terjed ki.
-
-Libraries from other authors keep their own licenses. Those licenses cover those libraries. WeddingCue itself is covered by `LICENSE`.
-
-A más szerzőktől származó könyvtárak a saját licencük alatt maradnak. Azok a licencek az adott könyvtárra szólnak. A WeddingCue-t a `LICENSE` fedi.
+A natív DJ motor a SideDeck származéka (GPL-3.0-or-later). A más szerzőktől származó könyvtárak a saját licencük alatt maradnak; lásd a `NOTICE` fájlt.
