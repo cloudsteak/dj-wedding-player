@@ -26,6 +26,8 @@ DJ_FFI_EXPORT void dj_stop(DjEngine engine);
 DJ_FFI_EXPORT int dj_set_output_mode(DjEngine engine, int mode);
 DJ_FFI_EXPORT int dj_get_output_mode(DjEngine engine);
 DJ_FFI_EXPORT int dj_get_output_channels(DjEngine engine);
+/** Android Oboe device id. 0 keeps the system default route. Reopens the stream. */
+DJ_FFI_EXPORT int dj_set_output_device(DjEngine engine, int device_id);
 
 DJ_FFI_EXPORT int dj_load(DjEngine engine, int deck, const char* path);
 DJ_FFI_EXPORT void dj_unload(DjEngine engine, int deck);

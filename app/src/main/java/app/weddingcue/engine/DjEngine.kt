@@ -59,7 +59,11 @@ class DjEngine : AutoCloseable {
 
     fun setFilter(deck: Int, amount: Float) = nativeSetFilter(handle, deck, amount)
 
+    fun setGain(deck: Int, linear: Float) = nativeSetGain(handle, deck, linear)
+
     fun setFader(deck: Int, linear: Float) = nativeSetFader(handle, deck, linear)
+
+    fun setOutputDevice(deviceId: Int): Boolean = nativeSetOutputDevice(handle, deviceId) == 1
 
     fun setXfader(x: Float) = nativeSetXfader(handle, x)
 
@@ -181,7 +185,9 @@ class DjEngine : AutoCloseable {
     private external fun nativeSetKeylock(handle: Long, deck: Int, enabled: Int)
     private external fun nativeSetEq(handle: Long, deck: Int, lowDb: Float, midDb: Float, highDb: Float)
     private external fun nativeSetFilter(handle: Long, deck: Int, amount: Float)
+    private external fun nativeSetGain(handle: Long, deck: Int, linear: Float)
     private external fun nativeSetFader(handle: Long, deck: Int, linear: Float)
+    private external fun nativeSetOutputDevice(handle: Long, deviceId: Int): Int
     private external fun nativeSetXfader(handle: Long, x: Float)
     private external fun nativeSetMaster(handle: Long, linear: Float)
     private external fun nativeGetBpm(handle: Long, deck: Int): Float

@@ -84,7 +84,7 @@ fun EngineLabScreen(onBack: () -> Unit) {
     var pendingDeck by remember { mutableIntStateOf(0) }
 
     DisposableEffect(Unit) {
-        graph.engine.pauseAudible()
+        graph.engine.suspendOutput()
         started = engine.start()
         if (!started) {
             startError = engine.lastError().ifBlank { "dj_start failed" }
@@ -106,6 +106,7 @@ fun EngineLabScreen(onBack: () -> Unit) {
             opened[0] = null
             opened[1] = null
             engine.close()
+            graph.engine.resumeOutput()
         }
     }
 

@@ -12,11 +12,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import androidx.annotation.OptIn
+import android.util.Log
 import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
 import app.weddingcue.R
 import app.weddingcue.data.AppDatabase
 import app.weddingcue.data.LibraryRepository
@@ -61,13 +58,12 @@ class AudioEngine(
     private val loadPlaceFlow = MutableStateFlow<LoadPlace?>(null)
     val loadPlace: StateFlow<LoadPlace?> = loadPlaceFlow
 
+    private val nativeHost = NativeEngineHost(app)
     private val deckA = DeckPlayer(
-        app, DeckId.A, handler, { onDeckEnded(DeckId.A) }, { onDeckError(DeckId.A) },
-        settings.snapshot().audioTrackTempo,
+        nativeHost, DeckId.A, handler, { onDeckEnded(DeckId.A) }, { onDeckError(DeckId.A) },
     )
     private val deckB = DeckPlayer(
-        app, DeckId.B, handler, { onDeckEnded(DeckId.B) }, { onDeckError(DeckId.B) },
-        settings.snapshot().audioTrackTempo,
+        nativeHost, DeckId.B, handler, { onDeckEnded(DeckId.B) }, { onDeckError(DeckId.B) },
     )
     private var cueHoldA: Job? = null
     private var cueHoldB: Job? = null
@@ -94,6 +90,7 @@ class AudioEngine(
     private var activePlaylistName: String? = null
     private var transition: MixTransition? = null
     private var ticking = false
+    private var lastStreamLogMs = 0L
     private var handlingEnd = false
     private var serviceNeeded = false
     private var writingSystemVolume = false
@@ -137,16 +134,6 @@ class AudioEngine(
     }
 
     init {
-        deckA.onSession = {
-            deckA.attachSession(it)
-            applyDeckEq(DeckId.A)
-            applyVolumes()
-        }
-        deckB.onSession = {
-            deckB.attachSession(it)
-            applyDeckEq(DeckId.B)
-            applyVolumes()
-        }
         deckA.onPlayingChanged = {
             ensureTick()
             publish()
@@ -155,8 +142,6 @@ class AudioEngine(
             ensureTick()
             publish()
         }
-        deckA.attachSession(deckA.audioSessionId())
-        deckB.attachSession(deckB.audioSessionId())
         val isolator = settings.snapshot().isolator
         deckA.setIsolator(isolator)
         deckB.setIsolator(isolator)
@@ -229,10 +214,17 @@ class AudioEngine(
         publish()
     }
 
-    @OptIn(UnstableApi::class)
     fun applyOutput(device: AudioDeviceInfo?) {
-        runCatching { deckA.player.setPreferredAudioDevice(device) }
-        runCatching { deckB.player.setPreferredAudioDevice(device) }
+        runCatching { nativeHost.setOutputDevice(device) }
+    }
+
+    fun suspendOutput() {
+        pauseAudible()
+        nativeHost.stopStream()
+    }
+
+    fun resumeOutput() {
+        nativeHost.startStream()
     }
 
     fun hasActivePlaylist(): Boolean = activePlaylistId != null
@@ -628,8 +620,7 @@ class AudioEngine(
         deck.baseRate = 1.0
         deck.endNudge()
         deck.tempo = DeckTempo(rate = 1.0, range = TempoRange.R16, masterTempo = false)
-        deck.player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-        deck.player.prepare()
+        deck.prepare(Uri.fromFile(file))
         deck.player.playWhenReady = true
         deck.player.play()
         deck.applyTempo()
@@ -1113,8 +1104,7 @@ class AudioEngine(
         deck.cueMs = 0L
         publish()
         deck.waveform = loadWaveform(item.trackId)
-        deck.player.setMediaItem(MediaItem.fromUri(uri))
-        deck.player.prepare()
+        deck.prepare(Uri.parse(uri))
         deck.player.seekTo(0)
         deck.player.playWhenReady = false
         scope.launch {
@@ -1151,7 +1141,7 @@ class AudioEngine(
         if (deck.trackId == null) return
         deck.cuePreview = false
         cancelCueHold(deckId)
-        if (manual && deck.player.playbackState == Player.STATE_ENDED) {
+        if (manual && deck.ended) {
             deck.player.seekTo(0)
         }
         if (manual && mode != PlayMode.MANUAL && deck.userUnplayed && deckId != program) {
@@ -1305,7 +1295,21 @@ class AudioEngine(
         val nowNanos = System.nanoTime()
         if (nowNanos - deckA.anchor.atNanos > 1_000_000_000L) deckA.captureAnchor()
         if (nowNanos - deckB.anchor.atNanos > 1_000_000_000L) deckB.captureAnchor()
+        logStreamIfDue()
         publish()
+    }
+
+    private fun logStreamIfDue() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastStreamLogMs < 5_000L) return
+        lastStreamLogMs = now
+        val info = nativeHost.engine.streamInfo()
+        Log.i(
+            "WeddingCueEngine",
+            "sr=${info.sampleRate} burst=${info.framesPerBurst} perf=${info.performanceLabel()} " +
+                "share=${info.sharingLabel()} mmap=${info.mmap} xruns=${info.xrunCount} " +
+                "a=${deckA.player.isPlaying} b=${deckB.player.isPlaying}",
+        )
     }
 
     private fun runSyncLock() {
@@ -1653,16 +1657,21 @@ class AudioEngine(
 
     private fun applyDeckVolume(deckId: DeckId) {
         val deck = deck(deckId)
-        val gain = if (gainAuto(deckId)) deck.autoGainLinear else MixMath.knobToLinear(gainKnob(deckId))
+        val gain = (if (gainAuto(deckId)) deck.autoGainLinear else MixMath.knobToLinear(gainKnob(deckId)))
+            .coerceIn(0.25f, 4f)
         val channel = if (deckId == DeckId.A) mixer.channelA else mixer.channelB
         val cross = MixMath.crossfadeGain(
             deckId == DeckId.A,
             mixer.crossfader,
             settings.snapshot().crossfaderCurve,
         )
-        val (volume, boost) = MixMath.playerVolumeAndBoostMb(gain, channel, cross, digitalMaster())
-        deck.player.volume = volume
-        deck.setBoost(boost)
+        val linear = (
+            gain.coerceAtLeast(0f) *
+                channel.coerceIn(0f, 1f) *
+                cross.coerceIn(0f, 1f) *
+                digitalMaster().coerceIn(0f, 1f)
+            ).coerceAtLeast(0f)
+        deck.setOutputGain(linear)
     }
 
     /** When Master drives tablet volume, keep the app path at unity to avoid double attenuation. */
@@ -1705,9 +1714,9 @@ class AudioEngine(
 
     private fun meter(deckId: DeckId): Float {
         val deck = deck(deckId)
-        if (deck.trackId == null) return 0f
+        if (deck.trackId == null || !deck.player.isPlaying) return 0f
         val fraction = if (deck.duration() <= 0L) 0f else deck.position().toFloat() / deck.duration()
-        val peak = deck.waveform?.peakAt(fraction) ?: if (deck.player.isPlaying) 0.55f else 0f
+        val peak = deck.waveform?.peakAt(fraction) ?: 0.55f
         val gain = if (gainAuto(deckId)) deck.autoGainLinear else MixMath.knobToLinear(gainKnob(deckId))
         val audibleGain = gain.coerceAtMost(1f)
         return (peak * audibleGain).coerceIn(0f, 1f)

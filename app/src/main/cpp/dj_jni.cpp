@@ -194,11 +194,23 @@ JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeSetFilter(JNIEn
   }
 }
 
+JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeSetGain(JNIEnv*, jobject, jlong handle,
+                                                                      jint deck, jfloat linear) {
+  if (handle != 0) {
+    dj_set_gain(asEngine(handle), deck, linear);
+  }
+}
+
 JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeSetFader(JNIEnv*, jobject, jlong handle,
                                                                        jint deck, jfloat linear) {
   if (handle != 0) {
     dj_set_fader(asEngine(handle), deck, linear);
   }
+}
+
+JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeSetOutputDevice(JNIEnv*, jobject,
+                                                                              jlong handle, jint deviceId) {
+  return handle == 0 ? 0 : dj_set_output_device(asEngine(handle), deviceId);
 }
 
 JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeSetXfader(JNIEnv*, jobject, jlong handle,

@@ -788,7 +788,11 @@ private fun DeckPane(
                 formatClock((deck.durationMs - deck.positionMs).coerceAtLeast(0L)),
                 style = MaterialTheme.typography.displaySmall,
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 DeckAction(
                     playIcon,
                     playLabel,
@@ -808,7 +812,11 @@ private fun DeckPane(
             Text("−${formatClock((deck.durationMs - deck.positionMs).coerceAtLeast(0L))}", style = MaterialTheme.typography.labelMedium)
         }
         TempoStrip(deck)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (ui.view == DeckView.WAVEFORM) {
                 Box(Modifier.weight(1f)) {
                     DeckAction(

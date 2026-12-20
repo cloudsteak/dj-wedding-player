@@ -440,6 +440,7 @@ struct Engine {
   std::atomic<float> xfader{0.5f};
   std::atomic<float> master{1.0f};
   std::atomic<int> outputMode{0}; // 0 internal 2ch, 1 external 4ch
+  std::atomic<int> outputDeviceId{0}; // 0 = default Android route
   std::atomic<int> engineSampleRate{48000};
   std::atomic<int> engineChannels{2};
   std::atomic<bool> alive{true};
@@ -577,10 +578,11 @@ struct Engine {
       return true;
     }
 
+    const int deviceId = outputDeviceId.load();
     bool opened =
         tryOpenStream(2, oboe::SharingMode::Exclusive, oboe::PerformanceMode::LowLatency, 48000,
-                      0) ||
-        tryOpenStream(2, oboe::SharingMode::Shared, oboe::PerformanceMode::LowLatency, 0, 0);
+                      deviceId) ||
+        tryOpenStream(2, oboe::SharingMode::Shared, oboe::PerformanceMode::LowLatency, 0, deviceId);
     if (!opened) {
       LOGE("openStream failed (stereo)");
       return false;
@@ -973,6 +975,15 @@ int dj_get_output_mode(DjEngine engine) {
 
 int dj_get_output_channels(DjEngine engine) {
   return asEngine(engine)->engineChannels.load();
+}
+
+int dj_set_output_device(DjEngine engine, int device_id) {
+  auto* e = asEngine(engine);
+  if (!e) {
+    return 0;
+  }
+  e->outputDeviceId.store(device_id < 0 ? 0 : device_id);
+  return e->openStream() ? 1 : 0;
 }
 
 int dj_load(DjEngine engine, int deck, const char* path) {
