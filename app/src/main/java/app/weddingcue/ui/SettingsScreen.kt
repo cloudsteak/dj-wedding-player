@@ -83,7 +83,7 @@ private enum class SettingsTab {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
+fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null, onEngineLab: () -> Unit = {}) {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
     val settings by graph.settings.state.collectAsState()
@@ -364,6 +364,11 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                         val debuggable = (androidx.compose.ui.platform.LocalContext.current.applicationInfo.flags and
                             android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
                         if (debuggable) {
+                            SettingCard(stringResource(R.string.engine_lab)) {
+                                Button(onClick = onEngineLab) {
+                                    Text(stringResource(R.string.engine_lab))
+                                }
+                            }
                             SettingCard(stringResource(R.string.export_grids)) {
                                 Button(onClick = { exportScope.launch { graph.library.exportGrids() } }) {
                                     Text(stringResource(R.string.export_grids))

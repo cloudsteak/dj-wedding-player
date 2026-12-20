@@ -243,6 +243,7 @@
     <string name="tempo_vinyl">Vinyl</string>
     <string name="tempo_range">±%1$d</string>
     <string name="tempo_reset">0</string>
+    <string name="engine_lab">Engine Lab</string>
     <string name="export_grids">Ütemadatok exportja</string>
     <string name="tempo_measure">Tempómérés</string>
     <string name="tempo2_sonic">T-TEMPO-2 Sonic</string>
