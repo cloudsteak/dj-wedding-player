@@ -176,27 +176,40 @@ class SettingsRepository(context: Context) {
         prefs.edit()
             .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(db))
             .putBoolean(KEY_AUTO_GAIN_QUIET, true)
+            .putBoolean(KEY_AUTO_GAIN_STEP, true)
+            .putBoolean(KEY_AUTO_GAIN_TWELVE, true)
             .apply()
         emit()
     }
 
     /**
-     * The old default aimed at −6 dB RMS, which left channel meters in the red.
-     * A stored −6 dB from that default moves to the quieter default once.
+     * Earlier defaults were −6 dB, −14 dB, and −9 dB.
+     * Each stored default moves once to −12 dB.
      */
     private fun readAutoGainDb(): Int {
         if (!prefs.contains(KEY_AUTO_GAIN_DB)) return MixMath.DEFAULT_AUTO_GAIN_DB
         val stored = prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)
         val migrated = prefs.getBoolean(KEY_AUTO_GAIN_QUIET, false)
-        if (!migrated && stored == MixMath.LEGACY_AUTO_GAIN_DB) {
+        val stepped = prefs.getBoolean(KEY_AUTO_GAIN_STEP, false)
+        val twelve = prefs.getBoolean(KEY_AUTO_GAIN_TWELVE, false)
+        val fromLegacy = !migrated && stored == MixMath.LEGACY_AUTO_GAIN_DB
+        val fromPreviousQuiet = !stepped && stored == MixMath.PREVIOUS_QUIET_AUTO_GAIN_DB
+        val fromPreviousStep = !twelve && stored == MixMath.PREVIOUS_STEP_AUTO_GAIN_DB
+        if (fromLegacy || fromPreviousQuiet || fromPreviousStep) {
             prefs.edit()
                 .putInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)
                 .putBoolean(KEY_AUTO_GAIN_QUIET, true)
+                .putBoolean(KEY_AUTO_GAIN_STEP, true)
+                .putBoolean(KEY_AUTO_GAIN_TWELVE, true)
                 .apply()
             return MixMath.DEFAULT_AUTO_GAIN_DB
         }
-        if (!migrated) {
-            prefs.edit().putBoolean(KEY_AUTO_GAIN_QUIET, true).apply()
+        if (!migrated || !stepped || !twelve) {
+            prefs.edit()
+                .putBoolean(KEY_AUTO_GAIN_QUIET, true)
+                .putBoolean(KEY_AUTO_GAIN_STEP, true)
+                .putBoolean(KEY_AUTO_GAIN_TWELVE, true)
+                .apply()
         }
         return MixMath.clampAutoGainDb(stored)
     }
@@ -310,6 +323,8 @@ class SettingsRepository(context: Context) {
             .putInt(KEY_Q_OVERLAP, MixMath.clampOverlap(saved.queueOverlap))
             .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(saved.autoGainDb))
             .putBoolean(KEY_AUTO_GAIN_QUIET, true)
+            .putBoolean(KEY_AUTO_GAIN_STEP, true)
+            .putBoolean(KEY_AUTO_GAIN_TWELVE, true)
             .putBoolean(KEY_SMART_CUE, saved.smartCue)
             .putBoolean(KEY_GATE_CUE, saved.gateCue)
             .putBoolean(KEY_QUANTIZE, saved.quantize)
@@ -455,6 +470,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_Q_OVERLAP = "queue_overlap"
         private const val KEY_AUTO_GAIN_DB = "auto_gain_db"
         private const val KEY_AUTO_GAIN_QUIET = "auto_gain_quiet"
+        private const val KEY_AUTO_GAIN_STEP = "auto_gain_step"
+        private const val KEY_AUTO_GAIN_TWELVE = "auto_gain_twelve"
         private const val KEY_SMART_CUE = "smart_cue"
         private const val KEY_GATE_CUE = "gate_cue"
         private const val KEY_QUANTIZE = "quantize"

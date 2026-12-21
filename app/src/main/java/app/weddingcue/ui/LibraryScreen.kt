@@ -585,13 +585,7 @@ private fun DownloadedTrackRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        track.bpm?.let { bpm ->
-            Text(
-                stringResource(if (track.tempoStable) R.string.bpm_value else R.string.bpm_unstable, bpm),
-                modifier = Modifier.padding(end = 8.dp),
-                maxLines = 1,
-            )
-        }
+        TrackFacts(track)
         namedArtist(track.artist)?.let { artist ->
             Text(
                 artist,
@@ -935,13 +929,7 @@ private fun TrackRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        track.bpm?.let { bpm ->
-            Text(
-                stringResource(if (track.tempoStable) R.string.bpm_value else R.string.bpm_unstable, bpm),
-                modifier = Modifier.padding(end = 8.dp),
-                maxLines = 1,
-            )
-        }
+        TrackFacts(track)
         namedArtist(track.artist)?.let { artist ->
             Text(
                 artist,
@@ -983,6 +971,21 @@ private fun TrackRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun TrackFacts(track: TrackEntity) {
+    val settings by LocalGraph.current.settings.state.collectAsState()
+    track.musicalKey?.let { keyName ->
+        Text(settings.keyNotation.format(keyName), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
+    }
+    track.bpm?.let { bpm ->
+        Text(
+            stringResource(if (track.tempoStable) R.string.bpm_value else R.string.bpm_unstable, bpm),
+            modifier = Modifier.padding(end = 8.dp),
+            maxLines = 1,
+        )
     }
 }
 

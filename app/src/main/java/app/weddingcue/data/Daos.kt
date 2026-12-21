@@ -177,8 +177,14 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlist_entries WHERE playlistId = :playlistId ORDER BY position")
     suspend fun entries(playlistId: String): List<PlaylistEntryEntity>
 
+    @Query("SELECT * FROM playlist_entries WHERE trackId = :trackId")
+    suspend fun entriesForTrack(trackId: String): List<PlaylistEntryEntity>
+
     @Query("SELECT trackId FROM playlist_entries WHERE playlistId = :playlistId")
     suspend fun trackIds(playlistId: String): List<String>
+
+    @Query("UPDATE playlist_entries SET trackId = :trackId, playUri = :playUri WHERE entryId = :entryId")
+    suspend fun retargetEntry(entryId: String, trackId: String, playUri: String?)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEntry(entry: PlaylistEntryEntity)
@@ -224,6 +230,12 @@ interface QueueDao {
 
     @Query("SELECT * FROM queue_entries ORDER BY position")
     suspend fun entries(): List<QueueEntryEntity>
+
+    @Query("SELECT * FROM queue_entries WHERE trackId = :trackId")
+    suspend fun entriesForTrack(trackId: String): List<QueueEntryEntity>
+
+    @Query("UPDATE queue_entries SET trackId = :trackId, playUri = :playUri WHERE entryId = :entryId")
+    suspend fun retarget(entryId: String, trackId: String, playUri: String?)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entry: QueueEntryEntity)

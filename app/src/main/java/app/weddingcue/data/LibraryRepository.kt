@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 class LibraryRepository(
@@ -40,12 +42,16 @@ class LibraryRepository(
 
     private var gridUpdateArmed = false
     private var gridUpdateSawWork = false
+    private val libraryLock = Mutex()
 
     init {
         val stored = analysisPrefs().getInt(BEAT_GRID_VERSION, 0)
         if (stored in 1 until BeatGrid.VERSION) _gridUpdateNeeded.value = true
         scope.launch {
             analyzer.remaining.collect { count -> onAnalyzerRemaining(count) }
+        }
+        scope.launch(Dispatchers.IO) {
+            libraryLock.withLock { collapseTabletDuplicates() }
         }
     }
 
@@ -316,31 +322,155 @@ class LibraryRepository(
     }
 
     private suspend fun storeFound(folderUri: String, found: List<TrackEntity>, dropMissingMedia: Boolean) {
-        val keep = found.map { it.id }.toHashSet()
-        for (track in found) {
-            val existing = db.tracks().get(track.id)
-            db.tracks().upsert(
-                track.copy(
-                    bpm = existing?.bpm,
-                    firstBeatMs = existing?.firstBeatMs,
-                    rms = existing?.rms,
-                    analysisState = existing?.analysisState ?: "none",
-                    musicalKey = existing?.musicalKey,
-                ),
-            )
-            val needsKey = existing?.musicalKey == null
-            if (track.readable && (existing?.analysisState != "ready" || needsKey)) analyzer.enqueue(track.id)
+        libraryLock.withLock {
+            val unique = uniqueTabletFiles(found)
+            for (track in unique) rememberTabletTrack(track)
+            collapseTabletDuplicates()
+            if (!dropMissingMedia) return@withLock
+            val gone = ArrayList<String>()
+            for (id in db.tracks().idsInFolder(folderUri)) {
+                val stored = db.tracks().get(id) ?: continue
+                val stillPresent = unique.any { foundTrack ->
+                    sameTabletFile(stored.fileName, stored.sizeBytes, foundTrack.fileName, foundTrack.sizeBytes)
+                }
+                if (stillPresent) continue
+                val uri = stored.playUri
+                val picked = uri != null && !uri.startsWith("content://media/") && uriExists(uri)
+                if (!picked) gone += id
+            }
+            forgetTracks(gone)
         }
-        if (!dropMissingMedia) return
-        val gone = ArrayList<String>()
-        for (id in db.tracks().idsInFolder(folderUri)) {
-            if (id in keep) continue
-            val uri = db.tracks().get(id)?.playUri
-            val picked = uri != null && !uri.startsWith("content://media/") && uriExists(uri)
-            if (!picked) gone += id
-        }
-        forgetTracks(gone)
     }
+
+    /**
+     * Same file name and size is the same tablet song, even when MediaStore
+     * or another folder hands back a different URI.
+     */
+    private suspend fun rememberTabletTrack(track: TrackEntity): String {
+        val sameId = db.tracks().get(track.id)
+        val twin = sameId ?: findTabletTwin(track)
+        if (twin != null && twin.id != track.id && uriAlive(twin.playUri)) {
+            if (twin.readable && (twin.analysisState != "ready" || twin.musicalKey == null)) {
+                analyzer.enqueue(twin.id)
+            }
+            return twin.id
+        }
+        val kept = if (twin != null && twin.id != track.id) twin else sameId
+        val stored = track.copy(
+            id = kept?.id ?: track.id,
+            bpm = kept?.bpm,
+            firstBeatMs = kept?.firstBeatMs,
+            rms = kept?.rms,
+            analysisState = kept?.analysisState ?: "none",
+            musicalKey = kept?.musicalKey,
+            downbeatBeatIndex = kept?.downbeatBeatIndex ?: 0,
+            downbeatConfident = kept?.downbeatConfident ?: true,
+            tempoStable = kept?.tempoStable ?: true,
+            gridLocked = kept?.gridLocked ?: false,
+        )
+        db.tracks().upsert(stored)
+        if (kept != null && kept.id != track.id) {
+            copyWaveform(kept.id, stored.id)
+            retargetLists(kept.id, stored.id, stored.playUri)
+        }
+        val needsKey = stored.musicalKey == null
+        if (stored.readable && (stored.analysisState != "ready" || needsKey)) analyzer.enqueue(stored.id)
+        return stored.id
+    }
+
+    private suspend fun findTabletTwin(track: TrackEntity): TrackEntity? {
+        val twins = db.tracks().all().filter { other ->
+            other.source == "tablet" &&
+                other.id != track.id &&
+                sameTabletFile(other.fileName, other.sizeBytes, track.fileName, track.sizeBytes)
+        }
+        return twins.reduceOrNull { best, next -> preferredTabletCopy(best, next, ::uriAlive) }
+    }
+
+    private suspend fun collapseTabletDuplicates() {
+        val remaining = db.tracks().all().filter { it.source == "tablet" }.toMutableList()
+        while (remaining.isNotEmpty()) {
+            val track = remaining.removeAt(0)
+            val twins = remaining.filter { sameTabletFile(it.fileName, it.sizeBytes, track.fileName, track.sizeBytes) }
+            if (twins.isEmpty()) continue
+            remaining.removeAll(twins.toSet())
+            var kept = track
+            for (twin in twins) {
+                val current = db.tracks().get(kept.id) ?: kept
+                val other = db.tracks().get(twin.id) ?: twin
+                kept = preferredTabletCopy(current, other, ::uriAlive)
+                val dropped = if (kept.id == current.id) other else current
+                mergeTabletCopy(kept, dropped)
+                kept = db.tracks().get(kept.id) ?: kept
+            }
+        }
+    }
+
+    private suspend fun mergeTabletCopy(kept: TrackEntity, dropped: TrackEntity) {
+        var survivor = kept
+        if (!uriAlive(survivor.playUri) && uriAlive(dropped.playUri)) {
+            survivor = survivor.copy(
+                playUri = dropped.playUri,
+                folderUri = dropped.folderUri ?: survivor.folderUri,
+                readable = dropped.readable,
+            )
+        }
+        if (survivor.bpm == null && dropped.bpm != null) {
+            survivor = survivor.copy(
+                bpm = dropped.bpm,
+                firstBeatMs = dropped.firstBeatMs,
+                rms = dropped.rms,
+                analysisState = dropped.analysisState,
+                musicalKey = dropped.musicalKey ?: survivor.musicalKey,
+                downbeatBeatIndex = dropped.downbeatBeatIndex,
+                downbeatConfident = dropped.downbeatConfident,
+                tempoStable = dropped.tempoStable,
+                gridLocked = dropped.gridLocked || survivor.gridLocked,
+                durationMs = if (survivor.durationMs > 0L) survivor.durationMs else dropped.durationMs,
+            )
+        } else if (survivor.musicalKey == null && dropped.musicalKey != null) {
+            survivor = survivor.copy(musicalKey = dropped.musicalKey)
+        }
+        db.tracks().upsert(survivor)
+        copyWaveform(dropped.id, survivor.id)
+        val keptSlots = db.cues().forTrack(survivor.id).map { it.slot }.toHashSet()
+        for (cue in db.cues().forTrack(dropped.id)) {
+            if (cue.slot !in keptSlots) db.cues().upsert(cue.copy(trackId = survivor.id))
+        }
+        retargetLists(dropped.id, survivor.id, survivor.playUri)
+        db.cues().deleteTrack(dropped.id)
+        WaveformStore.file(context, dropped.id).delete()
+        db.tracks().delete(dropped.id)
+        if (survivor.readable && survivor.playUri != null && (survivor.analysisState != "ready" || survivor.musicalKey == null)) {
+            analyzer.enqueue(survivor.id)
+        }
+    }
+
+    private suspend fun retargetLists(droppedId: String, keptId: String, playUri: String?) {
+        if (droppedId == keptId) return
+        val playlists = LinkedHashSet<String>()
+        for (entry in db.playlists().entriesForTrack(droppedId)) {
+            playlists += entry.playlistId
+            val already = db.playlists().trackIds(entry.playlistId).contains(keptId)
+            if (already) db.playlists().deleteEntry(entry.entryId)
+            else db.playlists().retargetEntry(entry.entryId, keptId, playUri)
+        }
+        for (playlistId in playlists) reindexPlaylist(playlistId)
+        for (entry in db.queue().entriesForTrack(droppedId)) {
+            db.queue().retarget(entry.entryId, keptId, playUri)
+        }
+    }
+
+    private fun copyWaveform(fromId: String, toId: String) {
+        if (fromId == toId) return
+        val source = WaveformStore.file(context, fromId)
+        val target = WaveformStore.file(context, toId)
+        if (source.exists() && source.length() >= 20 && (!target.exists() || target.length() < 20)) {
+            runCatching { source.copyTo(target, overwrite = true) }
+        }
+    }
+
+    private fun uriAlive(value: String?): Boolean = value != null && uriExists(value)
 
     private suspend fun forgetTracks(ids: Collection<String>) {
         if (ids.isEmpty()) return
@@ -587,4 +717,34 @@ internal fun gridUpdateChoice(storedVersion: Int, currentVersion: Int, measuredT
     if (storedVersion >= currentVersion) return GridUpdateChoice.UpToDate
     if (measuredTracks <= 0) return GridUpdateChoice.Stamp
     return GridUpdateChoice.Ask
+}
+
+/** Same tablet song: file name, ignoring case, and size when both sizes are known. */
+internal fun sameTabletFile(nameA: String, sizeA: Long, nameB: String, sizeB: Long): Boolean {
+    if (!nameA.trim().equals(nameB.trim(), ignoreCase = true)) return false
+    if (sizeA > 0L && sizeB > 0L) return sizeA == sizeB
+    return true
+}
+
+internal fun uniqueTabletFiles(tracks: List<TrackEntity>): List<TrackEntity> {
+    val kept = ArrayList<TrackEntity>()
+    for (track in tracks) {
+        if (kept.any { sameTabletFile(it.fileName, it.sizeBytes, track.fileName, track.sizeBytes) }) continue
+        kept += track
+    }
+    return kept
+}
+
+internal fun preferredTabletCopy(
+    a: TrackEntity,
+    b: TrackEntity,
+    uriAlive: (String?) -> Boolean,
+): TrackEntity {
+    val aReady = a.analysisState == "ready" && a.bpm != null
+    val bReady = b.analysisState == "ready" && b.bpm != null
+    if (aReady != bReady) return if (aReady) a else b
+    val aAlive = uriAlive(a.playUri)
+    val bAlive = uriAlive(b.playUri)
+    if (aAlive != bAlive) return if (aAlive) a else b
+    return if (a.id <= b.id) a else b
 }
