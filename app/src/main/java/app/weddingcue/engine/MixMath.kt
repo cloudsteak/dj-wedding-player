@@ -73,6 +73,22 @@ object MixMath {
 
     private fun cosineDown(t: Float): Float = ((cos(t * PI) + 1.0) / 2.0).toFloat()
 
+    /**
+     * Manual play on the only loaded deck should be heard. A crossfader left
+     * on the empty side would otherwise mute the master while the channel meter
+     * still moves.
+     */
+    fun manualPlayNeedsOpenCrossfader(
+        deckA: Boolean,
+        crossfader: Float,
+        curve: CrossfaderCurve,
+        otherLoaded: Boolean,
+        otherPlaying: Boolean,
+    ): Boolean {
+        if (otherLoaded || otherPlaying) return false
+        return crossfadeGain(deckA, crossfader, curve) < 0.999f
+    }
+
     fun knobToLinear(knob: Float): Float {
         val db = (knob.coerceIn(0f, 1f) * 24f) - 12f
         return 10.0.pow(db / 20.0).toFloat()

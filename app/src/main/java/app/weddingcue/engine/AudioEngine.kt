@@ -235,7 +235,14 @@ class AudioEngine(
         armed = null
         transition = null
         if (next == PlayMode.MANUAL) {
-            publish()
+            // Queue and playlist park the crossfader on the program deck.
+            // Manual starts from the middle so the deck that is played is heard.
+            if (!anyPlaying()) {
+                setCrossfader(0.5f, fromUser = false)
+                persistMixer()
+            } else {
+                publish()
+            }
             return
         }
         scope.launch {
@@ -880,6 +887,23 @@ class AudioEngine(
         publish()
     }
 
+    private fun openCrossfaderIfSilent(deckId: DeckId) {
+        val other = deck(deckId.other())
+        val otherPlaying = other.player.isPlaying || other.pendingStart
+        if (!MixMath.manualPlayNeedsOpenCrossfader(
+                deckId == DeckId.A,
+                mixer.crossfader,
+                settings.snapshot().crossfaderCurve,
+                other.trackId != null,
+                otherPlaying,
+            )
+        ) {
+            return
+        }
+        setCrossfader(0.5f, fromUser = false)
+        persistMixer()
+    }
+
     fun setCrossfaderCurve(curve: CrossfaderCurve) {
         settings.setCrossfaderCurve(curve)
         applyVolumes()
@@ -1157,6 +1181,9 @@ class AudioEngine(
         deck.userUnplayed = false
         deck.acceptEnd = true
         requestFocus()
+        if (manual && mode == PlayMode.MANUAL) {
+            openCrossfaderIfSilent(deckId)
+        }
         val other = deck(deckId.other())
         if (autoSync && canSync(deck, other)) {
             matchFollower(

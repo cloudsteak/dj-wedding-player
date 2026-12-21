@@ -1063,7 +1063,7 @@ private fun Waveform.bandColor(index: Int, fallback: Color): Color {
     return fallback
 }
 
-const val WAVEFORM_WINDOW_DEFAULT_MS = 12_000L
+const val WAVEFORM_WINDOW_DEFAULT_MS = 2_800L
 const val WAVEFORM_WINDOW_MIN_MS = 2_000L
 const val WAVEFORM_WINDOW_MAX_MS = 60_000L
 

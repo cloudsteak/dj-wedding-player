@@ -54,6 +54,18 @@ class PlaybackRulesTest {
     }
 
     @Test
+    fun manualPlayOpensACrossfaderParkedOnTheEmptyDeck() {
+        val curve = CrossfaderCurve.SLOW_FADE
+        assertTrue(MixMath.manualPlayNeedsOpenCrossfader(true, 1f, curve, otherLoaded = false, otherPlaying = false))
+        assertTrue(MixMath.manualPlayNeedsOpenCrossfader(true, 0.98f, curve, otherLoaded = false, otherPlaying = false))
+        assertTrue(MixMath.manualPlayNeedsOpenCrossfader(false, 0f, curve, otherLoaded = false, otherPlaying = false))
+        assertFalse(MixMath.manualPlayNeedsOpenCrossfader(true, 0.5f, curve, otherLoaded = false, otherPlaying = false))
+        assertFalse(MixMath.manualPlayNeedsOpenCrossfader(true, 0f, curve, otherLoaded = false, otherPlaying = false))
+        assertFalse(MixMath.manualPlayNeedsOpenCrossfader(true, 1f, curve, otherLoaded = true, otherPlaying = false))
+        assertFalse(MixMath.manualPlayNeedsOpenCrossfader(true, 1f, curve, otherLoaded = false, otherPlaying = true))
+    }
+
+    @Test
     fun playerVolumeNeverExceedsOne() {
         val (hot, boost) = MixMath.playerVolumeAndBoostMb(4f, 1f, 1f, 1f)
         assertTrue(hot <= 1f)

@@ -331,13 +331,13 @@ object WaveformAnalysis {
     }
 
     /**
-     * Stretch the loud end of a normalized waveform so kicks still separate
-     * on brickwalled masters, and keep the tips inside the view.
+     * Keep quiet passages visible. A hard floor made those parts look empty
+     * even when the file still has a small peak there.
      */
     fun displayLevel(value: Float): Float {
         val x = value.coerceIn(0f, 1f)
-        val lifted = ((x - DISPLAY_FLOOR) / (1f - DISPLAY_FLOOR)).coerceIn(0f, 1f)
-        return lifted.pow(1.2f)
+        if (x <= 0f) return 0f
+        return x.pow(0.85f)
     }
 
     fun bandHalfWidth(value: Float, width: Float, fraction: Float): Float =
@@ -346,8 +346,7 @@ object WaveformAnalysis {
     fun rgbHalfWidth(peak: Float, width: Float): Float =
         displayLevel(peak) * width * WAVE_HALF
 
-    const val WAVE_HALF = 0.30f
-    private const val DISPLAY_FLOOR = 0.28f
+    const val WAVE_HALF = 0.40f
 
     data class BandSample(val low: Float, val mid: Float, val high: Float, val peak: Float)
 
