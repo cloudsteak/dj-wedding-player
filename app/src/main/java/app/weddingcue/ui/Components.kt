@@ -984,13 +984,18 @@ private fun DrawScope.drawGridLines(
     while (beatAt <= toMs && beatAt <= durationMs && drawn < 4_000) {
         if (beatAt >= 0.0) {
             val bar = Math.floorMod(index - downbeatBeatIndex, 4) == 0
-            val color = Color.White.copy(alpha = if (bar) 0.60f else 0.22f)
-            val stroke = if (bar) 2f else 1f
+            val color = Color.White.copy(alpha = if (bar) 0.95f else 0.62f)
+            val stroke = if (bar) 2.5f else 1.5f
+            val halo = Color.Black.copy(alpha = if (bar) 0.70f else 0.45f)
             if (vertical) {
                 val y = size.height * (0.5f + ((beatAt - (fromMs + toMs) / 2.0) / (toMs - fromMs)).toFloat())
-                if (y in 0f..size.height) drawLine(color, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
+                if (y in 0f..size.height) {
+                    drawLine(halo, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke + 2.5f)
+                    drawLine(color, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
+                }
             } else {
                 val x = (beatAt / durationMs * size.width).toFloat()
+                drawLine(halo, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke + 2f)
                 drawLine(color, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke)
             }
         }

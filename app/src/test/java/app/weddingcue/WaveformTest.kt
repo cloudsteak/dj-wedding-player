@@ -134,6 +134,20 @@ class WaveformTest {
     }
 
     @Test
+    fun loudWaveformKeepsBeatContrastAndStaysInsideTheView() {
+        val width = 400f
+        val quiet = WaveformAnalysis.rgbHalfWidth(0.45f, width)
+        val body = WaveformAnalysis.rgbHalfWidth(0.82f, width)
+        val kick = WaveformAnalysis.rgbHalfWidth(1f, width)
+        assertTrue(kick < width * 0.32f)
+        assertTrue(kick > body)
+        assertTrue(body > quiet)
+        assertTrue(kick - body > width * 0.04f)
+        assertEquals(0f, WaveformAnalysis.displayLevel(0.2f), 0.001f)
+        assertEquals(1f, WaveformAnalysis.displayLevel(1f), 0.001f)
+    }
+
+    @Test
     fun yForAndTimeForAreInverseWithinHalfAPixel() {
         val position = 12_000.0
         val window = 2_000.0

@@ -15,7 +15,7 @@ import kotlin.math.sqrt
  */
 object BeatGrid {
     /** Bump when the detector changes, so stored grids are measured again. */
-    const val VERSION = 6
+    const val VERSION = 7
 
     /**
      * The bass onset peaks after the kick. Subtracted once, after the fit.
@@ -25,6 +25,8 @@ object BeatGrid {
      * +1.000, +1.455, +1.000 and +1.000 ms. This constant is the median of those four.
      */
     private const val ODF_LATENCY_MS = 1.0
+    private const val RHYTHM_RATIO = 3.0
+    private const val LIMITED_RHYTHM_RATIO = 1.30
 
     data class Result(
         val bpm: Float,
@@ -35,6 +37,13 @@ object BeatGrid {
     )
 
     fun detect(bass: FloatArray, hopMs: Float): Result? {
+        detectOn(bass, hopMs, RHYTHM_RATIO)?.let { return it }
+        // A 5 ms hop still follows the bass waveform. Smooth across about 60 ms
+        // so a limited master shows kick onsets instead of the low-note cycle.
+        return detectOn(smoothEnvelope(bass, hopMs), hopMs, LIMITED_RHYTHM_RATIO)
+    }
+
+    private fun detectOn(bass: FloatArray, hopMs: Float, rhythmRatio: Double): Result? {
         if (hopMs <= 0f || bass.size < (6_000f / hopMs).toInt()) return null
         val onset = onsets(bass)
         val minLag = (60_000f / 180f / hopMs).roundToInt().coerceAtLeast(1)
@@ -42,7 +51,7 @@ object BeatGrid {
         if (maxLag <= minLag) return null
         val raw = autocorrelate(onset, minLag, maxLag)
         val bestLag = (minLag..maxLag).maxBy { raw[it] }
-        if (!hasRhythm(raw, minLag, maxLag, bestLag)) return null
+        if (!hasRhythm(raw, minLag, maxLag, bestLag, rhythmRatio)) return null
         val chosen = choosePeriod(raw, bestLag, minLag, maxLag, onset, hopMs) ?: return null
         val period = 60_000.0 / chosen.bpm / hopMs
         val phase = bestPhase(onset, period) ?: 0.0
@@ -137,8 +146,17 @@ object BeatGrid {
         return value
     }
 
-    /** A real period stands above the other lags. Silence and noise do not. */
-    private fun hasRhythm(raw: DoubleArray, minLag: Int, maxLag: Int, bestLag: Int): Boolean {
+    /**
+     * A real period stands above the other lags. Silence and noise do not.
+     * Limited masters peak around 1.4–2.1 times the mean; noise stays near 1.1.
+     */
+    private fun hasRhythm(
+        raw: DoubleArray,
+        minLag: Int,
+        maxLag: Int,
+        bestLag: Int,
+        rhythmRatio: Double,
+    ): Boolean {
         if (bestLag !in raw.indices || raw[bestLag] <= 0.0 || maxLag < minLag) return false
         var sum = 0.0
         var count = 0
@@ -147,7 +165,21 @@ object BeatGrid {
             count++
         }
         if (count == 0) return false
-        return raw[bestLag] > (sum / count) * 3.0
+        return raw[bestLag] > (sum / count) * rhythmRatio
+    }
+
+    /** Centered average, about 60 ms, so a limited master still shows the kick. */
+    private fun smoothEnvelope(bass: FloatArray, hopMs: Float): FloatArray {
+        val radius = (30f / hopMs).roundToInt().coerceIn(1, 8)
+        val out = FloatArray(bass.size)
+        for (index in bass.indices) {
+            val from = (index - radius).coerceAtLeast(0)
+            val to = (index + radius).coerceAtMost(bass.lastIndex)
+            var sum = 0.0
+            for (at in from..to) sum += bass[at]
+            out[index] = (sum / (to - from + 1)).toFloat()
+        }
+        return out
     }
 
     private fun parabolic(scores: DoubleArray, lag: Int): Double {

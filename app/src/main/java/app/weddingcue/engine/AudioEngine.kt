@@ -1216,6 +1216,11 @@ class AudioEngine(
             publish()
             return
         }
+        val finishedEntryId = if (sequenceKind == PlayMode.QUEUE) {
+            sequence.getOrNull(cursor)?.entryId
+        } else {
+            null
+        }
         val mix = transition
         if (mix != null && mix.from == deckId) {
             val incoming = deck(mix.to)
@@ -1234,16 +1239,19 @@ class AudioEngine(
             armed = null
             setCrossfader(if (program == DeckId.B) 1f else 0f, fromUser = false)
             persistMixer()
+            consumePlayedQueueEntry(finishedEntryId)
             publish()
             return
         }
         val reserved = deck(program.other()).userUnplayed
         if (currentAutomix() && reserved) {
+            consumePlayedQueueEntry(finishedEntryId)
             publish()
             return
         }
         val next = nextInSequence()
         if (next == null) {
+            consumePlayedQueueEntry(finishedEntryId)
             publish()
             return
         }
@@ -1260,6 +1268,17 @@ class AudioEngine(
             setCrossfader(if (program == DeckId.B) 1f else 0f, fromUser = false)
             persistMixer()
             loadPrepared(program, sequence[next], byUser = false, autoStart = true)
+        }
+        consumePlayedQueueEntry(finishedEntryId)
+    }
+
+    /** A queue song leaves the list once it has played through. Playlists stay intact. */
+    private fun consumePlayedQueueEntry(entryId: String?) {
+        if (entryId == null || mode != PlayMode.QUEUE) return
+        scope.launch {
+            lists.removeQueue(entryId)
+            refreshSequence()
+            publish()
         }
     }
 

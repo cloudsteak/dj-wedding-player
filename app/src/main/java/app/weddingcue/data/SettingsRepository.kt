@@ -173,8 +173,32 @@ class SettingsRepository(context: Context) {
     }
 
     fun setAutoGainDb(db: Int) {
-        prefs.edit().putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(db)).apply()
+        prefs.edit()
+            .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(db))
+            .putBoolean(KEY_AUTO_GAIN_QUIET, true)
+            .apply()
         emit()
+    }
+
+    /**
+     * The old default aimed at −6 dB RMS, which left channel meters in the red.
+     * A stored −6 dB from that default moves to the quieter default once.
+     */
+    private fun readAutoGainDb(): Int {
+        if (!prefs.contains(KEY_AUTO_GAIN_DB)) return MixMath.DEFAULT_AUTO_GAIN_DB
+        val stored = prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)
+        val migrated = prefs.getBoolean(KEY_AUTO_GAIN_QUIET, false)
+        if (!migrated && stored == MixMath.LEGACY_AUTO_GAIN_DB) {
+            prefs.edit()
+                .putInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)
+                .putBoolean(KEY_AUTO_GAIN_QUIET, true)
+                .apply()
+            return MixMath.DEFAULT_AUTO_GAIN_DB
+        }
+        if (!migrated) {
+            prefs.edit().putBoolean(KEY_AUTO_GAIN_QUIET, true).apply()
+        }
+        return MixMath.clampAutoGainDb(stored)
     }
 
     fun setSmartCue(enabled: Boolean) {
@@ -285,6 +309,7 @@ class SettingsRepository(context: Context) {
             .putInt(KEY_PL_OVERLAP, MixMath.clampOverlap(saved.playlistOverlap))
             .putInt(KEY_Q_OVERLAP, MixMath.clampOverlap(saved.queueOverlap))
             .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(saved.autoGainDb))
+            .putBoolean(KEY_AUTO_GAIN_QUIET, true)
             .putBoolean(KEY_SMART_CUE, saved.smartCue)
             .putBoolean(KEY_GATE_CUE, saved.gateCue)
             .putBoolean(KEY_QUANTIZE, saved.quantize)
@@ -372,7 +397,7 @@ class SettingsRepository(context: Context) {
             playlistLoop = prefs.getBoolean(KEY_PL_LOOP, false),
             playlistOverlap = MixMath.clampOverlap(prefs.getInt(KEY_PL_OVERLAP, MixMath.DEFAULT_OVERLAP)),
             queueOverlap = MixMath.clampOverlap(prefs.getInt(KEY_Q_OVERLAP, MixMath.DEFAULT_OVERLAP)),
-            autoGainDb = MixMath.clampAutoGainDb(prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)),
+            autoGainDb = readAutoGainDb(),
             smartCue = prefs.getBoolean(KEY_SMART_CUE, false),
             gateCue = prefs.getBoolean(KEY_GATE_CUE, false),
             quantize = prefs.getBoolean(KEY_QUANTIZE, true),
@@ -429,6 +454,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_PL_OVERLAP = "playlist_overlap"
         private const val KEY_Q_OVERLAP = "queue_overlap"
         private const val KEY_AUTO_GAIN_DB = "auto_gain_db"
+        private const val KEY_AUTO_GAIN_QUIET = "auto_gain_quiet"
         private const val KEY_SMART_CUE = "smart_cue"
         private const val KEY_GATE_CUE = "gate_cue"
         private const val KEY_QUANTIZE = "quantize"

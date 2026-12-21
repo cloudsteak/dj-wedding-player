@@ -17,9 +17,11 @@ object MixMath {
     const val OVERLAP_MAX = 30
     const val DEFAULT_OVERLAP = 8
     const val DEFAULT_MASTER = 0.75f
-    const val AUTO_GAIN_DB_MIN = -12
-    const val AUTO_GAIN_DB_MAX = 0
-    const val DEFAULT_AUTO_GAIN_DB = -6
+    const val AUTO_GAIN_DB_MIN = -18
+    const val AUTO_GAIN_DB_MAX = -6
+    const val DEFAULT_AUTO_GAIN_DB = -14
+    /** Previous default. Stored −6 dB is moved to the quieter default once. */
+    const val LEGACY_AUTO_GAIN_DB = -6
 
     fun clampAutoGainDb(db: Int): Int = db.coerceIn(AUTO_GAIN_DB_MIN, AUTO_GAIN_DB_MAX)
 
@@ -80,7 +82,7 @@ object MixMath {
 
     /**
      * One-shot loudness match. Quiet tracks are boosted, hot tracks are cut.
-     * [targetDb] is the RMS level, from 0 dBFS down to −12 dBFS. −6 is the start.
+     * [targetDb] is the RMS level, from −6 dBFS down to −18 dBFS. −14 is the start.
      */
     fun autoGainLinear(rms: Float, targetDb: Int = DEFAULT_AUTO_GAIN_DB): Float {
         if (rms <= 0.0001f) return 1f

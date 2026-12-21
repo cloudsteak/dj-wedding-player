@@ -302,9 +302,11 @@ class PlaybackRulesTest {
         assertTrue(quiet > hot)
         assertTrue(quiet in 0.25f..4f)
         assertTrue(hot in 0.25f..4f)
-        assertTrue(MixMath.autoGainLinear(0.2f, -6) > MixMath.autoGainLinear(0.2f, -12))
-        assertEquals(0, MixMath.clampAutoGainDb(4))
-        assertEquals(-12, MixMath.clampAutoGainDb(-20))
+        assertTrue(MixMath.autoGainLinear(0.2f, -6) > MixMath.autoGainLinear(0.2f, -14))
+        assertEquals(-6, MixMath.clampAutoGainDb(4))
+        assertEquals(-18, MixMath.clampAutoGainDb(-20))
+        assertEquals(-14, MixMath.DEFAULT_AUTO_GAIN_DB)
+        assertTrue(MixMath.autoGainLinear(0.25f) < 1f)
     }
 
     @Test

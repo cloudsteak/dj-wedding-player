@@ -330,11 +330,24 @@ object WaveformAnalysis {
         )
     }
 
+    /**
+     * Stretch the loud end of a normalized waveform so kicks still separate
+     * on brickwalled masters, and keep the tips inside the view.
+     */
+    fun displayLevel(value: Float): Float {
+        val x = value.coerceIn(0f, 1f)
+        val lifted = ((x - DISPLAY_FLOOR) / (1f - DISPLAY_FLOOR)).coerceIn(0f, 1f)
+        return lifted.pow(1.2f)
+    }
+
     fun bandHalfWidth(value: Float, width: Float, fraction: Float): Float =
-        value.coerceIn(0f, 1f) * width * fraction
+        displayLevel(value) * width * fraction * (WAVE_HALF / 0.47f)
 
     fun rgbHalfWidth(peak: Float, width: Float): Float =
-        peak.coerceIn(0f, 1f).pow(0.8f) * width * 0.47f
+        displayLevel(peak) * width * WAVE_HALF
+
+    const val WAVE_HALF = 0.30f
+    private const val DISPLAY_FLOOR = 0.28f
 
     data class BandSample(val low: Float, val mid: Float, val high: Float, val peak: Float)
 
