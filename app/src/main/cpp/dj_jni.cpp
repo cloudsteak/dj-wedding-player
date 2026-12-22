@@ -306,6 +306,11 @@ JNIEXPORT jstring JNICALL Java_app_weddingcue_engine_DjEngine_nativeLastError(JN
   return env->NewStringUTF(err ? err : "");
 }
 
+JNIEXPORT jfloat JNICALL Java_app_weddingcue_engine_DjEngine_nativeGetMeter(JNIEnv*, jobject, jlong handle,
+                                                                         jint deck) {
+  return handle == 0 ? 0.f : dj_get_meter(asEngine(handle), deck);
+}
+
 JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeGetLevel(JNIEnv* env, jobject, jlong handle,
                                                                        jint deck, jfloatArray loudnessDb,
                                                                        jfloatArray peakDb) {

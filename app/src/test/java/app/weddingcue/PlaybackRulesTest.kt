@@ -330,6 +330,10 @@ class PlaybackRulesTest {
         val quietThenLoud = MixMath.autoGainLinear(0.5f)
         val wholeSongWouldBoost = MixMath.autoGainLinear(0.2f)
         assertTrue(quietThenLoud < wholeSongWouldBoost)
+        val target = MixMath.autoGainLinear(0.25f)
+        val matched = 0.25f * target
+        assertEquals(1f, MixMath.meterFromLoudness(matched), 0.02f)
+        assertTrue(MixMath.meterFromLoudness(matched / 2f) < 0.6f)
     }
 
     @Test

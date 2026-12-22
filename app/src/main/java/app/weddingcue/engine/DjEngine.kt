@@ -99,6 +99,8 @@ class DjEngine : AutoCloseable {
     fun getLevel(deck: Int, loudnessDb: FloatArray, peakDb: FloatArray) =
         nativeGetLevel(handle, deck, loudnessDb, peakDb)
 
+    fun getMeter(deck: Int): Float = nativeGetMeter(handle, deck)
+
     fun streamInfo(): StreamInfo {
         val raw = nativeStreamInfo(handle)
         return StreamInfo(
@@ -209,5 +211,6 @@ class DjEngine : AutoCloseable {
     private external fun nativeLoaded(handle: Long, deck: Int): Int
     private external fun nativeLastError(): String
     private external fun nativeGetLevel(handle: Long, deck: Int, loudnessDb: FloatArray, peakDb: FloatArray)
+    private external fun nativeGetMeter(handle: Long, deck: Int): Float
     private external fun nativeStreamInfo(handle: Long): IntArray
 }

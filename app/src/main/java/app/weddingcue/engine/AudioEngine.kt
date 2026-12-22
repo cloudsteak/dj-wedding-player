@@ -205,8 +205,8 @@ class AudioEngine(
         val isolator = saved.isolator
         deckA.setIsolator(isolator)
         deckB.setIsolator(isolator)
-        refreshAutoGain(DeckId.A)
-        refreshAutoGain(DeckId.B)
+        refreshAutoGain(DeckId.A, force = true)
+        refreshAutoGain(DeckId.B, force = true)
         transition = null
         applyDeckEq(DeckId.A)
         applyDeckEq(DeckId.B)
@@ -313,8 +313,8 @@ class AudioEngine(
     fun setAutoGainDb(db: Int) {
         autoGainDb = MixMath.clampAutoGainDb(db)
         settings.setAutoGainDb(autoGainDb)
-        refreshAutoGain(DeckId.A)
-        refreshAutoGain(DeckId.B)
+        refreshAutoGain(DeckId.A, force = true)
+        refreshAutoGain(DeckId.B, force = true)
         applyVolumes()
         publish()
     }
@@ -404,6 +404,7 @@ class AudioEngine(
         deck.captureAnchor()
         cancelCueHold(deckId)
         deck.cuePreview = false
+        deck.playWhenGainReady = false
         deck.cancelPending()
         deck.player.pause()
         publish()
@@ -831,7 +832,7 @@ class AudioEngine(
             if (auto) mixer.copy(gainAutoB = true) else mixer.copy(gainAutoB = false, gainKnobB = displayedGain(DeckId.B))
         }
         persistMixer()
-        if (auto) refreshAutoGain(deckId)
+        if (auto) refreshAutoGain(deckId, force = true)
         applyVolumes()
         publish()
     }
@@ -999,10 +1000,13 @@ class AudioEngine(
                 deck.tempoStable = track.tempoStable
                 deck.gridLocked = track.gridLocked
                 deck.syncLockHeld = deck.syncLockHeld && SyncPolicy.holdLock(track.tempoStable)
-                assignAutoGain(deck, track.rms ?: 0f)
+                if (!gainHeld(deck) && (!deck.autoGainSettled || deck.rms <= 0.0001f)) {
+                    assignAutoGain(deck, track.rms ?: 0f)
+                    deck.autoGainSettled = true
+                    applyVolumes()
+                }
                 deck.waveform = loadWaveform(trackId)
                 if (track.durationMs > 0) deck.storedDuration = track.durationMs
-                if (!deck.player.isPlaying && !deck.pendingStart) applyVolumes()
             }
             if (beat != null) reloadCues(trackId)
             publish()
@@ -1171,6 +1175,10 @@ class AudioEngine(
         deck.syncLockHeld = false
         deck.rms = 0f
         deck.autoGainLinear = 1f
+        deck.autoGainSettled = false
+        deck.playWhenGainReady = autoStart
+        deck.playWhenGainReadyManual = false
+        applyDeckVolume(deckId)
         deck.waveform = null
         deck.cues = List(MixMath.MAX_CUES) { null }
         deck.cueMs = 0L
@@ -1190,6 +1198,7 @@ class AudioEngine(
             deck.gridLocked = track?.gridLocked ?: false
             deck.syncLockHeld = false
             assignAutoGain(deck, track?.rms ?: 0f)
+            deck.autoGainSettled = true
             if ((track?.durationMs ?: 0L) > 0) deck.storedDuration = track?.durationMs ?: deck.storedDuration
             deck.waveform = loadWaveform(item.trackId)
             if (track != null && track.analysisState != "ready" && track.readable) {
@@ -1198,19 +1207,26 @@ class AudioEngine(
             val beat = track?.firstBeatMs
             if (beat != null) ensureBeatCue(item.trackId, beat)
             reloadCues(item.trackId)
-            if (!deck.player.isPlaying && !deck.pendingStart) applyVolumes()
+            applyVolumes()
+            val start = deck.playWhenGainReady
+            val manual = deck.playWhenGainReadyManual
+            deck.playWhenGainReady = false
             publish()
+            if (start) play(deckId, manual)
         }
-        if (autoStart) {
-            play(deckId, manual = false)
-        } else {
-            publish()
-        }
+        publish()
     }
 
     private fun play(deckId: DeckId, manual: Boolean) {
         val deck = deck(deckId)
         if (deck.trackId == null) return
+        if (gainAuto(deckId) && !deck.autoGainSettled) {
+            deck.playWhenGainReady = true
+            deck.playWhenGainReadyManual = manual
+            deck.pendingStart = true
+            publish()
+            return
+        }
         deck.cuePreview = false
         cancelCueHold(deckId)
         if (manual && deck.ended) {
@@ -1256,6 +1272,7 @@ class AudioEngine(
             deck.player.playWhenReady = true
             deck.player.play()
         }
+        applyVolumes()
         ensureTick()
         publish()
     }
@@ -1266,6 +1283,7 @@ class AudioEngine(
             deck.pendingStart = !deck.player.isPlaying
             deck.player.playWhenReady = true
             deck.player.play()
+            applyVolumes()
             ensureTick()
             publish()
         }
@@ -1759,13 +1777,13 @@ class AudioEngine(
             mixer.crossfader,
             settings.snapshot().crossfaderCurve,
         )
-        val linear = (
-            gain.coerceAtLeast(0f) *
-                channel.coerceIn(0f, 1f) *
+        val stage = (
+            channel.coerceIn(0f, 1f) *
                 cross.coerceIn(0f, 1f) *
                 digitalMaster().coerceIn(0f, 1f)
-            ).coerceAtLeast(0f)
-        deck.setOutputGain(linear)
+            ).coerceIn(0f, 1f)
+        deck.setTrimGain(gain)
+        deck.setStageGain(stage)
     }
 
     /** When Master drives tablet volume, keep the app path at unity to avoid double attenuation. */
@@ -1794,11 +1812,16 @@ class AudioEngine(
         deck.autoGainLinear = MixMath.autoGainLinear(rms, autoGainDb)
     }
 
-    private fun refreshAutoGain(deckId: DeckId) {
+    private fun refreshAutoGain(deckId: DeckId, force: Boolean = false) {
         if (!gainAuto(deckId)) return
         val deck = deck(deckId)
+        if (!force && gainHeld(deck)) return
         deck.autoGainLinear = MixMath.autoGainLinear(deck.rms, autoGainDb)
     }
+
+    /** Analysis finishing mid-song must not move the gain. A Settings change still may. */
+    private fun gainHeld(deck: DeckPlayer): Boolean =
+        deck.player.isPlaying || deck.pendingStart || deck.playWhenGainReady
 
     private fun loadWaveform(trackId: String): Waveform? {
         val wave = WaveformStore.load(app, trackId)
@@ -1809,10 +1832,7 @@ class AudioEngine(
     private fun meter(deckId: DeckId): Float {
         val deck = deck(deckId)
         if (deck.trackId == null || !deck.player.isPlaying) return 0f
-        val fraction = if (deck.duration() <= 0L) 0f else deck.position().toFloat() / deck.duration()
-        val peak = deck.waveform?.peakAt(fraction) ?: 0.55f
-        val gain = if (gainAuto(deckId)) deck.autoGainLinear else MixMath.knobToLinear(gainKnob(deckId))
-        return (peak * gain).coerceIn(0f, 1f)
+        return MixMath.meterFromLoudness(deck.liveRms(), autoGainDb)
     }
 
     private fun displayedGain(deckId: DeckId): Float {

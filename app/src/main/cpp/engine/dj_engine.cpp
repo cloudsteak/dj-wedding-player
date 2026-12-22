@@ -122,6 +122,7 @@ struct Deck {
   std::vector<float> waveMin;
   std::vector<float> waveMax;
   TrackLevel level;
+  std::atomic<float> liveRms{0.0f};
 
   LR4 eqLoL, eqLoR;         // LPF @ 246 Hz
   LR4 eqMidHpL, eqMidHpR;   // HPF @ 246 Hz
@@ -728,6 +729,8 @@ struct Engine {
     // which underruns the whole mix even when this deck is xfaded out.
     const bool useKeylock = d.keylock;
 
+    double meterSq = 0.0;
+    int meterCount = 0;
     auto applyFx = [&](float& l, float& r) {
       const float loL = d.eqLoL.process(l);
       const float midL = d.eqMidLpL.process(d.eqMidHpL.process(l));
@@ -739,9 +742,25 @@ struct Engine {
       r = loR * d.eqLowG + midR * d.eqMidG + hiR * d.eqHighG;
       l = d.filtL.process(l);
       r = d.filtR.process(r);
-      const float g = d.gain * d.fader;
+      // Channel meter is post-trim, pre-fader, so the fader does not move it.
+      const float trim = d.gain;
+      const float ml = l * trim;
+      const float mr = r * trim;
+      meterSq += (double)ml * (double)ml + (double)mr * (double)mr;
+      meterCount += 2;
+      const float g = trim * d.fader;
       l *= g;
       r *= g;
+    };
+    auto publishMeter = [&]() {
+      if (meterCount <= 0) {
+        return;
+      }
+      const float block = std::sqrt((float)(meterSq / (double)meterCount));
+      const float sr = (float)std::max(1, engineSampleRate.load());
+      const float coeff = std::exp(-(float)frames / (0.30f * sr));
+      const float prev = d.liveRms.load(std::memory_order_relaxed);
+      d.liveRms.store(coeff * prev + (1.0f - coeff) * block, std::memory_order_relaxed);
     };
 
     if (useKeylock) {
@@ -794,6 +813,7 @@ struct Engine {
         d.playing = false;
         d.playhead = (double)std::max(0, totalFrames - 1);
       }
+      publishMeter();
       d.hintHot();
       return;
     }
@@ -805,6 +825,7 @@ struct Engine {
     for (int i = 0; i < frames; ++i) {
       applyFx(left[i], right[i]);
     }
+    publishMeter();
     if (!d.loopEnabled && d.playhead >= totalFrames - 1) {
       d.playing = false;
       d.playhead = (double)std::max(0, totalFrames - 1);
@@ -1134,6 +1155,7 @@ void dj_unload(DjEngine engine, int deck) {
     d.waveMin.clear();
     d.waveMax.clear();
     d.level = TrackLevel{};
+    d.liveRms.store(0.0f, std::memory_order_relaxed);
     d.totalFrames = 0;
     d.path.clear();
   }
@@ -1319,6 +1341,13 @@ float dj_get_beat_offset(DjEngine engine, int deck) {
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
   return d.beatOffset;
+}
+
+float dj_get_meter(DjEngine engine, int deck) {
+  if (engine == nullptr || deck < 0 || deck > 1) {
+    return 0.0f;
+  }
+  return asEngine(engine)->decks[deck].liveRms.load(std::memory_order_relaxed);
 }
 
 void dj_get_level(DjEngine engine, int deck, float* loudness_db, float* peak_db) {

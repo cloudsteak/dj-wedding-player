@@ -57,6 +57,10 @@ internal class DeckPlayer(
     var syncLockHeld: Boolean = false
     var rms: Float = 0f
     var autoGainLinear: Float = 1f
+    /** Auto gain is chosen once for this load and then left alone while the song plays. */
+    var autoGainSettled: Boolean = false
+    var playWhenGainReady: Boolean = false
+    var playWhenGainReadyManual: Boolean = false
     var waveform: Waveform? = null
     var cues: List<Long?> = List(MixMath.MAX_CUES) { null }
     var cueMs: Long = 0L
@@ -363,6 +367,18 @@ internal class DeckPlayer(
     fun setOutputGain(linear: Float) {
         player.volume = linear
     }
+
+    /** Trim gain. May sit above unity so a quiet song can be brought up. */
+    fun setTrimGain(linear: Float) {
+        engine.setGain(index, linear.coerceAtLeast(0f))
+    }
+
+    /** Channel fader, crossfader and master, kept off the trim so the meter stays pre-fader. */
+    fun setStageGain(linear: Float) {
+        engine.setFader(index, linear.coerceIn(0f, 1f))
+    }
+
+    fun liveRms(): Float = engine.getMeter(index)
 
     private fun bandDb(knob: Float): Float {
         if (!isolator) return EqCurve.db(knob)

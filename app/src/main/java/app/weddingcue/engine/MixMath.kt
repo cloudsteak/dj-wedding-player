@@ -111,6 +111,16 @@ object MixMath {
         return (target / rms).coerceIn(0.25f, 4f)
     }
 
+    /**
+     * Channel meter. [rms] is the live loudness after trim gain.
+     * The auto-gain target reads as full scale, so matched songs meet at the top.
+     */
+    fun meterFromLoudness(rms: Float, targetDb: Int = DEFAULT_AUTO_GAIN_DB): Float {
+        val target = 10.0.pow(clampAutoGainDb(targetDb) / 20.0).toFloat()
+        if (target <= 0.0001f) return 0f
+        return (rms / target).coerceIn(0f, 1f)
+    }
+
     const val LOUDNESS_WINDOW_MS = 3_000
     const val LOUDNESS_VERSION = 2
 
