@@ -258,7 +258,7 @@ If you build on two computers, run `signingReport` on each one. You will add one
 3. If Google asks you to configure the consent screen first, finish section 3 and come back.
 4. Application type: **Android**.
 5. Name: `WeddingCue Android`.
-6. Package name: `app.weddingcue`. Type it exactly like that. No spaces.
+6. Package name: `app.weddingcue` for a release build. The debug build is a separate app, so add a second Android client with package name `app.weddingcue.debug` and the same debug SHA-1. Type the package exactly. No spaces.
 7. SHA-1 certificate fingerprint: paste the SHA1 from section 4.
 8. Click **Create**.
 
@@ -332,7 +332,7 @@ The app says **The Google account could not be connected.** Check these in order
 1. The tablet is online. Drive browsing says **A network connection is needed to browse.** when it is not.
 2. The project selected in Google Cloud is `WeddingCue`, and the Drive API is enabled.
 3. The Gmail you picked is listed under test users.
-4. The Android client package name is exactly `app.weddingcue`.
+4. The Android client package name matches the installed app: `app.weddingcue` for release, `app.weddingcue.debug` for the debug build.
 5. The SHA-1 on that Android client is the **debug** SHA-1 from the computer that installed this build. A SHA-1 from another computer will not match.
 6. `local.properties` contains `WEDDINGCUE_GOOGLE_WEB_CLIENT_ID` with the web client id, not the client secret, and not the Android client name.
 7. You rebuilt the app and installed it again after saving `local.properties`.
@@ -507,7 +507,7 @@ For tablet-only tests, stop the emulator before running Gradle.
 
 ### 3. Debug build
 
-The debug build is a separate app, `app.weddingcue.debug` (**WeddingCue DEBUG**). It does not change the Play-installed release, `app.weddingcue`.
+The debug build is a separate app, `app.weddingcue.debug` (**WeddingCue DEBUG**). It does not change the Play-installed release, `app.weddingcue`. Google Drive sign-in needs its own Android OAuth client for `app.weddingcue.debug`, with the debug SHA-1.
 
 **Warning:** `connectedDebugAndroidTest` removes the debug app and its data, including loaded songs and analyses, at the end of the run. To inspect the app manually afterwards, install it again:
 

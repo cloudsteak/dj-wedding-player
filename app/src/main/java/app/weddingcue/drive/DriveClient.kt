@@ -3,6 +3,7 @@ package app.weddingcue.drive
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.util.Log
 import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.core.content.ContextCompat
@@ -169,7 +170,8 @@ class DriveClient(
             val account = GoogleSignIn.getSignedInAccountFromIntent(data).getResult(ApiException::class.java)
             publish(email = account.email, error = null)
             browse(reset = true)
-        } catch (_: ApiException) {
+        } catch (error: ApiException) {
+            Log.w("DriveClient", "Google sign-in failed: ${error.statusCode}", error)
             publish(error = context.getString(R.string.sign_in_failed))
         }
     }

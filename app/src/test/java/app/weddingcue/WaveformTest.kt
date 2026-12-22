@@ -162,6 +162,12 @@ class WaveformTest {
             val back = WaveformAnalysis.yFor(time, position, window, height)
             assertTrue(kotlin.math.abs(back - pixel) <= 0.5f)
         }
+        assertEquals(0f, WaveformAnalysis.yFor(position, position, window, height, anchor = 0f), 0.01f)
+        val topTime = WaveformAnalysis.timeFor(0f, position, window, height, anchor = 0f)
+        assertEquals(position, topTime, 0.01)
+        val topAnchor = app.weddingcue.model.PlayheadPlace.TOP.anchor(640f, 76f)
+        assertEquals(76f / 640f, topAnchor, 0.001f)
+        assertEquals(0.5f, app.weddingcue.model.PlayheadPlace.CENTER.anchor(640f, 76f), 0.001f)
     }
 
     private enum class Band { LOW, MID, HIGH }

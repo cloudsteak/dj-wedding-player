@@ -102,13 +102,17 @@ object MixMath {
 
     /**
      * One-shot loudness match. Quiet tracks are boosted, hot tracks are cut.
-     * [targetDb] is the RMS level, from −6 dBFS down to −18 dBFS. −12 is the start.
+     * [rms] is the loudest section of the song. [targetDb] is that level,
+     * from −6 dBFS down to −18 dBFS. −12 is the start.
      */
     fun autoGainLinear(rms: Float, targetDb: Int = DEFAULT_AUTO_GAIN_DB): Float {
         if (rms <= 0.0001f) return 1f
         val target = 10.0.pow(clampAutoGainDb(targetDb) / 20.0).toFloat()
         return (target / rms).coerceIn(0.25f, 4f)
     }
+
+    const val LOUDNESS_WINDOW_MS = 3_000
+    const val LOUDNESS_VERSION = 2
 
     /**
      * Split a linear gain into an ExoPlayer volume (never above 1) and a
@@ -131,5 +135,43 @@ object MixMath {
                 master.coerceIn(0f, 1f)
             ).coerceIn(0f, 1f)
         return volume to millibels
+    }
+}
+
+/** Loudest sliding window of a song, used so auto gain matches the peak section. */
+class LoudestWindow(windowSamples: Int) {
+    private val window = windowSamples.coerceAtLeast(1)
+    private val ring = FloatArray(window)
+    private var filled = 0
+    private var index = 0
+    private var sumSq = 0.0
+    var loudestRms: Float = 0f
+        private set
+
+    fun push(sample: Float) {
+        val sq = (sample * sample).toDouble()
+        if (filled < window) {
+            ring[filled] = sample
+            sumSq += sq
+            filled++
+            if (filled == window) consider()
+            return
+        }
+        val old = ring[index]
+        sumSq += sq - (old * old).toDouble()
+        ring[index] = sample
+        index = (index + 1) % window
+        consider()
+    }
+
+    fun finish(): Float {
+        if (filled in 1 until window) consider(filled)
+        return loudestRms
+    }
+
+    private fun consider(count: Int = window) {
+        if (count <= 0) return
+        val rms = kotlin.math.sqrt((sumSq / count).coerceAtLeast(0.0)).toFloat()
+        if (rms > loudestRms) loudestRms = rms
     }
 }

@@ -12,12 +12,12 @@ import android.os.Process
 import android.util.Log
 import app.weddingcue.data.AppDatabase
 import app.weddingcue.data.WaveformStore
+import app.weddingcue.engine.MixMath
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.sqrt
 
 data class FileMeasure(
     val firstBeatMs: Long?,
@@ -225,8 +225,8 @@ class TrackAnalyzer(
         var highAcc = 0.0
         var bassCount = 0
         var beatLow = Biquad.lowpass(sampleRate, 140.0)
-        var sumSq = 0.0
         var sampleCount = 0L
+        var loudest = LoudestWindow((sampleRate * MixMath.LOUDNESS_WINDOW_MS / 1000).coerceAtLeast(1))
         val key = MusicalKey.Collector()
         val decoderName = codec.name
         Log.i(
@@ -244,7 +244,7 @@ class TrackAnalyzer(
             val high = split.high(sample)
             key.push(sample, sampleRate)
             buckets.push(sample, low, mid, high)
-            sumSq += (sample * sample).toDouble()
+            loudest.push(sample)
             bassAcc += abs(beatLow.process(sample)).toDouble()
             lowAcc += abs(low).toDouble()
             midAcc += abs(mid).toDouble()
@@ -301,7 +301,10 @@ class TrackAnalyzer(
                         if (split.sampleRate != sampleRate) {
                             hop = max(1, sampleRate / 200)
                             hopMs = hop * 1000f / sampleRate.coerceAtLeast(1)
-                            if (sampleCount == 0L) buckets = WaveformBuckets(sampleRate)
+                            if (sampleCount == 0L) {
+                                buckets = WaveformBuckets(sampleRate)
+                                loudest = LoudestWindow((sampleRate * MixMath.LOUDNESS_WINDOW_MS / 1000).coerceAtLeast(1))
+                            }
                             split = BandSplit(sampleRate)
                             beatLow = Biquad.lowpass(sampleRate, 140.0)
                         }
@@ -340,7 +343,7 @@ class TrackAnalyzer(
         extractor.release()
         if (sampleCount == 0L) return null
         val durationMs = if (durationUs > 0) durationUs / 1000L else sampleCount * 1000L / sampleRate
-        val rms = sqrt(sumSq / sampleCount).toFloat()
+        val rms = loudest.finish()
         return Decoded(
             buckets.finish(),
             bass.toFloatArray(),

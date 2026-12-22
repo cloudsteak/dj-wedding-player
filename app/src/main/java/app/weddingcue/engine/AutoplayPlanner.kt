@@ -12,11 +12,13 @@ object AutoplayPlanner {
         return firstPlayable(available)
     }
 
-    /** Preload the next track shortly before the overlap window opens. */
+    /** Load the next track at least 15 seconds before the mix starts. */
     fun shouldPreload(remainingMs: Long, overlapSec: Int): Boolean {
         if (overlapSec <= 0) return false
-        return remainingMs <= overlapSec * 1000L + 2_000L
+        return remainingMs <= overlapSec * 1000L + PRELOAD_LEAD_MS
     }
+
+    const val PRELOAD_LEAD_MS = 15_000L
 
     fun shouldBeginMix(remainingMs: Long, overlapSec: Int): Boolean {
         if (overlapSec <= 0) return false

@@ -26,6 +26,25 @@ enum class WaveformStyle {
     THREE_BAND,
 }
 
+enum class PlayheadPlace {
+    CENTER,
+    TOP,
+    ;
+
+    fun anchor(heightPx: Float, topOffsetPx: Float): Float = when (this) {
+        CENTER -> 0.5f
+        TOP -> {
+            if (heightPx <= 1f) 0.15f
+            else (topOffsetPx / heightPx).coerceIn(0.02f, 0.45f)
+        }
+    }
+
+    companion object {
+        /** Used until the Low label and the channel name have been measured. */
+        const val TOP_FALLBACK_OFFSET_DP = 50f
+    }
+}
+
 enum class OutputKind {
     TABLET,
     JACK,

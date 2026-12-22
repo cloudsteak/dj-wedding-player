@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import app.weddingcue.engine.BeatGrid
+import app.weddingcue.engine.MixMath
 import app.weddingcue.engine.TrackAnalyzer
 import app.weddingcue.security.DriveSecurity
 import app.weddingcue.security.StorageGuard
@@ -29,6 +30,7 @@ class LibraryRepository(
 ) {
     val scanning = MutableStateFlow(false)
     val analyzing = analyzer.remaining
+    var onListsChanged: (() -> Unit)? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _gridUpdateNeeded = MutableStateFlow(false)
@@ -42,6 +44,8 @@ class LibraryRepository(
 
     private var gridUpdateArmed = false
     private var gridUpdateSawWork = false
+    private var loudnessArmed = false
+    private var loudnessSawWork = false
     private val libraryLock = Mutex()
 
     init {
@@ -52,6 +56,7 @@ class LibraryRepository(
         }
         scope.launch(Dispatchers.IO) {
             libraryLock.withLock { collapseTabletDuplicates() }
+            refreshLoudness()
         }
     }
 
@@ -268,12 +273,40 @@ class LibraryRepository(
     }
 
     private fun onAnalyzerRemaining(count: Int) {
+        if (loudnessArmed) {
+            if (count > 0) loudnessSawWork = true
+            if (loudnessSawWork && count == 0) {
+                loudnessArmed = false
+                loudnessSawWork = false
+                analysisPrefs().edit().putInt(LOUDNESS_VERSION, MixMath.LOUDNESS_VERSION).apply()
+            }
+        }
         if (!gridUpdateArmed) return
         if (count > 0) gridUpdateSawWork = true
         if (gridUpdateSawWork && count == 0) {
             gridUpdateArmed = false
             gridUpdateSawWork = false
             markGridCurrent()
+        }
+    }
+
+    /** Older libraries stored the whole-song RMS. Remeasure the loudest section once. */
+    private suspend fun refreshLoudness() {
+        val stored = analysisPrefs().getInt(LOUDNESS_VERSION, 1)
+        if (stored >= MixMath.LOUDNESS_VERSION) return
+        val ids = db.tracks().readableIds()
+        if (ids.isEmpty()) {
+            analysisPrefs().edit().putInt(LOUDNESS_VERSION, MixMath.LOUDNESS_VERSION).apply()
+            return
+        }
+        loudnessArmed = true
+        analyzer.enqueueAll(ids) { left ->
+            loudnessSawWork = left > 0
+            if (left == 0) {
+                loudnessArmed = false
+                loudnessSawWork = false
+                analysisPrefs().edit().putInt(LOUDNESS_VERSION, MixMath.LOUDNESS_VERSION).apply()
+            }
         }
     }
 
@@ -459,6 +492,7 @@ class LibraryRepository(
         for (entry in db.queue().entriesForTrack(droppedId)) {
             db.queue().retarget(entry.entryId, keptId, playUri)
         }
+        onListsChanged?.invoke()
     }
 
     private fun copyWaveform(fromId: String, toId: String) {
@@ -492,6 +526,7 @@ class LibraryRepository(
         }
         for (playlistId in playlists) reindexPlaylist(playlistId)
         reindexQueue()
+        onListsChanged?.invoke()
     }
 
     private suspend fun removeTrackFromLists(trackId: String) {
@@ -696,6 +731,7 @@ class LibraryRepository(
     companion object {
         const val TABLET_LIBRARY = "tablet:library"
         private const val BEAT_GRID_VERSION = "beat_grid_version"
+        private const val LOUDNESS_VERSION = "loudness_version"
         private val AUDIO_COLUMNS = arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,

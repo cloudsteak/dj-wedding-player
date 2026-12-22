@@ -13,6 +13,8 @@ class PlaylistRepository(
     private val db: AppDatabase,
     private val library: LibraryRepository,
 ) {
+    var onChanged: (() -> Unit)? = null
+
     fun summaries(): Flow<List<PlaylistSummary>> = db.playlists().observeSummaries()
 
     fun entries(playlistId: String): Flow<List<ResolvedEntry>> = flow {
@@ -50,6 +52,7 @@ class PlaylistRepository(
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
         db.playlists().deleteEntries(id)
         db.playlists().delete(id)
+        onChanged?.invoke()
     }
 
     suspend fun containsTrack(playlistId: String, trackId: String): Boolean = withContext(Dispatchers.IO) {
@@ -66,10 +69,12 @@ class PlaylistRepository(
             db.playlists().maxAddedOrder(playlistId),
         ) + 1
         db.playlists().insertEntry(entryFrom(playlistId, next, next, next, track))
+        onChanged?.invoke()
     }
 
     suspend fun removeEntry(entryId: String) = withContext(Dispatchers.IO) {
         db.playlists().deleteEntry(entryId)
+        onChanged?.invoke()
     }
 
     suspend fun moveEntry(
@@ -87,6 +92,7 @@ class PlaylistRepository(
             // Drag in default mode updates the remembered default view.
             if (editDefault) db.playlists().updateDefaultOrder(entry.entryId, index)
         }
+        onChanged?.invoke()
     }
 
     suspend fun sortPlaylist(playlistId: String, sort: PlaylistSort) = withContext(Dispatchers.IO) {
@@ -111,6 +117,7 @@ class PlaylistRepository(
         ordered.forEachIndexed { index, entry ->
             db.playlists().updatePosition(entry.entryId, index)
         }
+        onChanged?.invoke()
     }
 
     suspend fun shufflePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
@@ -118,6 +125,7 @@ class PlaylistRepository(
         items.forEachIndexed { index, entry ->
             db.playlists().updatePosition(entry.entryId, index)
         }
+        onChanged?.invoke()
     }
 
     /** Restore play order to the default (drag-editable) view. */
@@ -128,6 +136,7 @@ class PlaylistRepository(
     suspend fun addToQueue(track: TrackEntity) = withContext(Dispatchers.IO) {
         val position = db.queue().maxPosition() + 1
         db.queue().insert(queueFrom(position, track))
+        onChanged?.invoke()
     }
 
     suspend fun addPlaylistToQueue(playlistId: String) = withContext(Dispatchers.IO) {
@@ -149,14 +158,17 @@ class PlaylistRepository(
             )
             position += 1
         }
+        onChanged?.invoke()
     }
 
     suspend fun removeQueue(entryId: String) = withContext(Dispatchers.IO) {
         db.queue().delete(entryId)
+        onChanged?.invoke()
     }
 
     suspend fun clearQueue() = withContext(Dispatchers.IO) {
         db.queue().clear()
+        onChanged?.invoke()
     }
 
     suspend fun moveQueue(from: Int, to: Int) = withContext(Dispatchers.IO) {
@@ -167,6 +179,7 @@ class PlaylistRepository(
         items.forEachIndexed { index, entry ->
             db.queue().updatePosition(entry.entryId, index)
         }
+        onChanged?.invoke()
     }
 
     suspend fun playlistName(id: String): String? = db.playlists().get(id)?.name

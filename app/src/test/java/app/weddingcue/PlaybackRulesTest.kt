@@ -4,6 +4,7 @@ import app.weddingcue.engine.AutoplayPlanner
 import app.weddingcue.engine.BeatGrid
 import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.EqCurve
+import app.weddingcue.engine.LoudestWindow
 import app.weddingcue.engine.MixMath
 import app.weddingcue.engine.SyncMath
 import app.weddingcue.midi.Flx2Decoder
@@ -225,6 +226,9 @@ class PlaybackRulesTest {
         assertFalse(AutoplayPlanner.shouldBeginMix(remainingMs = 0, overlapSec = 0))
         assertTrue(AutoplayPlanner.shouldBeginMix(remainingMs = 8_000, overlapSec = 8))
         assertFalse(AutoplayPlanner.shouldBeginMix(remainingMs = 9_000, overlapSec = 8))
+        assertTrue(AutoplayPlanner.shouldPreload(remainingMs = 23_000, overlapSec = 8))
+        assertFalse(AutoplayPlanner.shouldPreload(remainingMs = 23_001, overlapSec = 8))
+        assertEquals(15_000L, AutoplayPlanner.PRELOAD_LEAD_MS)
     }
 
     @Test
@@ -319,6 +323,13 @@ class PlaybackRulesTest {
         assertEquals(-18, MixMath.clampAutoGainDb(-20))
         assertEquals(-12, MixMath.DEFAULT_AUTO_GAIN_DB)
         assertTrue(MixMath.autoGainLinear(0.4f) < 1f)
+        val window = LoudestWindow(4)
+        repeat(4) { window.push(0.1f) }
+        repeat(4) { window.push(0.5f) }
+        assertEquals(0.5f, window.finish(), 0.001f)
+        val quietThenLoud = MixMath.autoGainLinear(0.5f)
+        val wholeSongWouldBoost = MixMath.autoGainLinear(0.2f)
+        assertTrue(quietThenLoud < wholeSongWouldBoost)
     }
 
     @Test

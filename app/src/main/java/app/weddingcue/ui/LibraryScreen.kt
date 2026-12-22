@@ -738,6 +738,7 @@ private fun ColumnScope.DrivePane(
             Button(onClick = { signIn.launch(graph.drive.signInIntent()) }) {
                 Text(stringResource(R.string.drive_connect))
             }
+            drive.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             return@Column
         }
         Row(verticalAlignment = Alignment.CenterVertically) {

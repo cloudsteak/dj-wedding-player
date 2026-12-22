@@ -305,15 +305,27 @@ object WaveformAnalysis {
         return floor(log2(max(1.0, bucketsPerPx / 2.0))).toInt().coerceIn(0, levelCount - 1)
     }
 
-    fun yFor(timeMs: Double, positionMs: Double, windowMs: Double, heightPx: Float): Float {
+    fun yFor(
+        timeMs: Double,
+        positionMs: Double,
+        windowMs: Double,
+        heightPx: Float,
+        anchor: Float = 0.5f,
+    ): Float {
         val span = windowMs.coerceAtLeast(1.0)
-        return (heightPx * (0.5 + (timeMs - positionMs) / span)).toFloat()
+        return (heightPx * (anchor + (timeMs - positionMs) / span)).toFloat()
     }
 
-    fun timeFor(y: Float, positionMs: Double, windowMs: Double, heightPx: Float): Double {
+    fun timeFor(
+        y: Float,
+        positionMs: Double,
+        windowMs: Double,
+        heightPx: Float,
+        anchor: Float = 0.5f,
+    ): Double {
         val span = windowMs.coerceAtLeast(1.0)
         if (heightPx <= 0f) return positionMs
-        return positionMs + (y / heightPx - 0.5) * span
+        return positionMs + (y / heightPx - anchor) * span
     }
 
     data class Rgb(val red: Float, val green: Float, val blue: Float)

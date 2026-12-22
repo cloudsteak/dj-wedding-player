@@ -142,7 +142,12 @@ class AudioEngine(
             ensureTick()
             publish()
         }
-        val isolator = settings.snapshot().isolator
+        val saved = settings.snapshot()
+        deckA.tempo = deckA.tempo.copy(range = saved.tempoRangeA, masterTempo = saved.masterTempoA)
+        deckB.tempo = deckB.tempo.copy(range = saved.tempoRangeB, masterTempo = saved.masterTempoB)
+        deckA.applyTempo()
+        deckB.applyTempo()
+        val isolator = saved.isolator
         deckA.setIsolator(isolator)
         deckB.setIsolator(isolator)
         applyDeckEq(DeckId.A)
@@ -443,7 +448,7 @@ class AudioEngine(
         deck.faderWaiting = false
         deck.setRate(rate)
         val other = deck(deckId.other())
-        if (other.tempo.syncLocked) matchFollower(other, deck, lock = true)
+        if (other.tempo.syncLocked) matchFollower(other, deck, lock = true, autoLimit = autoSync)
         publish()
     }
 
@@ -551,20 +556,25 @@ class AudioEngine(
         requestFocus()
         if (!deck.player.isPlaying) deck.pendingStart = true
         val lock = SyncPolicy.holdLock(deck.tempoStable) && SyncPolicy.holdLock(other.tempoStable)
-        matchFollower(deck, other, lock)
+        matchFollower(deck, other, lock, autoLimit = false)
         seekInPhase(deck, other)
         ensureTick()
         publish()
     }
 
-    private fun matchFollower(deck: DeckPlayer, leader: DeckPlayer, lock: Boolean) {
-        val leaderBpm = leader.bpm?.toDouble() ?: return
-        val followerBpm = deck.bpm?.toDouble() ?: return
-        val rate = TempoMath.matchRate(leaderBpm, leader.tempo.rate, followerBpm)
-        val range = TempoMath.cover(rate, deck.tempo.range)
+    private fun matchFollower(deck: DeckPlayer, leader: DeckPlayer, lock: Boolean, autoLimit: Boolean): Boolean {
+        val leaderBpm = leader.bpm?.toDouble() ?: return false
+        val followerBpm = deck.bpm?.toDouble() ?: return false
+        val matched = TempoMath.matchRate(leaderBpm, leader.tempo.rate, followerBpm)
+        val rate = TempoMath.syncRate(matched, deck.tempo.range, autoLimit)
+        if (rate == null) {
+            deck.tempo = deck.tempo.copy(syncLocked = false)
+            deck.syncLockHeld = false
+            deck.applyTempo()
+            return false
+        }
         deck.tempo = deck.tempo.copy(
-            rate = TempoMath.clamp(rate, range),
-            range = range,
+            rate = rate,
             syncLocked = lock,
         )
         deck.baseRate = deck.tempo.rate
@@ -572,9 +582,7 @@ class AudioEngine(
         deck.faderWaiting = true
         deck.syncLockHeld = lock
         deck.applyTempo()
-        if (range != settings.snapshot().let { if (deck.id == DeckId.A) it.tempoRangeA else it.tempoRangeB }) {
-            settings.setTempoRange(deck.id, range)
-        }
+        return true
     }
 
     /**
@@ -1078,6 +1086,46 @@ class AudioEngine(
             }
             PlayMode.MANUAL -> Unit
         }
+        syncPreloadedDeck()
+    }
+
+    /** Keep the idle opposite deck on the track the refreshed list will play next. */
+    private fun syncPreloadedDeck() {
+        if (mode == PlayMode.MANUAL || transition != null) return
+        val otherId = program.other()
+        val other = deck(otherId)
+        if (other.userUnplayed || other.player.isPlaying || other.pendingStart) return
+        val next = nextInSequence()
+        if (next == null) {
+            armed = null
+            if (other.trackId != null) unloadDeck(otherId)
+            return
+        }
+        val item = sequence[next]
+        if (other.trackId == item.trackId) {
+            armed = next
+            return
+        }
+        if (other.trackId != null || armed != null) {
+            armed = next
+            loadPrepared(otherId, item, byUser = false, autoStart = false)
+        }
+    }
+
+    private fun unloadDeck(deckId: DeckId) {
+        val deck = deck(deckId)
+        cancelCueHold(deckId)
+        deck.resetMedia()
+        deck.trackId = null
+        deck.title = ""
+        deck.artist = ""
+        deck.storedDuration = 0L
+        deck.bpm = null
+        deck.firstBeatMs = null
+        deck.waveform = null
+        deck.cues = List(MixMath.MAX_CUES) { null }
+        deck.cueMs = 0L
+        deck.userUnplayed = false
     }
 
     private fun indexOfEntry(entryId: String?): Int? =
@@ -1185,18 +1233,17 @@ class AudioEngine(
             openCrossfaderIfSilent(deckId)
         }
         val other = deck(deckId.other())
-        if (autoSync && canSync(deck, other)) {
-            matchFollower(
-                deck,
-                other,
-                lock = SyncPolicy.holdLock(deck.tempoStable) && SyncPolicy.holdLock(other.tempoStable),
-            )
-        }
+        val tempoMatched = autoSync && canSync(deck, other) && matchFollower(
+            deck,
+            other,
+            lock = SyncPolicy.holdLock(deck.tempoStable) && SyncPolicy.holdLock(other.tempoStable),
+            autoLimit = true,
+        )
         // Quantize locks a manual start to the other deck's beat, so two copies cannot gallop.
         val phaseLock = manual && canSync(deck, other) && (autoSync || settings.snapshot().quantize)
         val delayedStart = !manual && canSync(deck, other) && autoSync
         // One alignment is allowed on a drifting grid. A held lock is not.
-        deck.syncLockHeld = (phaseLock || delayedStart) && SyncPolicy.holdLock(deck.tempoStable) && autoSync
+        deck.syncLockHeld = tempoMatched && (phaseLock || delayedStart) && SyncPolicy.holdLock(deck.tempoStable) && autoSync
         if (phaseLock) {
             deck.acceptEnd = true
             deck.pendingStart = true
@@ -1375,9 +1422,10 @@ class AudioEngine(
             val followerBpm = deck.bpm?.toDouble()
             if (leaderBpm != null && followerBpm != null) {
                 val matched = TempoMath.matchRate(leaderBpm, leader.tempo.rate, followerBpm)
-                if (kotlin.math.abs(matched - deck.baseRate) >= 0.0001) {
-                    deck.baseRate = matched
-                    deck.setRate(matched)
+                val allowed = TempoMath.syncRate(matched, deck.tempo.range, autoSync)
+                if (allowed != null && kotlin.math.abs(allowed - deck.baseRate) >= 0.0001) {
+                    deck.baseRate = allowed
+                    deck.setRate(allowed)
                 }
             }
             if (deck.slipCollect == 0 && now - deck.lastSlipAt < 500L) continue
@@ -1764,8 +1812,7 @@ class AudioEngine(
         val fraction = if (deck.duration() <= 0L) 0f else deck.position().toFloat() / deck.duration()
         val peak = deck.waveform?.peakAt(fraction) ?: 0.55f
         val gain = if (gainAuto(deckId)) deck.autoGainLinear else MixMath.knobToLinear(gainKnob(deckId))
-        val audibleGain = gain.coerceAtMost(1f)
-        return (peak * audibleGain).coerceIn(0f, 1f)
+        return (peak * gain).coerceIn(0f, 1f)
     }
 
     private fun displayedGain(deckId: DeckId): Float {
