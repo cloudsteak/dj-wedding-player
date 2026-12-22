@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -170,6 +171,7 @@ fun LibraryScreen(
                     scanning = scanning,
                     query = query,
                     targetDeck = targetDeck,
+                    playlistTarget = playlistId != null,
                     focusTrackId = focused?.takeIf { it.area == LibraryArea.TABLET }?.trackId,
                     onRemove = { folderToRemove = it },
                     onLoad = { track, deck ->
@@ -179,13 +181,13 @@ fun LibraryScreen(
                         graph.engine.loadTrack(deck, track.id)
                         onLoaded()
                     },
-                    onQueue = {
+                    onQueue = { tracks ->
                         scope.launch {
-                            graph.lists.addToQueue(it)
-                            graph.engine.onListsChanged()
+                            tracks.forEach { graph.lists.addToQueue(it) }
+                            if (tracks.isNotEmpty()) graph.engine.onListsChanged()
                         }
                     },
-                    onPlaylist = { offerPlaylist(listOf(it)) },
+                    onPlaylist = { offerPlaylist(it) },
                     onReanalyze = { graph.library.requestAnalysis(it.id) },
                 )
                 LibraryTab.DRIVE -> DrivePane(
@@ -346,11 +348,12 @@ private fun ColumnScope.TabletPane(
     scanning: Boolean,
     query: String,
     targetDeck: DeckId?,
+    playlistTarget: Boolean,
     focusTrackId: String?,
     onRemove: (String) -> Unit,
     onLoad: (TrackEntity, DeckId) -> Unit,
-    onQueue: (TrackEntity) -> Unit,
-    onPlaylist: (TrackEntity) -> Unit,
+    onQueue: (List<TrackEntity>) -> Unit,
+    onPlaylist: (List<TrackEntity>) -> Unit,
     onReanalyze: (TrackEntity) -> Unit,
 ) {
     val context = LocalContext.current
@@ -358,6 +361,19 @@ private fun ColumnScope.TabletPane(
     val scope = rememberCoroutineScope()
     val folderName = stringResource(R.string.tablet_music)
     var notice by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var visibleByFolder by remember { mutableStateOf(mapOf<String, List<TrackEntity>>()) }
+    val visibleTracks = folders.flatMap { visibleByFolder[it.first].orEmpty() }
+    val chosen = visibleTracks.filter { it.id in selected }
+    val selectionState = when {
+        visibleTracks.isEmpty() || chosen.isEmpty() -> ToggleableState.Off
+        chosen.size == visibleTracks.size -> ToggleableState.On
+        else -> ToggleableState.Indeterminate
+    }
+    fun toggleAll() {
+        val ids = visibleTracks.map { it.id }.toSet()
+        selected = if (ids.isNotEmpty() && ids.all { it in selected }) selected - ids else selected + ids
+    }
     val denied = stringResource(R.string.tablet_permission_denied)
     val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
@@ -382,10 +398,7 @@ private fun ColumnScope.TabletPane(
             audioPermission.launch(Manifest.permission.READ_MEDIA_AUDIO)
         }
     }
-    Column(
-        Modifier.weight(1f).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.tablet_music_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { loadTabletMusic() }) { Text(stringResource(R.string.load_tablet_music)) }
@@ -393,9 +406,74 @@ private fun ColumnScope.TabletPane(
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (folders.isEmpty()) Text(stringResource(R.string.empty_library_tablet))
-        folders.forEach { (uri, name) ->
-            key(uri) {
-                FolderBlock(uri, name, query, targetDeck, focusTrackId, { onRemove(uri) }, onLoad, onQueue, onPlaylist, onReanalyze)
+        if (visibleTracks.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TriStateCheckbox(state = selectionState, onClick = { toggleAll() })
+                Text(
+                    stringResource(R.string.select_all),
+                    modifier = Modifier.clickable { toggleAll() },
+                )
+                Text(
+                    stringResource(R.string.selected_count, chosen.size),
+                    modifier = Modifier.padding(start = 12.dp).weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = {
+                        onPlaylist(chosen)
+                        selected = emptySet()
+                    },
+                    enabled = chosen.isNotEmpty(),
+                ) {
+                    Text(
+                        stringResource(
+                            if (playlistTarget) R.string.add_selected else R.string.to_playlist,
+                        ),
+                    )
+                }
+                if (!playlistTarget) {
+                    TextButton(
+                        onClick = { onQueue(chosen) },
+                        enabled = chosen.isNotEmpty(),
+                    ) {
+                        Text(stringResource(R.string.to_queue))
+                    }
+                }
+                val only = chosen.singleOrNull()
+                if (only != null && only.readable) {
+                    LoadButtons { onLoad(only, it) }
+                }
+            }
+        }
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            folders.forEach { (uri, name) ->
+                key(uri) {
+                    FolderBlock(
+                        uri = uri,
+                        name = name,
+                        query = query,
+                        targetDeck = targetDeck,
+                        focusTrackId = focusTrackId,
+                        selected = selected,
+                        onVisible = { tracks ->
+                            if (visibleByFolder[uri] != tracks) {
+                                visibleByFolder = visibleByFolder + (uri to tracks)
+                            }
+                        },
+                        onChecked = { id, on ->
+                            selected = if (on) selected + id else selected - id
+                        },
+                        onRemove = { onRemove(uri) },
+                        onLoad = onLoad,
+                        onReanalyze = onReanalyze,
+                    )
+                }
             }
         }
     }
@@ -408,27 +486,30 @@ private fun FolderBlock(
     query: String,
     targetDeck: DeckId?,
     focusTrackId: String?,
+    selected: Set<String>,
+    onVisible: (List<TrackEntity>) -> Unit,
+    onChecked: (String, Boolean) -> Unit,
     onRemove: () -> Unit,
     onLoad: (TrackEntity, DeckId) -> Unit,
-    onQueue: (TrackEntity) -> Unit,
-    onPlaylist: (TrackEntity) -> Unit,
     onReanalyze: (TrackEntity) -> Unit,
 ) {
     val tracks by LocalGraph.current.library.tracksIn(uri).collectAsState(initial = emptyList())
+    val shown = tracks.filter { matches(it, query) }
+    SideEffect { onVisible(shown) }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             TextButton(onClick = onRemove) { Text(stringResource(R.string.remove_folder)) }
         }
-        tracks.filter { matches(it, query) }.forEach { track ->
+        shown.forEach { track ->
             FocusAnchor(focused = track.id == focusTrackId) {
                 TrackRow(
                     track = track,
                     targetDeck = targetDeck,
                     showLoad = track.readable,
+                    checked = track.id in selected,
+                    onChecked = { onChecked(track.id, it) },
                     onLoad = onLoad,
-                    onQueue = onQueue,
-                    onPlaylist = onPlaylist,
                     onDelete = null,
                     onReanalyze = if (track.readable) {
                         { onReanalyze(track) }
@@ -914,16 +995,17 @@ private fun TrackRow(
     track: TrackEntity,
     targetDeck: DeckId?,
     showLoad: Boolean,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit,
     onLoad: (TrackEntity, DeckId) -> Unit,
-    onQueue: (TrackEntity) -> Unit,
-    onPlaylist: (TrackEntity) -> Unit,
     onDelete: ((TrackEntity) -> Unit)?,
     onReanalyze: (() -> Unit)? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().clickable { onChecked(!checked) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Checkbox(checked = checked, onCheckedChange = onChecked)
         Text(
             track.title,
             modifier = Modifier.weight(1.4f).padding(end = 8.dp),
@@ -956,8 +1038,6 @@ private fun TrackRow(
             )
         }
         if (showLoad) LoadButtons { onLoad(track, it) }
-        TextButton(onClick = { onPlaylist(track) }) { Text(stringResource(R.string.to_playlist)) }
-        TextButton(onClick = { onQueue(track) }) { Text(stringResource(R.string.to_queue)) }
         if (onReanalyze != null) {
             IconButton(onClick = onReanalyze) {
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reanalyze_track))
