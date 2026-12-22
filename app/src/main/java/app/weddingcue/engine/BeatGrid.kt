@@ -15,7 +15,7 @@ import kotlin.math.sqrt
  */
 object BeatGrid {
     /** Bump when the detector changes, so stored grids are measured again. */
-    const val VERSION = 6
+    const val VERSION = 9
 
     /**
      * The bass onset peaks after the kick. Subtracted once, after the fit.
@@ -25,6 +25,8 @@ object BeatGrid {
      * +1.000, +1.455, +1.000 and +1.000 ms. This constant is the median of those four.
      */
     private const val ODF_LATENCY_MS = 1.0
+    private const val RHYTHM_RATIO = 3.0
+    private const val LIMITED_RHYTHM_RATIO = 1.30
 
     data class Result(
         val bpm: Float,
@@ -35,6 +37,105 @@ object BeatGrid {
     )
 
     fun detect(bass: FloatArray, hopMs: Float): Result? {
+        val raw = detectOnce(bass, hopMs)
+        // A 5 ms hop still follows the bass waveform. Smooth across about 60 ms
+        // so a limited master shows kick onsets instead of the low-note cycle.
+        val smoothed = detectOnce(smoothEnvelope(bass, hopMs), hopMs)
+        if (raw == null) return smoothed?.let { alignToKick(bass, hopMs, it) }
+        if (smoothed == null) return alignToKick(bass, hopMs, raw)
+        val period = 60_000.0 / raw.bpm
+        if (period <= 0.0 || !period.isFinite()) return alignToKick(bass, hopMs, raw)
+        val phaseDelta = phaseDistance(raw.firstBeatMs, smoothed.firstBeatMs, period)
+        // A few tens of milliseconds is the smoothing lag. A larger gap means one
+        // of the two phases missed the kick, so keep whichever rise sits on the kick.
+        if (phaseDelta <= 30.0) return alignToKick(bass, hopMs, raw)
+        val tempoClose = abs(raw.bpm - smoothed.bpm) <= 1.5f
+        if (!tempoClose) return alignToKick(bass, hopMs, raw)
+        val first = wrapBeat(smoothed.firstBeatMs, period)
+        val rawRise = kickRise(bass, hopMs, raw.bpm, raw.firstBeatMs)
+        val smoothRise = kickRise(bass, hopMs, raw.bpm, first)
+        val clearlyBetter = smoothRise > rawRise &&
+            smoothRise >= rawRise + maxOf(0.001, abs(rawRise) * 0.5)
+        if (!clearlyBetter) return alignToKick(bass, hopMs, raw)
+        val stable = GridQuality.tempoStable(onsets(bass), hopMs, raw.bpm, first)
+        return alignToKick(bass, hopMs, raw.copy(firstBeatMs = first, tempoStable = stable))
+    }
+
+    /**
+     * A limited master can put the grid on the off-beat. The kick is the loud
+     * quarter, so if the opposite half-beat is clearly louder, move there.
+     */
+    private fun alignToKick(bass: FloatArray, hopMs: Float, result: Result): Result {
+        val period = 60_000.0 / result.bpm
+        if (period <= 0.0 || !period.isFinite()) return result
+        val here = kickLevel(bass, hopMs, result.bpm, result.firstBeatMs)
+        val other = wrapBeat(result.firstBeatMs + round(period / 2.0).toLong(), period)
+        val there = kickLevel(bass, hopMs, result.bpm, other)
+        if (there <= here * 1.04 || there < here + 0.004) return result
+        val stable = GridQuality.tempoStable(onsets(bass), hopMs, result.bpm, other)
+        return result.copy(firstBeatMs = other, tempoStable = stable)
+    }
+
+    /** Mean smoothed bass on the grid. The kick body is louder than the gap before it. */
+    private fun kickLevel(bass: FloatArray, hopMs: Float, bpm: Float, firstBeatMs: Long): Double {
+        if (bass.isEmpty() || hopMs <= 0f || bpm <= 0f) return 0.0
+        val smooth = smoothEnvelope(bass, hopMs)
+        val period = 60_000.0 / bpm
+        if (period <= 0.0 || !period.isFinite()) return 0.0
+        var sum = 0.0
+        var count = 0
+        var time = firstBeatMs.toDouble().coerceAtLeast(0.0)
+        val endMs = smooth.size * hopMs.toDouble()
+        while (time < endMs) {
+            val index = (time / hopMs).roundToInt().coerceIn(0, smooth.lastIndex)
+            sum += smooth[index].toDouble()
+            count++
+            time += period
+        }
+        return if (count == 0) 0.0 else sum / count
+    }
+
+    private fun detectOnce(bass: FloatArray, hopMs: Float): Result? {
+        detectOn(bass, hopMs, RHYTHM_RATIO)?.let { return it }
+        return detectOn(smoothEnvelope(bass, hopMs), hopMs, LIMITED_RHYTHM_RATIO)
+    }
+
+    private fun phaseDistance(a: Long, b: Long, period: Double): Double {
+        var delta = (a - b) % period
+        if (delta > period / 2) delta -= period
+        if (delta < -period / 2) delta += period
+        return abs(delta)
+    }
+
+    /** Mean rise of the smoothed bass across each grid line. A kick starts on a rise. */
+    private fun kickRise(bass: FloatArray, hopMs: Float, bpm: Float, firstBeatMs: Long): Double {
+        if (bass.size < 8 || hopMs <= 0f || bpm <= 0f) return 0.0
+        val smooth = smoothEnvelope(bass, hopMs)
+        val period = 60_000.0 / bpm
+        val look = (25f / hopMs).roundToInt().coerceAtLeast(2)
+        if (smooth.size <= look * 2 || period <= 0.0 || !period.isFinite()) return 0.0
+        var sum = 0.0
+        var count = 0
+        var time = firstBeatMs.toDouble().coerceAtLeast(0.0)
+        val endMs = (smooth.size - look) * hopMs.toDouble()
+        while (time < endMs) {
+            val index = (time / hopMs).roundToInt().coerceIn(look, smooth.lastIndex - look)
+            sum += (smooth[index + look] - smooth[index - look]).toDouble()
+            count++
+            time += period
+        }
+        return if (count == 0) 0.0 else sum / count
+    }
+
+    private fun wrapBeat(firstBeatMs: Long, period: Double): Long {
+        if (period <= 0.0 || !period.isFinite()) return firstBeatMs.coerceAtLeast(0L)
+        var value = firstBeatMs.toDouble()
+        value -= floor(value / period) * period
+        val millis = round(value).toLong()
+        return if (millis >= period.roundToLong()) 0L else millis.coerceAtLeast(0L)
+    }
+
+    private fun detectOn(bass: FloatArray, hopMs: Float, rhythmRatio: Double): Result? {
         if (hopMs <= 0f || bass.size < (6_000f / hopMs).toInt()) return null
         val onset = onsets(bass)
         val minLag = (60_000f / 180f / hopMs).roundToInt().coerceAtLeast(1)
@@ -42,7 +143,7 @@ object BeatGrid {
         if (maxLag <= minLag) return null
         val raw = autocorrelate(onset, minLag, maxLag)
         val bestLag = (minLag..maxLag).maxBy { raw[it] }
-        if (!hasRhythm(raw, minLag, maxLag, bestLag)) return null
+        if (!hasRhythm(raw, minLag, maxLag, bestLag, rhythmRatio)) return null
         val chosen = choosePeriod(raw, bestLag, minLag, maxLag, onset, hopMs) ?: return null
         val period = 60_000.0 / chosen.bpm / hopMs
         val phase = bestPhase(onset, period) ?: 0.0
@@ -137,8 +238,17 @@ object BeatGrid {
         return value
     }
 
-    /** A real period stands above the other lags. Silence and noise do not. */
-    private fun hasRhythm(raw: DoubleArray, minLag: Int, maxLag: Int, bestLag: Int): Boolean {
+    /**
+     * A real period stands above the other lags. Silence and noise do not.
+     * Limited masters peak around 1.4–2.1 times the mean; noise stays near 1.1.
+     */
+    private fun hasRhythm(
+        raw: DoubleArray,
+        minLag: Int,
+        maxLag: Int,
+        bestLag: Int,
+        rhythmRatio: Double,
+    ): Boolean {
         if (bestLag !in raw.indices || raw[bestLag] <= 0.0 || maxLag < minLag) return false
         var sum = 0.0
         var count = 0
@@ -147,7 +257,21 @@ object BeatGrid {
             count++
         }
         if (count == 0) return false
-        return raw[bestLag] > (sum / count) * 3.0
+        return raw[bestLag] > (sum / count) * rhythmRatio
+    }
+
+    /** Centered average, about 60 ms, so a limited master still shows the kick. */
+    private fun smoothEnvelope(bass: FloatArray, hopMs: Float): FloatArray {
+        val radius = (30f / hopMs).roundToInt().coerceIn(1, 8)
+        val out = FloatArray(bass.size)
+        for (index in bass.indices) {
+            val from = (index - radius).coerceAtLeast(0)
+            val to = (index + radius).coerceAtMost(bass.lastIndex)
+            var sum = 0.0
+            for (at in from..to) sum += bass[at]
+            out[index] = (sum / (to - from + 1)).toFloat()
+        }
+        return out
     }
 
     private fun parabolic(scores: DoubleArray, lag: Int): Double {

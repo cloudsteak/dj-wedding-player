@@ -6,10 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import androidx.annotation.OptIn
-import androidx.media3.common.MediaItem
 import app.weddingcue.WeddingCueApp
-import androidx.media3.common.util.UnstableApi
 import app.weddingcue.model.DeckId
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
@@ -27,7 +24,6 @@ import kotlin.math.sin
  * Each run logs under its own tag and can be started from a debug build or an instrumented test.
  * The players are separate from the decks on screen.
  */
-@OptIn(UnstableApi::class)
 object TempoProbe {
     val status = MutableStateFlow("idle")
 
@@ -243,7 +239,7 @@ object TempoProbe {
     }
 
     private fun awaitProbe(engine: AudioEngine) {
-        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        val deadline = SystemClock.elapsedRealtime() + 30_000L
         while (SystemClock.elapsedRealtime() < deadline) {
             val moving = onMain {
                 val sample = engine.syncProbeSample()
@@ -264,18 +260,18 @@ object TempoProbe {
         rate: Double,
     ): DeckPlayer {
         return onMain {
+            val host = NativeEngineHost(context.applicationContext)
+            probeHosts[id] = host
             val deck = DeckPlayer(
-                context.applicationContext,
+                host,
                 id,
                 Handler(Looper.getMainLooper()),
                 onEnded = {},
                 onError = {},
-                audioTrackTempo = audioTrack,
             )
             deck.storedDuration = 60L * 60L * 1000L
             deck.tempo = DeckTempo(rate = rate, range = TempoRange.R16, masterTempo = masterTempo)
-            deck.player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
-            deck.player.prepare()
+            deck.prepare(Uri.fromFile(file))
             deck.player.play()
             deck.applyTempo()
             deck
@@ -283,7 +279,7 @@ object TempoProbe {
     }
 
     private fun awaitMoving(deck: DeckPlayer) {
-        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        val deadline = SystemClock.elapsedRealtime() + 30_000L
         while (SystemClock.elapsedRealtime() < deadline) {
             val started = onMain { deck.player.isPlaying && deck.position() > 100L }
             if (started) return
@@ -388,9 +384,12 @@ object TempoProbe {
         }
     }
 
+    private val probeHosts = mutableMapOf<DeckId, NativeEngineHost>()
+
     private fun release(deck: DeckPlayer) {
         onMain {
             deck.player.release()
+            probeHosts.remove(deck.id)?.engine?.close()
         }
     }
 

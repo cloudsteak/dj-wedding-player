@@ -1,0 +1,65 @@
+WeddingCue third-party notices
+
+The native engine under app/src/main/cpp/engine is derived from SideDeck
+(https://github.com/manueljpy/SideDeck), licensed GPL-3.0-or-later.
+
+Vendored libraries under app/src/main/cpp/third_party:
+
+- Oboe — Apache-2.0
+  Path: third_party/oboe
+  License file: third_party/oboe/LICENSE
+  Used for: Android low-latency audio I/O
+
+- Signalsmith Stretch — MIT
+  Path: third_party/signalsmith-stretch
+  License file: third_party/signalsmith-stretch/LICENSE.txt
+  Upstream: https://github.com/Signalsmith-Audio/signalsmith-stretch
+  Used for: keylock time-stretch
+
+- Signalsmith Linear — MIT
+  Path: third_party/signalsmith-linear
+  License file: third_party/signalsmith-linear/LICENSE.txt
+  Upstream: https://github.com/Signalsmith-Audio/linear
+  Used for: FFT / STFT inside Signalsmith Stretch
+
+- dr_libs (dr_mp3 / dr_wav / dr_flac) — public domain or MIT-0
+  Path: third_party/dr_libs
+  License statements: at the end of each header
+  Used for: MP3 / WAV / FLAC decode
+
+- libogg — BSD-style
+  Path: third_party/ogg
+  License file: third_party/ogg/COPYING
+  Upstream: https://github.com/xiph/ogg
+  Used for: Ogg container demux
+
+- libopus — BSD-style
+  Path: third_party/opus
+  License file: third_party/opus/COPYING
+  Upstream: https://github.com/xiph/opus
+  Used for: Opus decode
+
+- opusfile — BSD-style
+  Path: third_party/opusfile
+  License file: third_party/opusfile/COPYING
+  Upstream: https://github.com/xiph/opusfile
+  Used for: seekable Opus-in-Ogg decode
+
+- libvorbis / vorbisfile — BSD-style
+  Path: third_party/vorbis
+  License file: third_party/vorbis/COPYING
+  Upstream: https://github.com/xiph/vorbis
+  Used for: seekable Ogg Vorbis decode
+
+- qm-dsp (beat + key subset) — GPL-2.0-or-later
+  Path: third_party/qm-dsp
+  License file: third_party/qm-dsp/COPYING
+  Upstream: https://github.com/c4dm/qm-dsp
+  Used for: TempoTrackV2 beats and GetKeyMode
+  kissfft inside ext/kissfft is BSD-3-Clause
+  (third_party/qm-dsp/ext/kissfft/COPYING)
+
+- libebur128 — MIT
+  Path: third_party/libebur128
+  License file: third_party/libebur128/LICENSE
+  Used for: loudness measurement in the SideDeck engine

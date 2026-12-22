@@ -5,6 +5,7 @@ import app.weddingcue.engine.TempoMath
 import app.weddingcue.engine.TempoRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -24,6 +25,11 @@ class TempoMathTest {
         assertEquals(1.0, TempoMath.matchRate(128.0, 1.0, 128.0), 1e-9)
         assertEquals(TempoRange.WIDE, TempoMath.cover(1.74, TempoRange.R10))
         assertEquals(TempoRange.R10, TempoMath.cover(128.0 / 124.0, TempoRange.R10))
+        assertEquals(1.04, TempoMath.syncRate(1.04, TempoRange.R10, autoSync = true)!!, 1e-9)
+        assertNull(TempoMath.syncRate(1.12, TempoRange.R16, autoSync = true))
+        assertEquals(1.12, TempoMath.syncRate(1.12, TempoRange.R16, autoSync = false)!!, 1e-9)
+        assertNull(TempoMath.syncRate(1.08, TempoRange.R6, autoSync = true))
+        assertNull(TempoMath.syncRate(1.20, TempoRange.R10, autoSync = false))
         assertEquals(12, TempoMath.camelotSemitones(2.0))
         assertEquals(84, TempoMath.camelotSemitones(2.0) * 7)
     }

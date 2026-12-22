@@ -16,5 +16,7 @@
 output-metadata.json
 specifications/**
 **/**.txt
+!app/src/main/cpp/**/*.txt
+!app/src/main/cpp/**/CMakeLists.txt
 .kotlin/errors/errors-*.log
 .kotlin/sessions/kotlin-compiler**

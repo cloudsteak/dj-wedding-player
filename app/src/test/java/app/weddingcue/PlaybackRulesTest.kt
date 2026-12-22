@@ -4,6 +4,7 @@ import app.weddingcue.engine.AutoplayPlanner
 import app.weddingcue.engine.BeatGrid
 import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.EqCurve
+import app.weddingcue.engine.LoudestWindow
 import app.weddingcue.engine.MixMath
 import app.weddingcue.engine.SyncMath
 import app.weddingcue.midi.Flx2Decoder
@@ -51,6 +52,18 @@ class PlaybackRulesTest {
         }
         assertEquals(CrossfaderCurve.SLOW_FADE, CrossfaderCurve.fromStored(null))
         assertEquals(CrossfaderCurve.FAST_CUT, CrossfaderCurve.fromStored("FAST_CUT"))
+    }
+
+    @Test
+    fun manualPlayOpensACrossfaderParkedOnTheEmptyDeck() {
+        val curve = CrossfaderCurve.SLOW_FADE
+        assertTrue(MixMath.manualPlayNeedsOpenCrossfader(true, 1f, curve, otherLoaded = false, otherPlaying = false))
+        assertTrue(MixMath.manualPlayNeedsOpenCrossfader(true, 0.98f, curve, otherLoaded = false, otherPlaying = false))
+        assertTrue(MixMath.manualPlayNeedsOpenCrossfader(false, 0f, curve, otherLoaded = false, otherPlaying = false))
+        assertFalse(MixMath.manualPlayNeedsOpenCrossfader(true, 0.5f, curve, otherLoaded = false, otherPlaying = false))
+        assertFalse(MixMath.manualPlayNeedsOpenCrossfader(true, 0f, curve, otherLoaded = false, otherPlaying = false))
+        assertFalse(MixMath.manualPlayNeedsOpenCrossfader(true, 1f, curve, otherLoaded = true, otherPlaying = false))
+        assertFalse(MixMath.manualPlayNeedsOpenCrossfader(true, 1f, curve, otherLoaded = false, otherPlaying = true))
     }
 
     @Test
@@ -213,6 +226,9 @@ class PlaybackRulesTest {
         assertFalse(AutoplayPlanner.shouldBeginMix(remainingMs = 0, overlapSec = 0))
         assertTrue(AutoplayPlanner.shouldBeginMix(remainingMs = 8_000, overlapSec = 8))
         assertFalse(AutoplayPlanner.shouldBeginMix(remainingMs = 9_000, overlapSec = 8))
+        assertTrue(AutoplayPlanner.shouldPreload(remainingMs = 23_000, overlapSec = 8))
+        assertFalse(AutoplayPlanner.shouldPreload(remainingMs = 23_001, overlapSec = 8))
+        assertEquals(15_000L, AutoplayPlanner.PRELOAD_LEAD_MS)
     }
 
     @Test
@@ -303,8 +319,21 @@ class PlaybackRulesTest {
         assertTrue(quiet in 0.25f..4f)
         assertTrue(hot in 0.25f..4f)
         assertTrue(MixMath.autoGainLinear(0.2f, -6) > MixMath.autoGainLinear(0.2f, -12))
-        assertEquals(0, MixMath.clampAutoGainDb(4))
-        assertEquals(-12, MixMath.clampAutoGainDb(-20))
+        assertEquals(-6, MixMath.clampAutoGainDb(4))
+        assertEquals(-18, MixMath.clampAutoGainDb(-20))
+        assertEquals(-12, MixMath.DEFAULT_AUTO_GAIN_DB)
+        assertTrue(MixMath.autoGainLinear(0.4f) < 1f)
+        val window = LoudestWindow(4)
+        repeat(4) { window.push(0.1f) }
+        repeat(4) { window.push(0.5f) }
+        assertEquals(0.5f, window.finish(), 0.001f)
+        val quietThenLoud = MixMath.autoGainLinear(0.5f)
+        val wholeSongWouldBoost = MixMath.autoGainLinear(0.2f)
+        assertTrue(quietThenLoud < wholeSongWouldBoost)
+        val target = MixMath.autoGainLinear(0.25f)
+        val matched = 0.25f * target
+        assertEquals(1f, MixMath.meterFromLoudness(matched), 0.02f)
+        assertTrue(MixMath.meterFromLoudness(matched / 2f) < 0.6f)
     }
 
     @Test

@@ -44,6 +44,8 @@ class AppGraph(app: Application) {
     init {
         analyzer.onDone = { trackId, previousBeat -> engine.onTrackAnalyzed(trackId, previousBeat) }
         drive.onLibraryChanged = { engine.onLibraryChanged() }
+        lists.onChanged = { engine.onListsChanged() }
+        library.onListsChanged = { engine.onListsChanged() }
         outputs.onRoute = { device -> engine.applyOutput(device) }
         outputs.start()
         midi.start()

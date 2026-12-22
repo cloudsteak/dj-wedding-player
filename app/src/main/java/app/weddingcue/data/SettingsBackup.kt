@@ -12,6 +12,7 @@ import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import app.weddingcue.model.QuantizeStep
+import app.weddingcue.model.PlayheadPlace
 import app.weddingcue.model.WaveformStyle
 import app.weddingcue.security.BoundedRead
 import kotlinx.coroutines.Dispatchers
@@ -152,6 +153,7 @@ object BackupCodec {
             .put("keyNotation", settings.keyNotation.name)
             .put("crossfaderCurve", settings.crossfaderCurve.name)
             .put("waveformStyle", settings.waveformStyle.name)
+            .put("playheadPlace", settings.playheadPlace.name)
             .put("resetTempoOnLoad", settings.resetTempoOnLoad)
             .put("tempoRangeA", settings.tempoRangeA.name)
             .put("tempoRangeB", settings.tempoRangeB.name)
@@ -213,6 +215,9 @@ object BackupCodec {
             waveformStyle = WaveformStyle.entries.firstOrNull {
                 it.name == json.optString("waveformStyle", WaveformStyle.THREE_BAND.name)
             } ?: WaveformStyle.THREE_BAND,
+            playheadPlace = PlayheadPlace.entries.firstOrNull {
+                it.name == json.optString("playheadPlace", PlayheadPlace.CENTER.name)
+            } ?: PlayheadPlace.CENTER,
             resetTempoOnLoad = json.optBoolean("resetTempoOnLoad", true),
             tempoRangeA = TempoRange.entries.firstOrNull {
                 it.name == json.optString("tempoRangeA", TempoRange.R10.name)
@@ -366,6 +371,7 @@ class SettingsBackup(
         withContext(Dispatchers.IO) { writeLibrary(document) }
         withContext(Dispatchers.Main) {
             engine.reloadSavedSettings()
+            engine.onListsChanged()
             outputs.restoreSaved()
         }
     }

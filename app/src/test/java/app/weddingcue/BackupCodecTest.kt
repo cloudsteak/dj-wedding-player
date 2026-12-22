@@ -37,7 +37,7 @@ class BackupCodecTest {
                 queueAutoMix = false,
                 playlistOverlap = 12,
                 queueOverlap = 3,
-                autoGainDb = -4,
+                autoGainDb = -8,
                 smartCue = true,
                 gateCue = true,
                 isolator = true,
@@ -95,7 +95,7 @@ class BackupCodecTest {
         assertEquals(OutputKind.USB, restored.settings.outputKind)
         assertEquals(12, restored.settings.playlistOverlap)
         assertEquals(3, restored.settings.queueOverlap)
-        assertEquals(-4, restored.settings.autoGainDb)
+        assertEquals(-8, restored.settings.autoGainDb)
         assertEquals(true, restored.settings.smartCue)
         assertEquals(true, restored.settings.gateCue)
         assertEquals(true, restored.settings.isolator)

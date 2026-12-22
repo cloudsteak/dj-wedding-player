@@ -11,6 +11,7 @@ import app.weddingcue.model.MixerState
 import app.weddingcue.model.OutputKind
 import app.weddingcue.engine.TempoRange
 import app.weddingcue.model.QuantizeStep
+import app.weddingcue.model.PlayheadPlace
 import app.weddingcue.model.WaveformStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +44,7 @@ data class PersistedSettings(
     val keyNotation: KeyNotation = KeyNotation.CAMELOT,
     val crossfaderCurve: CrossfaderCurve = CrossfaderCurve.SLOW_FADE,
     val waveformStyle: WaveformStyle = WaveformStyle.THREE_BAND,
+    val playheadPlace: PlayheadPlace = PlayheadPlace.CENTER,
     val resetTempoOnLoad: Boolean = true,
     val tempoRangeA: TempoRange = TempoRange.R10,
     val tempoRangeB: TempoRange = TempoRange.R10,
@@ -81,6 +83,7 @@ data class PersistedSettings(
             keyNotation = KeyNotation.CAMELOT,
             crossfaderCurve = CrossfaderCurve.SLOW_FADE,
             waveformStyle = WaveformStyle.THREE_BAND,
+            playheadPlace = PlayheadPlace.CENTER,
             resetTempoOnLoad = true,
             tempoRangeA = TempoRange.R10,
             tempoRangeB = TempoRange.R10,
@@ -173,8 +176,45 @@ class SettingsRepository(context: Context) {
     }
 
     fun setAutoGainDb(db: Int) {
-        prefs.edit().putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(db)).apply()
+        prefs.edit()
+            .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(db))
+            .putBoolean(KEY_AUTO_GAIN_QUIET, true)
+            .putBoolean(KEY_AUTO_GAIN_STEP, true)
+            .putBoolean(KEY_AUTO_GAIN_TWELVE, true)
+            .apply()
         emit()
+    }
+
+    /**
+     * Earlier defaults were −6 dB, −14 dB, and −9 dB.
+     * Each stored default moves once to −12 dB.
+     */
+    private fun readAutoGainDb(): Int {
+        if (!prefs.contains(KEY_AUTO_GAIN_DB)) return MixMath.DEFAULT_AUTO_GAIN_DB
+        val stored = prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)
+        val migrated = prefs.getBoolean(KEY_AUTO_GAIN_QUIET, false)
+        val stepped = prefs.getBoolean(KEY_AUTO_GAIN_STEP, false)
+        val twelve = prefs.getBoolean(KEY_AUTO_GAIN_TWELVE, false)
+        val fromLegacy = !migrated && stored == MixMath.LEGACY_AUTO_GAIN_DB
+        val fromPreviousQuiet = !stepped && stored == MixMath.PREVIOUS_QUIET_AUTO_GAIN_DB
+        val fromPreviousStep = !twelve && stored == MixMath.PREVIOUS_STEP_AUTO_GAIN_DB
+        if (fromLegacy || fromPreviousQuiet || fromPreviousStep) {
+            prefs.edit()
+                .putInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)
+                .putBoolean(KEY_AUTO_GAIN_QUIET, true)
+                .putBoolean(KEY_AUTO_GAIN_STEP, true)
+                .putBoolean(KEY_AUTO_GAIN_TWELVE, true)
+                .apply()
+            return MixMath.DEFAULT_AUTO_GAIN_DB
+        }
+        if (!migrated || !stepped || !twelve) {
+            prefs.edit()
+                .putBoolean(KEY_AUTO_GAIN_QUIET, true)
+                .putBoolean(KEY_AUTO_GAIN_STEP, true)
+                .putBoolean(KEY_AUTO_GAIN_TWELVE, true)
+                .apply()
+        }
+        return MixMath.clampAutoGainDb(stored)
     }
 
     fun setSmartCue(enabled: Boolean) {
@@ -189,6 +229,11 @@ class SettingsRepository(context: Context) {
 
     fun setWaveformStyle(style: WaveformStyle) {
         prefs.edit().putString(KEY_WAVEFORM_STYLE, style.name).apply()
+        emit()
+    }
+
+    fun setPlayheadPlace(place: PlayheadPlace) {
+        prefs.edit().putString(KEY_PLAYHEAD_PLACE, place.name).apply()
         emit()
     }
 
@@ -285,6 +330,9 @@ class SettingsRepository(context: Context) {
             .putInt(KEY_PL_OVERLAP, MixMath.clampOverlap(saved.playlistOverlap))
             .putInt(KEY_Q_OVERLAP, MixMath.clampOverlap(saved.queueOverlap))
             .putInt(KEY_AUTO_GAIN_DB, MixMath.clampAutoGainDb(saved.autoGainDb))
+            .putBoolean(KEY_AUTO_GAIN_QUIET, true)
+            .putBoolean(KEY_AUTO_GAIN_STEP, true)
+            .putBoolean(KEY_AUTO_GAIN_TWELVE, true)
             .putBoolean(KEY_SMART_CUE, saved.smartCue)
             .putBoolean(KEY_GATE_CUE, saved.gateCue)
             .putBoolean(KEY_QUANTIZE, saved.quantize)
@@ -311,6 +359,8 @@ class SettingsRepository(context: Context) {
             .putFloat(KEY_CROSS, mixer.crossfader)
             .putFloat(KEY_MASTER, mixer.master)
             .putBoolean(KEY_AUDIO_TRACK_TEMPO, saved.audioTrackTempo)
+            .putString(KEY_WAVEFORM_STYLE, saved.waveformStyle.name)
+            .putString(KEY_PLAYHEAD_PLACE, saved.playheadPlace.name)
             .apply()
         applyLanguage(saved.language)
         emit()
@@ -372,7 +422,7 @@ class SettingsRepository(context: Context) {
             playlistLoop = prefs.getBoolean(KEY_PL_LOOP, false),
             playlistOverlap = MixMath.clampOverlap(prefs.getInt(KEY_PL_OVERLAP, MixMath.DEFAULT_OVERLAP)),
             queueOverlap = MixMath.clampOverlap(prefs.getInt(KEY_Q_OVERLAP, MixMath.DEFAULT_OVERLAP)),
-            autoGainDb = MixMath.clampAutoGainDb(prefs.getInt(KEY_AUTO_GAIN_DB, MixMath.DEFAULT_AUTO_GAIN_DB)),
+            autoGainDb = readAutoGainDb(),
             smartCue = prefs.getBoolean(KEY_SMART_CUE, false),
             gateCue = prefs.getBoolean(KEY_GATE_CUE, false),
             quantize = prefs.getBoolean(KEY_QUANTIZE, true),
@@ -390,6 +440,9 @@ class SettingsRepository(context: Context) {
             waveformStyle = WaveformStyle.entries.firstOrNull {
                 it.name == prefs.getString(KEY_WAVEFORM_STYLE, WaveformStyle.THREE_BAND.name)
             } ?: WaveformStyle.THREE_BAND,
+            playheadPlace = PlayheadPlace.entries.firstOrNull {
+                it.name == prefs.getString(KEY_PLAYHEAD_PLACE, PlayheadPlace.CENTER.name)
+            } ?: PlayheadPlace.CENTER,
             resetTempoOnLoad = prefs.getBoolean(KEY_RESET_TEMPO, true),
             tempoRangeA = tempoRange(prefs.getString(KEY_TEMPO_RANGE_A, TempoRange.R10.name)),
             tempoRangeB = tempoRange(prefs.getString(KEY_TEMPO_RANGE_B, TempoRange.R10.name)),
@@ -429,6 +482,9 @@ class SettingsRepository(context: Context) {
         private const val KEY_PL_OVERLAP = "playlist_overlap"
         private const val KEY_Q_OVERLAP = "queue_overlap"
         private const val KEY_AUTO_GAIN_DB = "auto_gain_db"
+        private const val KEY_AUTO_GAIN_QUIET = "auto_gain_quiet"
+        private const val KEY_AUTO_GAIN_STEP = "auto_gain_step"
+        private const val KEY_AUTO_GAIN_TWELVE = "auto_gain_twelve"
         private const val KEY_SMART_CUE = "smart_cue"
         private const val KEY_GATE_CUE = "gate_cue"
         private const val KEY_QUANTIZE = "quantize"
@@ -455,6 +511,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_CROSS = "cross"
         private const val KEY_MASTER = "master"
         private const val KEY_WAVEFORM_STYLE = "waveform_style"
+        private const val KEY_PLAYHEAD_PLACE = "playhead_place"
         private const val KEY_RESET_TEMPO = "reset_tempo_on_load"
         private const val KEY_TEMPO_RANGE_A = "tempo_range_a"
         private const val KEY_TEMPO_RANGE_B = "tempo_range_b"

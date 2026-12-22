@@ -46,6 +46,18 @@ object TempoMath {
         return current
     }
 
+    const val AUTO_SYNC_MAX_PERCENT = 10.0
+
+    /**
+     * Rate sync may use. Auto sync stays within 10% and never leaves [range].
+     * Manual sync stays inside [range]. Null when the match would go past that.
+     */
+    fun syncRate(matched: Double, range: TempoRange, autoSync: Boolean): Double? {
+        val limit = if (autoSync) minOf(AUTO_SYNC_MAX_PERCENT, range.percent) else range.percent
+        if (abs(matched - 1.0) * 100.0 > limit + 1e-6) return null
+        return matched
+    }
+
     fun clamp(rate: Double, range: TempoRange): Double {
         val span = range.percent / 100.0
         return rate.coerceIn(1.0 - span, 1.0 + span)

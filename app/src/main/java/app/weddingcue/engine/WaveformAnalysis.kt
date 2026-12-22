@@ -305,15 +305,27 @@ object WaveformAnalysis {
         return floor(log2(max(1.0, bucketsPerPx / 2.0))).toInt().coerceIn(0, levelCount - 1)
     }
 
-    fun yFor(timeMs: Double, positionMs: Double, windowMs: Double, heightPx: Float): Float {
+    fun yFor(
+        timeMs: Double,
+        positionMs: Double,
+        windowMs: Double,
+        heightPx: Float,
+        anchor: Float = 0.5f,
+    ): Float {
         val span = windowMs.coerceAtLeast(1.0)
-        return (heightPx * (0.5 + (timeMs - positionMs) / span)).toFloat()
+        return (heightPx * (anchor + (timeMs - positionMs) / span)).toFloat()
     }
 
-    fun timeFor(y: Float, positionMs: Double, windowMs: Double, heightPx: Float): Double {
+    fun timeFor(
+        y: Float,
+        positionMs: Double,
+        windowMs: Double,
+        heightPx: Float,
+        anchor: Float = 0.5f,
+    ): Double {
         val span = windowMs.coerceAtLeast(1.0)
         if (heightPx <= 0f) return positionMs
-        return positionMs + (y / heightPx - 0.5) * span
+        return positionMs + (y / heightPx - anchor) * span
     }
 
     data class Rgb(val red: Float, val green: Float, val blue: Float)
@@ -330,11 +342,23 @@ object WaveformAnalysis {
         )
     }
 
+    /**
+     * Keep quiet passages visible. A hard floor made those parts look empty
+     * even when the file still has a small peak there.
+     */
+    fun displayLevel(value: Float): Float {
+        val x = value.coerceIn(0f, 1f)
+        if (x <= 0f) return 0f
+        return x.pow(0.85f)
+    }
+
     fun bandHalfWidth(value: Float, width: Float, fraction: Float): Float =
-        value.coerceIn(0f, 1f) * width * fraction
+        displayLevel(value) * width * fraction * (WAVE_HALF / 0.47f)
 
     fun rgbHalfWidth(peak: Float, width: Float): Float =
-        peak.coerceIn(0f, 1f).pow(0.8f) * width * 0.47f
+        displayLevel(peak) * width * WAVE_HALF
+
+    const val WAVE_HALF = 0.40f
 
     data class BandSample(val low: Float, val mid: Float, val high: Float, val peak: Float)
 

@@ -1,82 +1,31 @@
 package app.weddingcue.engine
 
-import android.content.Context
-import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
 import android.os.Handler
 import android.os.SystemClock
-import androidx.annotation.OptIn
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.SeekParameters
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.extractor.mp3.Mp3Extractor
-import androidx.media3.common.audio.AudioProcessor
+import android.util.Log
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.Waveform
+import java.util.concurrent.Executors
+import kotlin.math.ln
+import kotlin.math.max
 
-@OptIn(UnstableApi::class)
+/**
+ * One deck of the native DJ engine. The methods named like the old player
+ * keep [AudioEngine] on the same play, pause, seek and volume calls.
+ */
 internal class DeckPlayer(
-    context: Context,
+    private val host: NativeEngineHost,
     val id: DeckId,
     private val handler: Handler,
     private val onEnded: () -> Unit,
     private val onError: () -> Unit,
-    audioTrackTempo: Boolean = true,
 ) {
-    var onSession: ((Int) -> Unit)? = null
     var onPlayingChanged: (() -> Unit)? = null
-    private val tone = DeckEqualizer()
+    private val index = if (id == DeckId.A) 0 else 1
+    private val engine get() = host.engine
 
-    /**
-     * VBR MP3 has no sample timestamps. Without an index, a seek lands tens or
-     * hundreds of milliseconds away from the requested beat, so the grids never meet.
-     */
-    private val extractors = DefaultExtractorsFactory()
-        .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
-
-    val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractors))
-        .setRenderersFactory(object : DefaultRenderersFactory(context) {
-            init {
-                setEnableAudioTrackPlaybackParams(audioTrackTempo)
-            }
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean,
-            ): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf<AudioProcessor>(tone))
-                    .build()
-            }
-        })
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .build(),
-            /* handleAudioFocus = */ false,
-        )
-        .setWakeMode(C.WAKE_MODE_LOCAL)
-        .setLoadControl(
-            DefaultLoadControl.Builder()
-                .setBackBuffer(3_000, true)
-                .build(),
-        )
-        .build()
-        .also { it.setSeekParameters(SeekParameters.EXACT) }
+    val player = PlayerApi()
 
     var trackId: String? = null
     var title: String = ""
@@ -108,6 +57,10 @@ internal class DeckPlayer(
     var syncLockHeld: Boolean = false
     var rms: Float = 0f
     var autoGainLinear: Float = 1f
+    /** Auto gain is chosen once for this load and then left alone while the song plays. */
+    var autoGainSettled: Boolean = false
+    var playWhenGainReady: Boolean = false
+    var playWhenGainReadyManual: Boolean = false
     var waveform: Waveform? = null
     var cues: List<Long?> = List(MixMath.MAX_CUES) { null }
     var cueMs: Long = 0L
@@ -117,79 +70,121 @@ internal class DeckPlayer(
     var pendingStart: Boolean = false
     var acceptEnd: Boolean = false
     var mediaReady: Boolean = false
+    var ended: Boolean = false
+        private set
 
     /** Bumped to drop a sync that is still waiting to start. */
     var phaseToken: Int = 0
 
-    private var enhancer: LoudnessEnhancer? = null
-    private var sessionId: Int = 0
-    private var boostMb: Int = 0
+    private var isolator = false
+    private var eqHi = 0f
+    private var eqMid = 0f
+    private var eqLow = 0f
+    private var opened: EngineTrackAccess.OpenedTrack? = null
+    private var loadSerial = 0
+    private var wantPlay = false
     private var pending: Runnable? = null
     private var token: Int = 0
     private var seekMark = 0L
     private var seekSerial = 0
     private var seekFollowSerial = 0
     private var seekFollowUp: ((Long) -> Unit)? = null
+    private var endWatch: Runnable? = null
 
     companion object {
         private var clocksLogged = false
+        private val loader = Executors.newCachedThreadPool()
     }
 
-    init {
-        player.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                when (playbackState) {
-                    Player.STATE_READY -> mediaReady = true
-                    Player.STATE_IDLE -> mediaReady = false
-                    Player.STATE_ENDED -> {
-                        if (acceptEnd) {
-                            acceptEnd = false
-                            pendingStart = false
-                            onEnded()
-                        }
-                    }
+    inner class PlayerApi {
+        val isPlaying: Boolean
+            get() = mediaReady && engine.playing(index)
+
+        var playWhenReady: Boolean
+            get() = wantPlay
+            set(value) {
+                wantPlay = value
+                if (value) play() else pause()
+            }
+
+        var volume: Float = 1f
+            set(value) {
+                field = value.coerceAtLeast(0f)
+                engine.setGain(index, field)
+            }
+
+        val playbackParameters = PlaybackSpeed()
+
+        fun play() {
+            wantPlay = true
+            ended = false
+            if (!mediaReady) {
+                pendingStart = true
+                return
+            }
+            engine.play(index, true)
+            pendingStart = false
+            watchEnd()
+            handler.post { onPlayingChanged?.invoke() }
+        }
+
+        fun pause() {
+            wantPlay = false
+            engine.play(index, false)
+            stopEndWatch()
+            handler.post { onPlayingChanged?.invoke() }
+        }
+
+        fun seekTo(positionMs: Long) {
+            seekTo(positionMs, null)
+        }
+
+        fun clearMediaItems() {
+            unload()
+        }
+
+        fun release() {
+            unload()
+        }
+    }
+
+    inner class PlaybackSpeed {
+        val speed: Float
+            get() = (tempo.rate * bendFactor).toFloat()
+    }
+
+    fun prepare(uri: Uri) {
+        val serial = ++loadSerial
+        mediaReady = false
+        ended = false
+        loader.execute {
+            val result = runCatching { host.load(index, uri) }
+            handler.post {
+                if (serial != loadSerial) {
+                    result.getOrNull()?.close()
+                    return@post
                 }
-                if (
-                    playbackState == Player.STATE_READY ||
-                    playbackState == Player.STATE_ENDED ||
-                    playbackState == Player.STATE_BUFFERING
-                ) {
-                    handler.post { onPlayingChanged?.invoke() }
+                opened?.close()
+                opened = null
+                result.onSuccess { track ->
+                    opened = track
+                    mediaReady = true
+                    ended = false
+                    applyTempo()
+                    applyEq(eqHi, eqMid, eqLow)
+                    engine.seek(index, 0.0)
+                    if (wantPlay) player.play()
+                    onPlayingChanged?.invoke()
+                }.onFailure { error ->
+                    Log.e("WeddingCueEngine", "load deck $index failed", error)
+                    mediaReady = false
+                    wantPlay = false
+                    pendingStart = false
+                    acceptEnd = false
+                    onError()
                 }
             }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) pendingStart = false
-                handler.post { onPlayingChanged?.invoke() }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                acceptEnd = false
-                pendingStart = false
-                mediaReady = false
-                onError()
-            }
-
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (audioSessionId != 0) handler.post { onSession?.invoke(audioSessionId) }
-            }
-
-            override fun onPositionDiscontinuity(
-                oldPosition: Player.PositionInfo,
-                newPosition: Player.PositionInfo,
-                reason: Int,
-            ) {
-                if (reason != Player.DISCONTINUITY_REASON_SEEK) return
-                val follow = seekFollowUp ?: return
-                val serial = seekFollowSerial
-                seekFollowUp = null
-                val took = (SystemClock.elapsedRealtime() - seekMark).coerceIn(0L, 250L)
-                handler.post {
-                    if (serial != seekSerial) return@post
-                    follow(took)
-                }
-            }
-        })
+        }
     }
 
     /**
@@ -201,17 +196,27 @@ internal class DeckPlayer(
         seekFollowSerial = seekSerial
         seekMark = SystemClock.elapsedRealtime()
         seekFollowUp = onApplied
-        player.seekTo(positionMs.coerceAtLeast(0L))
+        ended = false
+        if (mediaReady) {
+            engine.seek(index, positionMs.coerceAtLeast(0L) / 1000.0)
+        }
+        val follow = seekFollowUp ?: return
+        val serial = seekFollowSerial
+        seekFollowUp = null
+        val took = (SystemClock.elapsedRealtime() - seekMark).coerceIn(0L, 250L)
+        handler.post {
+            if (serial != seekSerial) return@post
+            follow(took)
+        }
     }
 
-    fun position(): Long = player.currentPosition.coerceAtLeast(0L)
-
-    fun audioSessionId(): Int = player.audioSessionId
+    fun position(): Long {
+        if (!mediaReady) return 0L
+        return (engine.position(index) * 1000.0).toLong().coerceAtLeast(0L)
+    }
 
     fun duration(): Long {
-        val live = player.duration
-        // Only trust ExoPlayer after READY. During BUFFERING it can still report
-        // the previous track's length, which breaks autoplay overlap timing.
+        val live = if (mediaReady) (engine.duration(index) * 1000.0).toLong() else 0L
         return if (mediaReady && live > 0L) live else storedDuration.coerceAtLeast(0L)
     }
 
@@ -223,8 +228,8 @@ internal class DeckPlayer(
 
     fun applyTempo() {
         val speed = (tempo.rate * bendFactor).toFloat().coerceIn(0.1f, 8f)
-        val pitch = if (tempo.masterTempo) 1f else speed
-        player.playbackParameters = PlaybackParameters(speed, pitch)
+        engine.setRate(index, speed)
+        engine.setKeylock(index, tempo.masterTempo)
         captureAnchor()
     }
 
@@ -300,6 +305,7 @@ internal class DeckPlayer(
             rate = tempo.rate * bendFactor,
             playing = player.isPlaying,
         )
+        if (player.isPlaying) watchEnd()
     }
 
     fun resetMedia() {
@@ -309,10 +315,10 @@ internal class DeckPlayer(
         cancelPending()
         acceptEnd = false
         mediaReady = false
+        ended = false
         cuePreview = false
-        player.stop()
-        player.clearMediaItems()
-        player.playWhenReady = false
+        wantPlay = false
+        unload()
     }
 
     fun cancelPending() {
@@ -342,34 +348,87 @@ internal class DeckPlayer(
         handler.postDelayed(runnable, delayMs)
     }
 
-    fun attachSession(audioSessionId: Int) {
-        if (audioSessionId == 0) return
-        if (audioSessionId == sessionId && enhancer != null) return
-        runCatching { enhancer?.release() }
-        enhancer = null
-        sessionId = audioSessionId
-        try {
-            enhancer = LoudnessEnhancer(audioSessionId).apply {
-                enabled = true
-                setTargetGain(boostMb)
-            }
-        } catch (_: RuntimeException) {
-            runCatching { enhancer?.release() }
-            enhancer = null
-            sessionId = 0
-        }
-    }
-
     fun applyEq(hi: Float, mid: Float, low: Float) {
-        tone.setBands(hi, mid, low)
+        eqHi = hi
+        eqMid = mid
+        eqLow = low
+        engine.setEq(index, bandDb(low), bandDb(mid), bandDb(hi))
     }
 
     fun setIsolator(enabled: Boolean) {
-        tone.setIsolator(enabled)
+        isolator = enabled
+        applyEq(eqHi, eqMid, eqLow)
     }
 
     fun setBoost(millibels: Int) {
-        boostMb = millibels.coerceIn(0, 1_000)
-        runCatching { enhancer?.setTargetGain(boostMb) }
+        // Native gain already carries the part above unity.
+    }
+
+    fun setOutputGain(linear: Float) {
+        player.volume = linear
+    }
+
+    /** Trim gain. May sit above unity so a quiet song can be brought up. */
+    fun setTrimGain(linear: Float) {
+        engine.setGain(index, linear.coerceAtLeast(0f))
+    }
+
+    /** Channel fader, crossfader and master, kept off the trim so the meter stays pre-fader. */
+    fun setStageGain(linear: Float) {
+        engine.setFader(index, linear.coerceIn(0f, 1f))
+    }
+
+    fun liveRms(): Float = engine.getMeter(index)
+
+    private fun bandDb(knob: Float): Float {
+        if (!isolator) return EqCurve.db(knob)
+        val gain = EqCurve.isolatorGain(knob)
+        if (gain <= 0.0001f) return -12f
+        return (20.0 * ln(gain.toDouble()) / ln(10.0)).toFloat()
+    }
+
+    private fun unload() {
+        loadSerial += 1
+        stopEndWatch()
+        engine.play(index, false)
+        engine.unload(index)
+        opened?.close()
+        opened = null
+        mediaReady = false
+    }
+
+    private fun watchEnd() {
+        if (endWatch != null) return
+        val watch = object : Runnable {
+            override fun run() {
+                if (!wantPlay && !player.isPlaying) {
+                    endWatch = null
+                    return
+                }
+                val length = duration()
+                val atEnd = mediaReady && !engine.playing(index) && length > 0L &&
+                    position() >= max(0L, length - 40L)
+                if (atEnd) {
+                    endWatch = null
+                    wantPlay = false
+                    ended = true
+                    pendingStart = false
+                    if (acceptEnd) {
+                        acceptEnd = false
+                        onEnded()
+                    }
+                    onPlayingChanged?.invoke()
+                    return
+                }
+                handler.postDelayed(this, 50L)
+            }
+        }
+        endWatch = watch
+        handler.postDelayed(watch, 50L)
+    }
+
+    private fun stopEndWatch() {
+        endWatch?.let { handler.removeCallbacks(it) }
+        endWatch = null
     }
 }

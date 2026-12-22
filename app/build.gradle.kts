@@ -40,6 +40,24 @@ android {
             "\"${googleWebClientId.replace("\"", "")}\"",
         )
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags += "-std=c++17 -O2 -frtti -fexceptions"
+                arguments += "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+
+    ndkVersion = "27.0.12077973"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     signingConfigs {

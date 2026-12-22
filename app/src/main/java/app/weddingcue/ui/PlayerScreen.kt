@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
@@ -94,6 +95,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -309,6 +312,7 @@ fun PlayerScreen(
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val colorA = Color(settings.deckColorA)
             val colorB = Color(settings.deckColorB)
+            var topPlayheadScreenY by remember { mutableFloatStateOf(Float.NaN) }
             ChannelStrip(
                 label = "A",
                 accent = colorA,
@@ -323,6 +327,7 @@ fun PlayerScreen(
                 onGain = { graph.engine.setGainKnob(DeckId.A, it) },
                 onEq = { band, value -> graph.engine.setEq(DeckId.A, band, value) },
                 onChannel = { graph.engine.setChannel(DeckId.A, it, fromUser = true) },
+                onLowToChannelMidY = { topPlayheadScreenY = it },
                 modifier = Modifier.width(148.dp).fillMaxHeight(),
             )
             Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -335,6 +340,7 @@ fun PlayerScreen(
                         waveformWindowMs = waveformWindowMs,
                         onWaveformWindowMs = { waveformWindowMs = it },
                         onLoad = { onBrowse(DeckId.A) },
+                        topPlayheadScreenY = topPlayheadScreenY,
                     )
                     DeckPane(
                         ui.deckB,
@@ -344,6 +350,7 @@ fun PlayerScreen(
                         waveformWindowMs = waveformWindowMs,
                         onWaveformWindowMs = { waveformWindowMs = it },
                         onLoad = { onBrowse(DeckId.B) },
+                        topPlayheadScreenY = topPlayheadScreenY,
                     )
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
@@ -638,12 +645,11 @@ private fun SectionDivider() {
 
 @Composable
 private fun TempoStrip(deck: DeckUi) {
-    if (deck.bpm == null || deck.empty) return
     val engine = LocalGraph.current.engine
     val span = deck.tempoRange.percent.toFloat()
     val percent = ((deck.rate - 1.0) * 100.0).toFloat()
+    val scheme = MaterialTheme.colorScheme
     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(if (deck.masterTempo) stringResource(R.string.tempo_mt) else stringResource(R.string.tempo_vinyl), style = MaterialTheme.typography.labelSmall)
         Slider(
             value = percent.coerceIn(-span, span),
             onValueChange = { raw ->
@@ -655,7 +661,13 @@ private fun TempoStrip(deck: DeckUi) {
         )
         TextButton(onClick = { engine.nudgeTempo(deck.id, -1) }) { Text("−") }
         TextButton(onClick = { engine.nudgeTempo(deck.id, 1) }) { Text("+") }
-        TextButton(onClick = { engine.setMasterTempo(deck.id, !deck.masterTempo) }) {
+        TextButton(
+            onClick = { engine.setMasterTempo(deck.id, !deck.masterTempo) },
+            colors = ButtonDefaults.textButtonColors(
+                containerColor = if (deck.masterTempo) scheme.primary else Color.Transparent,
+                contentColor = if (deck.masterTempo) scheme.onPrimary else scheme.primary,
+            ),
+        ) {
             Text(stringResource(R.string.tempo_mt))
         }
         TextButton(onClick = { engine.cycleTempoRange(deck.id) }) {
@@ -672,14 +684,17 @@ private fun BpmReadout(deck: DeckUi) {
     var menu by remember { mutableStateOf(false) }
     var bpmDialog by remember { mutableStateOf(false) }
     var bpmText by remember { mutableStateOf("") }
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.height(32.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
         val shown = deck.effectiveBpm?.toFloat() ?: bpm
         val percent = (deck.rate - 1.0) * 100.0
         Text(
             shown?.let {
                 val base = stringResource(if (deck.tempoStable) R.string.bpm_value else R.string.bpm_unstable, it)
                 if (kotlin.math.abs(percent) < 0.005) base else base + String.format(java.util.Locale.US, " %+5.2f%%", percent)
-            } ?: "",
+            } ?: "—",
             color = if (deck.syncLocked) MaterialTheme.colorScheme.primary else Color.Unspecified,
             style = MaterialTheme.typography.labelMedium,
         )
@@ -768,15 +783,19 @@ private fun DeckPane(
     waveformWindowMs: Long,
     onWaveformWindowMs: (Long) -> Unit,
     onLoad: () -> Unit,
+    topPlayheadScreenY: Float = Float.NaN,
 ) {
     val engine = LocalGraph.current.engine
     val title = if (deck.empty) stringResource(R.string.no_track) else deck.title
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.fillMaxWidth().height(4.dp).background(accent))
         Text(title, color = accent, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        namedArtist(deck.artist)?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        Text(
+            namedArtist(deck.artist) ?: " ",
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         val playing = deck.playing || deck.pendingStart
         val playLabel = stringResource(if (playing) R.string.pause else R.string.play)
         val playIcon = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow
@@ -788,16 +807,22 @@ private fun DeckPane(
                 formatClock((deck.durationMs - deck.positionMs).coerceAtLeast(0L)),
                 style = MaterialTheme.typography.displaySmall,
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                DeckAction(
-                    playIcon,
-                    playLabel,
-                    filled = true,
-                    enabled = !deck.empty,
-                    wide = true,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    engine.toggle(deck.id)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) {
+                    DeckAction(
+                        playIcon,
+                        playLabel,
+                        filled = true,
+                        enabled = !deck.empty,
+                        wide = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        engine.toggle(deck.id)
+                    }
                 }
                 CueButton(!deck.empty, atCue, hotCueColor, { engine.cueDown(deck.id) }, { engine.cueUp(deck.id) })
             }
@@ -808,7 +833,11 @@ private fun DeckPane(
             Text("−${formatClock((deck.durationMs - deck.positionMs).coerceAtLeast(0L))}", style = MaterialTheme.typography.labelMedium)
         }
         TempoStrip(deck)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (ui.view == DeckView.WAVEFORM) {
                 Box(Modifier.weight(1f)) {
                     DeckAction(
@@ -885,6 +914,8 @@ private fun DeckPane(
                     style = LocalGraph.current.settings.state.collectAsState().value.waveformStyle,
                     downbeatBeatIndex = deck.downbeatBeatIndex,
                     anchor = deck.anchor,
+                    playheadPlace = LocalGraph.current.settings.state.collectAsState().value.playheadPlace,
+                    topPlayheadScreenY = topPlayheadScreenY,
                     vertical = true,
                     windowMs = waveformWindowMs,
                     onWindowMs = onWaveformWindowMs,
@@ -1033,7 +1064,17 @@ private fun ChannelStrip(
     onEq: (EqBand, Float) -> Unit,
     onChannel: (Float) -> Unit,
     modifier: Modifier,
+    onLowToChannelMidY: ((Float) -> Unit)? = null,
 ) {
+    var lowBottom by remember { mutableFloatStateOf(Float.NaN) }
+    var channelTop by remember { mutableFloatStateOf(Float.NaN) }
+    if (onLowToChannelMidY != null) {
+        LaunchedEffect(lowBottom, channelTop) {
+            if (!lowBottom.isNaN() && !channelTop.isNaN()) {
+                onLowToChannelMidY((lowBottom + channelTop) / 2f)
+            }
+        }
+    }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         TextButton(onClick = { onAuto(!auto) }) {
             Text(if (auto) stringResource(R.string.gain_auto) else stringResource(R.string.mode_manual))
@@ -1041,8 +1082,19 @@ private fun ChannelStrip(
         StackedKnob(stringResource(R.string.gain), gain, 0f..1f, onChange = onGain)
         StackedKnob(stringResource(R.string.eq_hi), hi, -1f..1f, onReset = { onEq(EqBand.HI, 0f) }) { onEq(EqBand.HI, it) }
         StackedKnob(stringResource(R.string.eq_mid), mid, -1f..1f, onReset = { onEq(EqBand.MID, 0f) }) { onEq(EqBand.MID, it) }
-        StackedKnob(stringResource(R.string.eq_low), low, -1f..1f, onReset = { onEq(EqBand.LOW, 0f) }) { onEq(EqBand.LOW, it) }
-        Text(label, color = accent, style = MaterialTheme.typography.titleMedium)
+        StackedKnob(
+            stringResource(R.string.eq_low),
+            low,
+            -1f..1f,
+            onReset = { onEq(EqBand.LOW, 0f) },
+            labelModifier = Modifier.onGloballyPositioned { lowBottom = it.boundsInWindow().bottom },
+        ) { onEq(EqBand.LOW, it) }
+        Text(
+            label,
+            modifier = Modifier.onGloballyPositioned { channelTop = it.boundsInWindow().top },
+            color = accent,
+            style = MaterialTheme.typography.titleMedium,
+        )
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
             VerticalFader(channel, onChannel, Modifier.width(36.dp).fillMaxHeight())
             LevelMeter(meter, Modifier.width(12.dp).fillMaxHeight())
@@ -1056,6 +1108,7 @@ private fun StackedKnob(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     onReset: (() -> Unit)? = null,
+    labelModifier: Modifier = Modifier,
     onChange: (Float) -> Unit,
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1066,7 +1119,7 @@ private fun StackedKnob(
             onReset = onReset,
             modifier = Modifier.size(40.dp),
         )
-        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Text(label, modifier = labelModifier, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 

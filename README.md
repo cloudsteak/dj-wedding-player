@@ -258,7 +258,7 @@ If you build on two computers, run `signingReport` on each one. You will add one
 3. If Google asks you to configure the consent screen first, finish section 3 and come back.
 4. Application type: **Android**.
 5. Name: `WeddingCue Android`.
-6. Package name: `app.weddingcue`. Type it exactly like that. No spaces.
+6. Package name: `app.weddingcue` for a release build. The debug build is a separate app, so add a second Android client with package name `app.weddingcue.debug` and the same debug SHA-1. Type the package exactly. No spaces.
 7. SHA-1 certificate fingerprint: paste the SHA1 from section 4.
 8. Click **Create**.
 
@@ -332,7 +332,7 @@ The app says **The Google account could not be connected.** Check these in order
 1. The tablet is online. Drive browsing says **A network connection is needed to browse.** when it is not.
 2. The project selected in Google Cloud is `WeddingCue`, and the Drive API is enabled.
 3. The Gmail you picked is listed under test users.
-4. The Android client package name is exactly `app.weddingcue`.
+4. The Android client package name matches the installed app: `app.weddingcue` for release, `app.weddingcue.debug` for the debug build.
 5. The SHA-1 on that Android client is the **debug** SHA-1 from the computer that installed this build. A SHA-1 from another computer will not match.
 6. `local.properties` contains `WEDDINGCUE_GOOGLE_WEB_CLIENT_ID` with the web client id, not the client secret, and not the Android client name.
 7. You rebuilt the app and installed it again after saving `local.properties`.
@@ -507,7 +507,7 @@ For tablet-only tests, stop the emulator before running Gradle.
 
 ### 3. Debug build
 
-The debug build is a separate app, `app.weddingcue.debug` (**WeddingCue DEBUG**). It does not change the Play-installed release, `app.weddingcue`.
+The debug build is a separate app, `app.weddingcue.debug` (**WeddingCue DEBUG**). It does not change the Play-installed release, `app.weddingcue`. Google Drive sign-in needs its own Android OAuth client for `app.weddingcue.debug`, with the debug SHA-1.
 
 **Warning:** `connectedDebugAndroidTest` removes the debug app and its data, including loaded songs and analyses, at the end of the run. To inspect the app manually afterwards, install it again:
 
@@ -561,22 +561,16 @@ Copy-Item .\app\build\reports\androidTests\connected\debug -Destination .\test-r
 
 ## License / Licenc
 
-Copyright © 2026 CloudMentor (Kiss Tibor, sole proprietor / egyéni vállalkozó). All rights reserved. / Minden jog fenntartva.
+Copyright © 2026 CloudMentor (Kiss Tibor, sole proprietor / egyéni vállalkozó).
 
-The full terms are in `LICENSE`, in Hungarian and in English. If the two texts differ, the Hungarian text prevails. A teljes szöveg a `LICENSE` fájlban van, magyarul és angolul. Eltérés esetén a magyar szöveg az irányadó.
+WeddingCue is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. The full terms are in `LICENSE`.
 
-WeddingCue is proprietary software. Written permission from the copyright holder is required before anyone may copy, modify, fork, reuse, or distribute this software, or use its source. Permission can be requested at info@cloudmentor.hu.
+A WeddingCue szabad szoftver: terjeszthető és módosítható a Free Software Foundation által kiadott GNU General Public License 3. változata, vagy (választás szerint) bármely későbbi változata szerint. A teljes szöveg a `LICENSE` fájlban van.
 
-A WeddingCue zárt, tulajdonosi szoftver. A másoláshoz, a módosításhoz, a forkhoz, az újrafelhasználáshoz, a terjesztéshez és a forrás felhasználásához a jogosult előzetes írásos hozzájárulása kell. Engedély az info@cloudmentor.hu címen kérhető.
+A published version whose `LICENSE` file is the Apache License 2.0 stays under that Apache license. A published version whose `LICENSE` file is the earlier proprietary text stays under that proprietary license. Those earlier grants cover only the version published with them.
 
-An unmodified copy obtained from the copyright holder, or from the official Google Play listing, may be installed and run on the recipient's own device, including at a wedding. Changing the app, forking it, reusing it, or passing it on still requires separate written permission.
+Amelyik közzétett változat `LICENSE` fájlja az Apache License 2.0 szövege, arra a változatra az Apache licenc vonatkozik. Amelyik közzétett változat `LICENSE` fájlja a korábbi zárt szöveg, arra a változatra az a zárt licenc vonatkozik. Ezek a korábbi engedélyek csak az azzal közzétett változatra terjednek ki.
 
-A jogosulttól vagy a hivatalos Google Play-adatlapról származó módosítatlan példány a saját készülékre telepíthető és ott futtatható, esküvőn is. A módosítás, a fork, az újrafelhasználás és a továbbadás továbbra is külön írásos hozzájáruláshoz kötött.
+The native DJ engine is derived from SideDeck (GPL-3.0-or-later). Libraries from other authors keep their own licenses; see `NOTICE`.
 
-A published version whose `LICENSE` file is the Apache License 2.0 stays under that Apache license. This proprietary license applies to every version that carries this text. The Apache grant covers only the version published with it.
-
-Amelyik közzétett változat `LICENSE` fájlja az Apache License 2.0 szövege, arra a változatra az Apache licenc vonatkozik. Ez a zárt licenc minden olyan változatra szól, amelyben ez a szöveg szerepel. Az Apache-engedély csak az azzal közzétett változatra terjed ki.
-
-Libraries from other authors keep their own licenses. Those licenses cover those libraries. WeddingCue itself is covered by `LICENSE`.
-
-A más szerzőktől származó könyvtárak a saját licencük alatt maradnak. Azok a licencek az adott könyvtárra szólnak. A WeddingCue-t a `LICENSE` fedi.
+A natív DJ motor a SideDeck származéka (GPL-3.0-or-later). A más szerzőktől származó könyvtárak a saját licencük alatt maradnak; lásd a `NOTICE` fájlt.

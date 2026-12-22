@@ -111,13 +111,21 @@ fun WeddingCueNav() {
                 )
             }
             composable("settings") {
-                SettingsScreen(onBack = { nav.popBackStack() }, focusSection = null)
+                SettingsScreen(
+                    onBack = { nav.popBackStack() },
+                    focusSection = null,
+                    onEngineLab = { nav.navigate("engine-lab") },
+                )
             }
             composable("settings/{section}") { entry ->
                 SettingsScreen(
                     onBack = { nav.popBackStack() },
                     focusSection = pathOrNull(entry.arguments?.getString("section")),
+                    onEngineLab = { nav.navigate("engine-lab") },
                 )
+            }
+            composable("engine-lab") {
+                EngineLabScreen(onBack = { nav.popBackStack() })
             }
             composable("help") {
                 HelpScreen(onBack = { nav.popBackStack() })

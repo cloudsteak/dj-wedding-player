@@ -134,6 +134,25 @@ class WaveformTest {
     }
 
     @Test
+    fun loudWaveformKeepsBeatContrastAndStaysInsideTheView() {
+        val width = 400f
+        val hush = WaveformAnalysis.rgbHalfWidth(0.12f, width)
+        val quiet = WaveformAnalysis.rgbHalfWidth(0.45f, width)
+        val body = WaveformAnalysis.rgbHalfWidth(0.82f, width)
+        val kick = WaveformAnalysis.rgbHalfWidth(1f, width)
+        assertTrue(kick < width * 0.42f)
+        assertTrue(kick > width * 0.38f)
+        assertTrue(kick > body)
+        assertTrue(body > quiet)
+        assertTrue(quiet > hush)
+        assertTrue(hush > width * 0.04f)
+        assertTrue(kick - body > width * 0.02f)
+        assertTrue(WaveformAnalysis.displayLevel(0.2f) > 0.2f)
+        assertEquals(0f, WaveformAnalysis.displayLevel(0f), 0.001f)
+        assertEquals(1f, WaveformAnalysis.displayLevel(1f), 0.001f)
+    }
+
+    @Test
     fun yForAndTimeForAreInverseWithinHalfAPixel() {
         val position = 12_000.0
         val window = 2_000.0
@@ -143,6 +162,12 @@ class WaveformTest {
             val back = WaveformAnalysis.yFor(time, position, window, height)
             assertTrue(kotlin.math.abs(back - pixel) <= 0.5f)
         }
+        assertEquals(0f, WaveformAnalysis.yFor(position, position, window, height, anchor = 0f), 0.01f)
+        val topTime = WaveformAnalysis.timeFor(0f, position, window, height, anchor = 0f)
+        assertEquals(position, topTime, 0.01)
+        val topAnchor = app.weddingcue.model.PlayheadPlace.TOP.anchor(640f, 76f)
+        assertEquals(76f / 640f, topAnchor, 0.001f)
+        assertEquals(0.5f, app.weddingcue.model.PlayheadPlace.CENTER.anchor(640f, 76f), 0.001f)
     }
 
     private enum class Band { LOW, MID, HIGH }

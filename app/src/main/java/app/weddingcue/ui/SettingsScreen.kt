@@ -68,6 +68,7 @@ import app.weddingcue.model.DeckPalette
 import app.weddingcue.model.KeyNotation
 import app.weddingcue.model.OutputKind
 import app.weddingcue.model.QuantizeStep
+import app.weddingcue.model.PlayheadPlace
 import app.weddingcue.model.WaveformStyle
 import com.google.android.gms.auth.UserRecoverableAuthException
 import kotlinx.coroutines.delay
@@ -83,7 +84,7 @@ private enum class SettingsTab {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
+fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null, onEngineLab: () -> Unit = {}) {
     val graph = LocalGraph.current
     val scope = rememberCoroutineScope()
     val settings by graph.settings.state.collectAsState()
@@ -355,6 +356,16 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                                 trailing = { WaveformStyleMark(WaveformStyle.RGB) },
                             ) { graph.settings.setWaveformStyle(WaveformStyle.RGB) }
                         }
+                        SettingCard(stringResource(R.string.playhead_place)) {
+                            RowChoice(
+                                stringResource(R.string.playhead_center),
+                                settings.playheadPlace == PlayheadPlace.CENTER,
+                            ) { graph.settings.setPlayheadPlace(PlayheadPlace.CENTER) }
+                            RowChoice(
+                                stringResource(R.string.playhead_top),
+                                settings.playheadPlace == PlayheadPlace.TOP,
+                            ) { graph.settings.setPlayheadPlace(PlayheadPlace.TOP) }
+                        }
                         SettingCard(stringResource(R.string.tempo_reset_on_load)) {
                             SwitchRow(stringResource(R.string.tempo_reset_on_load), settings.resetTempoOnLoad, graph.settings::setResetTempoOnLoad)
                             SwitchRow(stringResource(R.string.tempo_invert_fader), settings.invertTempoFader, graph.settings::setInvertTempoFader)
@@ -364,6 +375,11 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                         val debuggable = (androidx.compose.ui.platform.LocalContext.current.applicationInfo.flags and
                             android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
                         if (debuggable) {
+                            SettingCard(stringResource(R.string.engine_lab)) {
+                                Button(onClick = onEngineLab) {
+                                    Text(stringResource(R.string.engine_lab))
+                                }
+                            }
                             SettingCard(stringResource(R.string.export_grids)) {
                                 Button(onClick = { exportScope.launch { graph.library.exportGrids() } }) {
                                     Text(stringResource(R.string.export_grids))
@@ -471,6 +487,7 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null) {
                             DriveSetupButton()
                             if (drive.email == null) {
                                 Text(stringResource(R.string.not_connected), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                drive.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                                 Button(
                                     onClick = { signIn.launch(graph.drive.signInIntent()) },
                                     modifier = Modifier.fillMaxWidth(),
