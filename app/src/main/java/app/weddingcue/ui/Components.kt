@@ -90,6 +90,7 @@ import app.weddingcue.R
 import app.weddingcue.engine.CuePoints
 import app.weddingcue.engine.DeckUi
 import app.weddingcue.engine.PositionAnchor
+import app.weddingcue.engine.MixMath
 import app.weddingcue.engine.WaveformAnalysis
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.Waveform
@@ -406,6 +407,10 @@ fun RotaryKnob(
     }
 }
 
+private val MeterGreen = Color(0xFF3DDC84)
+private val MeterYellow = Color(0xFFE6C15A)
+private val MeterRed = Color(0xFFE35D5D)
+
 @Composable
 fun LevelMeter(level: Float, modifier: Modifier = Modifier) {
     val track = MaterialTheme.colorScheme.surfaceVariant
@@ -414,18 +419,20 @@ fun LevelMeter(level: Float, modifier: Modifier = Modifier) {
         val segments = 16
         val gap = 1.5.dp.toPx()
         val segH = ((size.height - gap * (segments - 1)) / segments).coerceAtLeast(1f)
+        val spanDb = 0f - MixMath.METER_FLOOR_DB
         for (index in 0 until segments) {
             val start = index.toFloat() / segments
             val y = size.height - (index + 1) * segH - index * gap
             val lit = amount > start
+            val db = MixMath.METER_FLOOR_DB + start * spanDb
             val color = if (!lit) {
                 track
-            } else if (start >= 0.9f) {
-                Color(0xFFE35D5D)
-            } else if (start >= 0.72f) {
-                Color(0xFFE6C15A)
+            } else if (db >= -3f) {
+                MeterRed
+            } else if (db >= -9f) {
+                MeterYellow
             } else {
-                Color(0xFF3DDC84)
+                MeterGreen
             }
             drawRoundRect(color, Offset(0f, y), Size(size.width, segH), CornerRadius(1.dp.toPx()))
         }

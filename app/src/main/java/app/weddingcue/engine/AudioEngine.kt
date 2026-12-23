@@ -1829,10 +1829,10 @@ class AudioEngine(
         return wave
     }
 
-    private fun meter(deckId: DeckId): Float {
+    private fun meterBar(deckId: DeckId): Float {
         val deck = deck(deckId)
         if (deck.trackId == null || !deck.player.isPlaying) return 0f
-        return MixMath.meterFromLoudness(deck.liveRms(), autoGainDb)
+        return MixMath.meterFromAmplitude(deck.liveRms())
     }
 
     private fun displayedGain(deckId: DeckId): Float {
@@ -1892,8 +1892,8 @@ class AudioEngine(
     }
 
     private fun toUi(): EngineUi {
-        val meterA = meter(DeckId.A)
-        val meterB = meter(DeckId.B)
+        val meterA = meterBar(DeckId.A)
+        val meterB = meterBar(DeckId.B)
         val curve = settings.snapshot().crossfaderCurve
         val masterA = meterA * mixer.channelA * MixMath.crossfadeGain(true, mixer.crossfader, curve) * mixer.master
         val masterB = meterB * mixer.channelB * MixMath.crossfadeGain(false, mixer.crossfader, curve) * mixer.master

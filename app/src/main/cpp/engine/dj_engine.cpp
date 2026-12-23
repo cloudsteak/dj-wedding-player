@@ -1102,6 +1102,7 @@ int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm
   d.pauseXf = false;
   d.rebuildEq((float)sr);
   d.rebuildFilter((float)sr);
+  d.liveRms.store(0.0f, std::memory_order_relaxed);
   d.hintHot();
   LOGI("loaded deck %d frames=%lld bpm=%.2f key=%d", deck, (long long)d.totalFrames, d.bpm, d.key);
   return d.loaded ? 1 : 0;

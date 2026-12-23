@@ -111,6 +111,22 @@ object MixMath {
         return (target / rms).coerceIn(0.25f, 4f)
     }
 
+    /** Bottom of the channel meter. Full scale, 0 dBFS, is the top. */
+    const val METER_FLOOR_DB = -48f
+
+    /** Linear amplitude to dBFS. Silence reads as the meter floor. */
+    fun amplitudeDb(amplitude: Float): Float {
+        if (amplitude <= 0.00001f) return METER_FLOOR_DB
+        return (20.0 * kotlin.math.log10(amplitude.toDouble())).toFloat()
+    }
+
+    /** dBFS to meter position. −48 dB is empty, 0 dBFS is full, linear in dB. */
+    fun meterPosition(db: Float): Float =
+        ((db - METER_FLOOR_DB) / (0f - METER_FLOOR_DB)).coerceIn(0f, 1f)
+
+    /** Channel meter position for a linear RMS or sample peak after trim gain. */
+    fun meterFromAmplitude(amplitude: Float): Float = meterPosition(amplitudeDb(amplitude))
+
     /**
      * Channel meter. [rms] is the live loudness after trim gain.
      * The auto-gain target reads as full scale, so matched songs meet at the top.
