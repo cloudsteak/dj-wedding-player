@@ -10,7 +10,7 @@ import java.io.FileOutputStream
 /**
  * Opens a track for [DjEngine.load], which needs a filesystem path.
  *
- * The SideDeck decoder uses `fopen` / `::open` on that path, including later
+ * The WeddingCue decoder uses `fopen` / `::open` on that path, including later
  * reopens while the deck stays loaded. `/proc/self/fd/<fd>` works for those
  * calls as long as the [ParcelFileDescriptor] stays open. If a load through
  * that path fails, the file is copied into the app cache and the copy is

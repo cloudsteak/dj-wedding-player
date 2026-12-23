@@ -80,8 +80,6 @@ internal class DeckPlayer(
     private var eqHi = 0f
     private var eqMid = 0f
     private var eqLow = 0f
-    private var opened: EngineTrackAccess.OpenedTrack? = null
-    private var loadSerial = 0
     private var wantPlay = false
     private var pending: Runnable? = null
     private var token: Int = 0
@@ -91,9 +89,17 @@ internal class DeckPlayer(
     private var seekFollowUp: ((Long) -> Unit)? = null
     private var endWatch: Runnable? = null
 
+    private val loads = DeckLoadSession(
+        deck = index,
+        port = host,
+        executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "deck-load-$index").apply { isDaemon = true }
+        },
+        postToMain = { runnable -> handler.post(runnable) },
+    )
+
     companion object {
         private var clocksLogged = false
-        private val loader = Executors.newCachedThreadPool()
     }
 
     inner class PlayerApi {
@@ -153,38 +159,38 @@ internal class DeckPlayer(
             get() = (tempo.rate * bendFactor).toFloat()
     }
 
+    /**
+     * Load [uri] on this deck. Requests are serialized per deck; a newer load
+     * or unload supersedes a queued older one.
+     *
+     * If the native load fails, [onError] is called once. [mediaReady] then
+     * matches [DjEngine.loaded]: analysis can fail before the deck is touched,
+     * so a previous track may still be loaded; a later failure leaves the deck
+     * empty.
+     */
     fun prepare(uri: Uri) {
-        val serial = ++loadSerial
         mediaReady = false
         ended = false
-        loader.execute {
-            val result = runCatching { host.load(index, uri) }
-            handler.post {
-                if (serial != loadSerial) {
-                    result.getOrNull()?.close()
-                    return@post
-                }
-                opened?.close()
-                opened = null
-                result.onSuccess { track ->
-                    opened = track
-                    mediaReady = true
-                    ended = false
-                    applyTempo()
-                    applyEq(eqHi, eqMid, eqLow)
-                    engine.seek(index, 0.0)
-                    if (wantPlay) player.play()
-                    onPlayingChanged?.invoke()
-                }.onFailure { error ->
-                    Log.e("WeddingCueEngine", "load deck $index failed", error)
-                    mediaReady = false
-                    wantPlay = false
-                    pendingStart = false
-                    acceptEnd = false
-                    onError()
-                }
-            }
-        }
+        loads.requestLoad(
+            openAndLoad = { host.load(index, uri) },
+            onSuccess = {
+                mediaReady = true
+                ended = false
+                applyTempo()
+                applyEq(eqHi, eqMid, eqLow)
+                engine.seek(index, 0.0)
+                if (wantPlay) player.play()
+                onPlayingChanged?.invoke()
+            },
+            onFailure = { engineLoaded ->
+                Log.e("WeddingCueEngine", "load deck $index failed")
+                mediaReady = engineLoaded
+                wantPlay = false
+                pendingStart = false
+                acceptEnd = false
+                onError()
+            },
+        )
     }
 
     /**
@@ -388,13 +394,10 @@ internal class DeckPlayer(
     }
 
     private fun unload() {
-        loadSerial += 1
         stopEndWatch()
         engine.play(index, false)
-        engine.unload(index)
-        opened?.close()
-        opened = null
         mediaReady = false
+        loads.requestUnload()
     }
 
     private fun watchEnd() {

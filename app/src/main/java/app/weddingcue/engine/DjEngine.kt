@@ -1,108 +1,115 @@
 package app.weddingcue.engine
 
 /**
- * JNI wrapper around the SideDeck native DJ engine.
+ * JNI wrapper around the WeddingCue native DJ engine.
  * The native handle stays valid until [close].
  */
 class DjEngine : AutoCloseable {
-    @Volatile
-    var handle: Long = nativeCreate()
-        private set
+    private val nativeHandle = NativeHandleGuard(nativeCreate())
+
+    val handle: Long
+        get() = nativeHandle.handle
 
     val created: Boolean get() = handle != 0L
 
-    fun start(): Boolean = nativeStart(handle) == 1
+    fun start(): Boolean = nativeHandle.read(false) { nativeStart(it) == 1 }
 
     fun stop() {
-        if (handle != 0L) nativeStop(handle)
+        nativeHandle.read { nativeStop(it) }
     }
 
-    fun load(deck: Int, path: String): Boolean = nativeLoad(handle, deck, path) == 1
+    fun load(deck: Int, path: String): Boolean =
+        nativeHandle.read(false) { nativeLoad(it, deck, path) == 1 }
 
     fun loadWithAnalysis(deck: Int, path: String, bpm: Float, key: Int, beatOffset: Float): Boolean =
-        nativeLoadWithAnalysis(handle, deck, path, bpm, key, beatOffset) == 1
+        nativeHandle.read(false) { nativeLoadWithAnalysis(it, deck, path, bpm, key, beatOffset) == 1 }
 
     fun analyzeFile(path: String, bpm: FloatArray, key: IntArray, beatOffset: FloatArray): Boolean =
         nativeAnalyzeFile(path, bpm, key, beatOffset) == 1
 
-    fun unload(deck: Int) = nativeUnload(handle, deck)
+    fun unload(deck: Int) = nativeHandle.read { nativeUnload(it, deck) }
 
-    fun play(deck: Int, playing: Boolean) = nativePlay(handle, deck, if (playing) 1 else 0)
+    fun play(deck: Int, playing: Boolean) =
+        nativeHandle.read { nativePlay(it, deck, if (playing) 1 else 0) }
 
-    fun seek(deck: Int, seconds: Double) = nativeSeek(handle, deck, seconds)
+    fun seek(deck: Int, seconds: Double) = nativeHandle.read { nativeSeek(it, deck, seconds) }
 
-    fun setCue(deck: Int) = nativeSetCue(handle, deck)
+    fun setCue(deck: Int) = nativeHandle.read { nativeSetCue(it, deck) }
 
-    fun jumpCue(deck: Int) = nativeJumpCue(handle, deck)
+    fun jumpCue(deck: Int) = nativeHandle.read { nativeJumpCue(it, deck) }
 
-    fun setHotcue(deck: Int, index: Int, seconds: Double) = nativeSetHotcue(handle, deck, index, seconds)
+    fun setHotcue(deck: Int, index: Int, seconds: Double) =
+        nativeHandle.read { nativeSetHotcue(it, deck, index, seconds) }
 
-    fun jumpHotcue(deck: Int, index: Int) = nativeJumpHotcue(handle, deck, index)
+    fun jumpHotcue(deck: Int, index: Int) = nativeHandle.read { nativeJumpHotcue(it, deck, index) }
 
-    fun getHotcue(deck: Int, index: Int): Double = nativeGetHotcue(handle, deck, index)
+    fun getHotcue(deck: Int, index: Int): Double =
+        nativeHandle.read(-1.0) { nativeGetHotcue(it, deck, index) }
 
-    fun clearHotcue(deck: Int, index: Int) = nativeClearHotcue(handle, deck, index)
+    fun clearHotcue(deck: Int, index: Int) = nativeHandle.read { nativeClearHotcue(it, deck, index) }
 
     fun setLoop(deck: Int, enabled: Boolean, bars: Float) =
-        nativeSetLoop(handle, deck, if (enabled) 1 else 0, bars)
+        nativeHandle.read { nativeSetLoop(it, deck, if (enabled) 1 else 0, bars) }
 
-    fun loopStart(deck: Int): Double = nativeLoopStart(handle, deck)
+    fun loopStart(deck: Int): Double = nativeHandle.read(0.0) { nativeLoopStart(it, deck) }
 
-    fun loopEnd(deck: Int): Double = nativeLoopEnd(handle, deck)
+    fun loopEnd(deck: Int): Double = nativeHandle.read(0.0) { nativeLoopEnd(it, deck) }
 
-    fun setRate(deck: Int, rate: Float) = nativeSetRate(handle, deck, rate)
+    fun setRate(deck: Int, rate: Float) = nativeHandle.read { nativeSetRate(it, deck, rate) }
 
-    fun setKeylock(deck: Int, enabled: Boolean) = nativeSetKeylock(handle, deck, if (enabled) 1 else 0)
+    fun setKeylock(deck: Int, enabled: Boolean) =
+        nativeHandle.read { nativeSetKeylock(it, deck, if (enabled) 1 else 0) }
 
     fun setEq(deck: Int, lowDb: Float, midDb: Float, highDb: Float) =
-        nativeSetEq(handle, deck, lowDb, midDb, highDb)
+        nativeHandle.read { nativeSetEq(it, deck, lowDb, midDb, highDb) }
 
-    fun setFilter(deck: Int, amount: Float) = nativeSetFilter(handle, deck, amount)
+    fun setFilter(deck: Int, amount: Float) = nativeHandle.read { nativeSetFilter(it, deck, amount) }
 
-    fun setGain(deck: Int, linear: Float) = nativeSetGain(handle, deck, linear)
+    fun setGain(deck: Int, linear: Float) = nativeHandle.read { nativeSetGain(it, deck, linear) }
 
-    fun setFader(deck: Int, linear: Float) = nativeSetFader(handle, deck, linear)
+    fun setFader(deck: Int, linear: Float) = nativeHandle.read { nativeSetFader(it, deck, linear) }
 
-    fun setOutputDevice(deviceId: Int): Boolean = nativeSetOutputDevice(handle, deviceId) == 1
+    fun setOutputDevice(deviceId: Int): Boolean =
+        nativeHandle.read(false) { nativeSetOutputDevice(it, deviceId) == 1 }
 
-    fun setXfader(x: Float) = nativeSetXfader(handle, x)
+    fun setXfader(x: Float) = nativeHandle.read { nativeSetXfader(it, x) }
 
-    fun setMaster(linear: Float) = nativeSetMaster(handle, linear)
+    fun setMaster(linear: Float) = nativeHandle.read { nativeSetMaster(it, linear) }
 
-    fun getBpm(deck: Int): Float = nativeGetBpm(handle, deck)
+    fun getBpm(deck: Int): Float = nativeHandle.read(0f) { nativeGetBpm(it, deck) }
 
-    fun getKey(deck: Int): Int = nativeGetKey(handle, deck)
+    fun getKey(deck: Int): Int = nativeHandle.read(-1) { nativeGetKey(it, deck) }
 
-    fun getBeatOffset(deck: Int): Float = nativeGetBeatOffset(handle, deck)
+    fun getBeatOffset(deck: Int): Float = nativeHandle.read(0f) { nativeGetBeatOffset(it, deck) }
 
-    fun nudgeGrid(deck: Int, seconds: Float) = nativeNudgeGrid(handle, deck, seconds)
+    fun nudgeGrid(deck: Int, seconds: Float) = nativeHandle.read { nativeNudgeGrid(it, deck, seconds) }
 
-    fun beatJump(deck: Int, beats: Int) = nativeBeatJump(handle, deck, beats)
+    fun beatJump(deck: Int, beats: Int) = nativeHandle.read { nativeBeatJump(it, deck, beats) }
 
     fun waveformBins(): Int = nativeWaveformBins()
 
     fun waveformCopy(deck: Int, minOut: FloatArray, maxOut: FloatArray): Int {
         val bins = minOf(minOut.size, maxOut.size, waveformBins())
-        return nativeWaveformCopy(handle, deck, minOut, maxOut, bins)
+        return nativeHandle.read(0) { nativeWaveformCopy(it, deck, minOut, maxOut, bins) }
     }
 
-    fun position(deck: Int): Double = nativePosition(handle, deck)
+    fun position(deck: Int): Double = nativeHandle.read(0.0) { nativePosition(it, deck) }
 
-    fun duration(deck: Int): Double = nativeDuration(handle, deck)
+    fun duration(deck: Int): Double = nativeHandle.read(0.0) { nativeDuration(it, deck) }
 
-    fun playing(deck: Int): Boolean = nativePlaying(handle, deck) == 1
+    fun playing(deck: Int): Boolean = nativeHandle.read(false) { nativePlaying(it, deck) == 1 }
 
-    fun loaded(deck: Int): Boolean = nativeLoaded(handle, deck) == 1
+    fun loaded(deck: Int): Boolean = nativeHandle.read(false) { nativeLoaded(it, deck) == 1 }
 
     fun lastError(): String = nativeLastError()
 
     fun getLevel(deck: Int, loudnessDb: FloatArray, peakDb: FloatArray) =
-        nativeGetLevel(handle, deck, loudnessDb, peakDb)
+        nativeHandle.read { nativeGetLevel(it, deck, loudnessDb, peakDb) }
 
-    fun getMeter(deck: Int): Float = nativeGetMeter(handle, deck)
+    fun getMeter(deck: Int): Float = nativeHandle.read(0f) { nativeGetMeter(it, deck) }
 
     fun streamInfo(): StreamInfo {
-        val raw = nativeStreamInfo(handle)
+        val raw = nativeHandle.read(IntArray(7) { if (it == 6) -1 else 0 }) { nativeStreamInfo(it) }
         return StreamInfo(
             available = raw.getOrElse(0) { 0 } == 1,
             sampleRate = raw.getOrElse(1) { 0 },
@@ -115,9 +122,7 @@ class DjEngine : AutoCloseable {
     }
 
     override fun close() {
-        val current = handle
-        handle = 0L
-        if (current != 0L) {
+        nativeHandle.close { current ->
             nativeStop(current)
             nativeDestroy(current)
         }
