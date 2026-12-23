@@ -1079,26 +1079,44 @@ private fun ChannelStrip(
         TextButton(onClick = { onAuto(!auto) }) {
             Text(if (auto) stringResource(R.string.gain_auto) else stringResource(R.string.mode_manual))
         }
-        StackedKnob(stringResource(R.string.gain), gain, 0f..1f, onChange = onGain)
-        StackedKnob(stringResource(R.string.eq_hi), hi, -1f..1f, onReset = { onEq(EqBand.HI, 0f) }) { onEq(EqBand.HI, it) }
-        StackedKnob(stringResource(R.string.eq_mid), mid, -1f..1f, onReset = { onEq(EqBand.MID, 0f) }) { onEq(EqBand.MID, it) }
-        StackedKnob(
-            stringResource(R.string.eq_low),
-            low,
-            -1f..1f,
-            onReset = { onEq(EqBand.LOW, 0f) },
-            labelModifier = Modifier.onGloballyPositioned { lowBottom = it.boundsInWindow().bottom },
-        ) { onEq(EqBand.LOW, it) }
+        Box(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                StackedKnob(stringResource(R.string.gain), gain, 0f..1f, onChange = onGain)
+                StackedKnob(stringResource(R.string.eq_hi), hi, -1f..1f, onReset = { onEq(EqBand.HI, 0f) }) { onEq(EqBand.HI, it) }
+                StackedKnob(stringResource(R.string.eq_mid), mid, -1f..1f, onReset = { onEq(EqBand.MID, 0f) }) { onEq(EqBand.MID, it) }
+                StackedKnob(
+                    stringResource(R.string.eq_low),
+                    low,
+                    -1f..1f,
+                    onReset = { onEq(EqBand.LOW, 0f) },
+                    labelModifier = Modifier.onGloballyPositioned { lowBottom = it.boundsInWindow().bottom },
+                ) { onEq(EqBand.LOW, it) }
+            }
+            Box(Modifier.matchParentSize()) {
+                LevelMeter(
+                    meter,
+                    Modifier
+                        .align(if (label == "A") Alignment.CenterStart else Alignment.CenterEnd)
+                        .padding(
+                            start = if (label == "A") 18.dp else 0.dp,
+                            end = if (label == "B") 18.dp else 0.dp,
+                        )
+                        .width(12.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
         Text(
             label,
             modifier = Modifier.onGloballyPositioned { channelTop = it.boundsInWindow().top },
             color = accent,
             style = MaterialTheme.typography.titleMedium,
         )
-        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-            VerticalFader(channel, onChannel, Modifier.width(36.dp).fillMaxHeight())
-            LevelMeter(meter, Modifier.width(12.dp).fillMaxHeight())
-        }
+        VerticalFader(channel, onChannel, Modifier.width(36.dp).weight(1f))
     }
 }
 
