@@ -26,12 +26,12 @@ val releaseKeyPassword = localOrEnv("WEDDINGCUE_KEY_PASSWORD")
 
 android {
     namespace = "app.weddingcue"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.weddingcue"
         minSdk = 33
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
         buildConfigField(
@@ -51,7 +51,7 @@ android {
         }
     }
 
-    ndkVersion = "27.0.12077973"
+    ndkVersion = "28.2.13676358"
 
     externalNativeBuild {
         cmake {
