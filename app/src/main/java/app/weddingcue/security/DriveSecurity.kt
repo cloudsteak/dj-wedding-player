@@ -7,6 +7,13 @@ object DriveSecurity {
 
     fun fileId(value: String): String? = value.takeIf { fileIdPattern.matches(it) }
 
+    fun pageToken(value: String): String? =
+        value.takeIf { token ->
+            token.isNotEmpty() &&
+                token.length <= 4096 &&
+                token.none { it.isISOControl() || it.isWhitespace() }
+        }
+
     fun allowed(url: String): Boolean {
         val host = httpsHost(url) ?: return false
         return host == "www.googleapis.com" ||

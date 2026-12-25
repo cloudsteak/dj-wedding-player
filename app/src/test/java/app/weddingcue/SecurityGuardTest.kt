@@ -22,6 +22,12 @@ class SecurityGuardTest {
         assertNull(DriveSecurity.fileId("../weddingcue"))
         assertNull(DriveSecurity.fileId("id' or name = 'x"))
         assertEquals("abc_DEF-1", DriveSecurity.fileId("abc_DEF-1"))
+        assertEquals("abc_DEF-1", DriveSecurity.pageToken("abc_DEF-1"))
+        assertEquals("tok+en/==", DriveSecurity.pageToken("tok+en/=="))
+        assertEquals("~!!~token", DriveSecurity.pageToken("~!!~token"))
+        assertEquals("a".repeat(600), DriveSecurity.pageToken("a".repeat(600)))
+        assertNull(DriveSecurity.pageToken("tok en"))
+        assertNull(DriveSecurity.pageToken("a".repeat(4097)))
     }
 
     @Test

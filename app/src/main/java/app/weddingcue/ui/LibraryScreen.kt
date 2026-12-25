@@ -815,8 +815,8 @@ private fun ColumnScope.DrivePane(
         }
     }
     val visible = drive.entries.filter { query.isBlank() || it.name.contains(query, true) }
-    val folders = visible.filter { it.folder }
-    val files = visible.filter { !it.folder }
+    val folders = visible.filter { it.folder }.distinctBy { it.id }
+    val files = visible.filter { !it.folder }.distinctBy { it.id }
     val chosen = files.filter { it.id in selected }
     val selectionState = when {
         files.isEmpty() || chosen.isEmpty() -> ToggleableState.Off

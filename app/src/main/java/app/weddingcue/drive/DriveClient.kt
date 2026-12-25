@@ -610,15 +610,17 @@ class DriveClient(
             "mimeType = 'application/vnd.google-apps.folder' or " +
             "mimeType = 'audio/mpeg' or mimeType = 'audio/wav' or mimeType = 'audio/x-wav')"
         val found = ArrayList<DriveEntry>()
+        val seenIds = HashSet<String>()
+        val seenPages = HashSet<String>()
         var page: String? = null
         var guard = 0
-        while (guard++ < 8) {
+        while (guard++ < 50) {
             val url = buildString {
                 append("https://www.googleapis.com/drive/v3/files?pageSize=100&orderBy=folder,name")
                 append("&fields=nextPageToken,files(id,name,mimeType,size)")
                 append("&q=")
                 append(URLEncoder.encode(query, "UTF-8"))
-                if (page != null && page.length <= 512) {
+                if (page != null) {
                     append("&pageToken=")
                     append(URLEncoder.encode(page, "UTF-8"))
                 }
@@ -630,6 +632,7 @@ class DriveClient(
                 for (index in 0 until files.length()) {
                     val file = files.getJSONObject(index)
                     val id = file.getString("id")
+                    if (!seenIds.add(id)) continue
                     val name = file.optString("name")
                     val mime = file.optString("mimeType")
                     val folder = mime == "application/vnd.google-apps.folder"
@@ -644,7 +647,10 @@ class DriveClient(
                     )
                 }
             }
-            page = json.optString("nextPageToken").takeIf { it.isNotBlank() } ?: break
+            val next = json.optString("nextPageToken").takeIf { it.isNotBlank() } ?: break
+            val token = DriveSecurity.pageToken(next) ?: break
+            if (!seenPages.add(token)) break
+            page = token
         }
         found
     }
