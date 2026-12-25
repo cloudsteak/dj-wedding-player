@@ -32,6 +32,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 data class DriveEntry(
     val id: String,
@@ -78,6 +79,7 @@ class DriveClient(
     private val downloads = HashMap<String, DownloadState>()
     private val catalog = HashMap<String, DriveEntry>()
     private val downloadQueue = ArrayDeque<DriveEntry>()
+    private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
     private var activeDownloadId: String? = null
     private var activeEntry: DriveEntry? = null
     @Volatile private var pausedOutsideApp = false
@@ -138,12 +140,39 @@ class DriveClient(
 
     fun retryDownload(id: String) {
         val entry = catalog[id] ?: return
+        cancelledIds.remove(id)
         downloads.remove(id)
         if (id == activeDownloadId || downloadQueue.any { it.id == id }) {
             publish(downloads = downloads.toMap())
             return
         }
         download(entry)
+    }
+
+    fun cancelDownload(id: String) {
+        cancelledIds.add(id)
+        val queued = downloadQueue.filter { it.id == id }
+        downloadQueue.removeAll { it.id == id }
+        downloads.remove(id)
+        if (id == activeDownloadId) {
+            activeConnection?.disconnect()
+        } else {
+            val entry = queued.firstOrNull() ?: catalog[id]
+            if (entry != null) deletePartial(entry)
+            catalog.remove(id)
+            cancelledIds.remove(id)
+        }
+        persistQueue()
+        publish(downloads = downloads.toMap())
+        if (activeDownloadId == null) pumpDownloads()
+    }
+
+    fun cancelAllDownloads() {
+        val ids = LinkedHashSet<String>()
+        activeDownloadId?.let(ids::add)
+        downloadQueue.forEach { ids.add(it.id) }
+        downloads.filter { it.value.error == null }.keys.forEach(ids::add)
+        ids.forEach(::cancelDownload)
     }
 
     fun pauseOutsideApp() {
@@ -255,6 +284,7 @@ class DriveClient(
 
     fun download(entry: DriveEntry) {
         if (entry.folder) return
+        cancelledIds.remove(entry.id)
         catalog[entry.id] = entry
         if (entry.id == activeDownloadId || downloadQueue.any { it.id == entry.id }) return
         if (!online()) {
@@ -312,13 +342,20 @@ class DriveClient(
         scope.launch {
             val result = runCatching { save(entry) }
             result.onSuccess {
+                cancelledIds.remove(entry.id)
                 downloads.remove(entry.id)
                 catalog.remove(entry.id)
                 raw = raw.map { if (it.id == entry.id) it.copy(downloaded = true) else it }
                 publish(entries = raw, downloads = downloads.toMap())
                 onLibraryChanged?.invoke()
             }.onFailure { error ->
-                if (pausedOutsideApp || error.message == "paused") {
+                if (cancelledIds.contains(entry.id) || error.message == "cancelled") {
+                    deletePartial(entry)
+                    downloads.remove(entry.id)
+                    catalog.remove(entry.id)
+                    cancelledIds.remove(entry.id)
+                    publish(downloads = downloads.toMap())
+                } else if (pausedOutsideApp || error.message == "paused") {
                     val partial = partialBytes(entry)
                     if (partial > 0L && entry.sizeBytes > 0L) {
                         downloads[entry.id] = DownloadState(
@@ -374,10 +411,12 @@ class DriveClient(
                 existing = 0L
             }
             if (entry.sizeBytes > 0 && existing >= entry.sizeBytes && existing > 0L) {
+                if (cancelledIds.contains(entry.id)) error("cancelled")
                 finishDownload(entry, file)
                 return@withContext
             }
             var token = token()
+            if (cancelledIds.contains(entry.id)) error("cancelled")
             var connection = followGet(mediaUrl(entry.id), token, existing.takeIf { it > 0L })
             activeConnection = connection
             if (connection.responseCode == 401) {
@@ -386,6 +425,10 @@ class DriveClient(
                 connection.disconnect()
                 connection = followGet(mediaUrl(entry.id), token, existing.takeIf { it > 0L })
                 activeConnection = connection
+            }
+            if (cancelledIds.contains(entry.id)) {
+                connection.disconnect()
+                error("cancelled")
             }
             if (pausedOutsideApp) {
                 keepPartial = true
@@ -421,6 +464,9 @@ class DriveClient(
                     val buffer = ByteArray(16 * 1024)
                     var readSum = existing
                     while (true) {
+                        if (cancelledIds.contains(entry.id)) {
+                            error("cancelled")
+                        }
                         if (pausedOutsideApp) {
                             keepPartial = true
                             error("paused")
@@ -441,9 +487,12 @@ class DriveClient(
                 }
             }
             connection.disconnect()
+            if (cancelledIds.contains(entry.id)) error("cancelled")
             finishDownload(entry, file)
         } catch (error: Throwable) {
-            if (!keepPartial && error.message != "paused") {
+            if (cancelledIds.contains(entry.id) || error.message == "cancelled") {
+                file.delete()
+            } else if (!keepPartial && error.message != "paused") {
                 // Keep partial bytes for network/auth failures so retry can resume.
                 if (error.message == "drive" && file.exists() && entry.sizeBytes > 0 && file.length() > entry.sizeBytes) {
                     file.delete()
@@ -453,6 +502,10 @@ class DriveClient(
         } finally {
             activeConnection = null
         }
+    }
+
+    private fun deletePartial(entry: DriveEntry) {
+        runCatching { library.cacheFile(entry.id, entry.name).delete() }
     }
 
     private suspend fun finishDownload(entry: DriveEntry, file: java.io.File) {
@@ -477,6 +530,7 @@ class DriveClient(
         val out = ArrayList<DownloadJob>()
         val seen = HashSet<String>()
         fun add(entry: DriveEntry, active: Boolean) {
+            if (cancelledIds.contains(entry.id)) return
             if (!seen.add(entry.id)) return
             val state = downloads[entry.id]
             val partial = if (state == null) partialBytes(entry) else 0L
@@ -508,6 +562,7 @@ class DriveClient(
         val items = ArrayList<DriveEntry>()
         val seen = HashSet<String>()
         fun add(entry: DriveEntry) {
+            if (cancelledIds.contains(entry.id)) return
             if (!seen.add(entry.id)) return
             items.add(entry)
         }

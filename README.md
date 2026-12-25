@@ -462,13 +462,7 @@ The same three checks run on GitHub for every pull request. The workflow file is
 Tablet tests are a separate command. `connectedDebugAndroidTest` does not accept `--tests`. On Windows, in PowerShell, with the tablet connected:
 
 ```
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.EncoderDelayTest"
-```
-
-One method, for example the Sonic tempo step:
-
-```
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2Sonic"
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.DjEngineSmokeTest"
 ```
 
 The quotes are required in PowerShell. The debug app id is `app.weddingcue.debug`, so this does not uninstall a Play release of `app.weddingcue`.
@@ -521,7 +515,7 @@ In a separate PowerShell window, from the project root, run:
 
 ```powershell
 adb logcat -c
-adb logcat -s T2 TEMPO2 TEMPO3 TEMPO5 WaveformClock | Out-File -Encoding utf8 meresek.txt
+adb logcat -s WeddingCueEngine WaveformClock | Out-File -Encoding utf8 meresek.txt
 ```
 
 The window will appear to be waiting while collecting logs. Stop it with Ctrl+C; the file is fully written when collection stops. In Windows PowerShell, `>` writes UTF-16, so use `Out-File -Encoding utf8` instead.
@@ -531,32 +525,26 @@ The window will appear to be waiting while collecting logs. Stop it with Ctrl+C;
 In another PowerShell window, from the project root, run these one at a time. `connectedDebugAndroidTest` does **not** accept `--tests`. Quote the runner argument in PowerShell and separate a method name with `#`.
 
 ```powershell
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.EncoderDelayTest"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2Sonic"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2AudioTrack"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo3VinylAudioTrack"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo3MasterTempoAudioTrack"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo5"
+.\gradlew.bat :app:connectedDebugAndroidTest
 ```
 
-| Test | What it measures | Approximate time | Logcat tag |
-| --- | --- | --- | --- |
-| `EncoderDelayTest` | Encoder delay and grid/player agreement across five formats, within ±2 ms | 2 minutes | `T2` |
-| `tempo2Sonic` | Sonic reaction time. It logs the result and does not fail the 300 ms bar | 2 minutes | `TEMPO2` |
-| `tempo2AudioTrack` | AudioTrack reaction time. Median must be ≤ 300 ms | 2 minutes | `TEMPO2` |
-| `tempo3VinylAudioTrack`, `tempo3MasterTempoAudioTrack` | Tempo accuracy on the AudioTrack path. Two minutes at rate 1.00, then ten minutes. The logged error is raw minus that baseline | 12 minutes each | `TEMPO3` |
-| `tempo5` | Two-deck sync lock on the AudioTrack path | 10 minutes | `TEMPO5` |
+| Test | What it checks |
+| --- | --- |
+| `DjEngineSmokeTest` | Native library loads and create/destroy works |
+| `DjEngineLoadTest` | Load, play, and reload two tablet tracks |
+| `DjEngineControlTest` | Play, sync helpers, keylock, and loop on the native engine |
+| `DjEngineRapidReloadTest` | Rapid alternating loads leave the last requested track |
 
 ### 6. Results
 
 - HTML: `app\build\reports\androidTests\connected\debug\index.html`
 - XML: `app\build\outputs\androidTest-results\connected\`
-- Logcat tags: `T2`, `TEMPO2`, `TEMPO3`, `TEMPO5`, `WaveformClock`.
+- Logcat tags: `WeddingCueEngine`, `WaveformClock`.
 
 Each run overwrites the previous report. Save it after each run, using a different destination name each time:
 
 ```powershell
-Copy-Item .\app\build\reports\androidTests\connected\debug -Destination .\test-report-EncoderDelayTest -Recurse
+Copy-Item .\app\build\reports\androidTests\connected\debug -Destination .\test-report-connected -Recurse
 ```
 
 ## License / Licenc

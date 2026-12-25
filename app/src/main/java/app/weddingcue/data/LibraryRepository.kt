@@ -180,6 +180,7 @@ class LibraryRepository(
             bpm = existing?.bpm,
             firstBeatMs = existing?.firstBeatMs,
             rms = existing?.rms,
+            peak = existing?.peak,
             analysisState = existing?.analysisState ?: "none",
             musicalKey = existing?.musicalKey,
         )
@@ -189,7 +190,7 @@ class LibraryRepository(
 
     suspend fun markDownloaded(track: TrackEntity) {
         db.tracks().upsert(track)
-        if (track.readable && track.playUri != null && (track.analysisState != "ready" || track.musicalKey == null)) {
+        if (track.readable && track.playUri != null && (track.analysisState != "ready" || track.musicalKey == null || track.peak == null)) {
             analyzer.enqueue(track.id)
         }
     }
@@ -290,7 +291,7 @@ class LibraryRepository(
         }
     }
 
-    /** Older libraries stored the whole-song RMS. Remeasure the loudest section once. */
+    /** Older libraries stored the whole-song RMS. Remeasure loudness and whole-track peak once. */
     private suspend fun refreshLoudness() {
         val stored = analysisPrefs().getInt(LOUDNESS_VERSION, 1)
         if (stored >= MixMath.LOUDNESS_VERSION) return
@@ -383,7 +384,7 @@ class LibraryRepository(
         val sameId = db.tracks().get(track.id)
         val twin = sameId ?: findTabletTwin(track)
         if (twin != null && twin.id != track.id && uriAlive(twin.playUri)) {
-            if (twin.readable && (twin.analysisState != "ready" || twin.musicalKey == null)) {
+            if (twin.readable && (twin.analysisState != "ready" || twin.musicalKey == null || twin.peak == null)) {
                 analyzer.enqueue(twin.id)
             }
             return twin.id
@@ -394,6 +395,7 @@ class LibraryRepository(
             bpm = kept?.bpm,
             firstBeatMs = kept?.firstBeatMs,
             rms = kept?.rms,
+            peak = kept?.peak,
             analysisState = kept?.analysisState ?: "none",
             musicalKey = kept?.musicalKey,
             downbeatBeatIndex = kept?.downbeatBeatIndex ?: 0,
@@ -407,7 +409,7 @@ class LibraryRepository(
             retargetLists(kept.id, stored.id, stored.playUri)
         }
         val needsKey = stored.musicalKey == null
-        if (stored.readable && (stored.analysisState != "ready" || needsKey)) analyzer.enqueue(stored.id)
+        if (stored.readable && (stored.analysisState != "ready" || needsKey || stored.peak == null)) analyzer.enqueue(stored.id)
         return stored.id
     }
 
@@ -453,6 +455,7 @@ class LibraryRepository(
                 bpm = dropped.bpm,
                 firstBeatMs = dropped.firstBeatMs,
                 rms = dropped.rms,
+                peak = dropped.peak,
                 analysisState = dropped.analysisState,
                 musicalKey = dropped.musicalKey ?: survivor.musicalKey,
                 downbeatBeatIndex = dropped.downbeatBeatIndex,
@@ -474,7 +477,7 @@ class LibraryRepository(
         db.cues().deleteTrack(dropped.id)
         WaveformStore.file(context, dropped.id).delete()
         db.tracks().delete(dropped.id)
-        if (survivor.readable && survivor.playUri != null && (survivor.analysisState != "ready" || survivor.musicalKey == null)) {
+        if (survivor.readable && survivor.playUri != null && (survivor.analysisState != "ready" || survivor.musicalKey == null || survivor.peak == null)) {
             analyzer.enqueue(survivor.id)
         }
     }
@@ -630,6 +633,7 @@ class LibraryRepository(
             bpm = null,
             firstBeatMs = null,
             rms = null,
+            peak = null,
             analysisState = "none",
         )
     }
@@ -666,6 +670,7 @@ class LibraryRepository(
             bpm = null,
             firstBeatMs = null,
             rms = null,
+            peak = null,
             analysisState = "none",
         )
     }

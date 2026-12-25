@@ -2,6 +2,7 @@
 
 #include "analyze.hpp"
 #include "biquad.hpp"
+#include "eq3band.hpp"
 #include "id3_meta.hpp"
 #include "last_error.hpp"
 
@@ -52,8 +53,6 @@ constexpr int kMaxStretchInFrames = kMaxCallbackFrames * 2 + 256;
 // hide a bass phase jump at the splice.
 constexpr int kLoopFadeFrames = 512;
 
-constexpr float kEqLowHz = 246.0f;
-constexpr float kEqHighHz = 2484.0f;
 constexpr float kFilterMinHz = 13.0f;
 constexpr float kFilterMaxHz = 22050.0f;
 constexpr float kXfaderTransform = 1.0f;
@@ -124,10 +123,7 @@ struct Deck {
   TrackLevel level;
   std::atomic<float> liveRms{0.0f};
 
-  LR4 eqLoL, eqLoR;         // LPF @ 246 Hz
-  LR4 eqMidHpL, eqMidHpR;   // HPF @ 246 Hz
-  LR4 eqMidLpL, eqMidLpR;   // LPF @ 2484 Hz
-  LR4 eqHiL, eqHiR;         // HPF @ 2484 Hz
+  Eq3Band eq;
   Biquad filtL, filtR;
 
   // Signalsmith Stretch: tempo change with pitch held (keylock).
@@ -289,14 +285,7 @@ struct Deck {
   }
 
   void resetFilters() {
-    eqLoL.reset();
-    eqLoR.reset();
-    eqMidHpL.reset();
-    eqMidHpR.reset();
-    eqMidLpL.reset();
-    eqMidLpR.reset();
-    eqHiL.reset();
-    eqHiR.reset();
+    eq.reset();
     filtL.reset();
     filtR.reset();
   }
@@ -311,17 +300,11 @@ struct Deck {
   }
 
   void rebuildEq(float sr) {
-    eqLoL.lowPass(sr, kEqLowHz);
-    eqLoR.lowPass(sr, kEqLowHz);
-    eqMidHpL.highPass(sr, kEqLowHz);
-    eqMidHpR.highPass(sr, kEqLowHz);
-    eqMidLpL.lowPass(sr, kEqHighHz);
-    eqMidLpR.lowPass(sr, kEqHighHz);
-    eqHiL.highPass(sr, kEqHighHz);
-    eqHiR.highPass(sr, kEqHighHz);
+    eq.prepare(sr);
     eqLowG = eqBandGain(eqLow);
     eqMidG = eqBandGain(eqMid);
     eqHighG = eqBandGain(eqHigh);
+    eq.setBands(eqLow, eqMid, eqHigh, eqLowG, eqMidG, eqHighG);
   }
 
   void rebuildFilter(float sr) {
@@ -732,14 +715,7 @@ struct Engine {
     double meterSq = 0.0;
     int meterCount = 0;
     auto applyFx = [&](float& l, float& r) {
-      const float loL = d.eqLoL.process(l);
-      const float midL = d.eqMidLpL.process(d.eqMidHpL.process(l));
-      const float hiL = d.eqHiL.process(l);
-      l = loL * d.eqLowG + midL * d.eqMidG + hiL * d.eqHighG;
-      const float loR = d.eqLoR.process(r);
-      const float midR = d.eqMidLpR.process(d.eqMidHpR.process(r));
-      const float hiR = d.eqHiR.process(r);
-      r = loR * d.eqLowG + midR * d.eqMidG + hiR * d.eqHighG;
+      d.eq.process(l, r);
       l = d.filtL.process(l);
       r = d.filtR.process(r);
       // Channel meter is post-trim, pre-fader, so the fader does not move it.

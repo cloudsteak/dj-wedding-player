@@ -37,6 +37,11 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val drive = (application as WeddingCueApp).graph.drive
+        if (intent?.action == ACTION_STOP) {
+            drive.cancelAllDownloads()
+            render(drive.state.value)
+            return START_STICKY
+        }
         drive.onServiceStart()
         render(drive.state.value)
         return START_STICKY
@@ -90,11 +95,18 @@ class DownloadService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val stop = PendingIntent.getService(
+            this,
+            4,
+            Intent(this, DownloadService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_cue)
             .setContentTitle(localized.getString(R.string.app_name))
             .setContentText(text)
             .setContentIntent(open)
+            .addAction(0, localized.getString(R.string.download_stop_all), stop)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -120,5 +132,6 @@ class DownloadService : Service() {
     companion object {
         private const val CHANNEL_ID = "weddingcue.download"
         private const val NOTIFICATION_ID = 42
+        const val ACTION_STOP = "app.weddingcue.drive.STOP_DOWNLOADS"
     }
 }

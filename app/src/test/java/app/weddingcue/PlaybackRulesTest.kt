@@ -67,18 +67,6 @@ class PlaybackRulesTest {
     }
 
     @Test
-    fun playerVolumeNeverExceedsOne() {
-        val (hot, boost) = MixMath.playerVolumeAndBoostMb(4f, 1f, 1f, 1f)
-        assertTrue(hot <= 1f)
-        assertTrue(boost > 0)
-        val (unity, none) = MixMath.playerVolumeAndBoostMb(1f, 1f, 1f, 1f)
-        assertEquals(1f, unity, 0.001f)
-        assertEquals(0, none)
-        val (closed, _) = MixMath.playerVolumeAndBoostMb(1f, 0f, 1f, 1f)
-        assertEquals(0f, closed, 0.001f)
-    }
-
-    @Test
     fun syncMovesPositionAndMatchRateChangesTempo() {
         val stayed = SyncMath.alignedPositionMs(
             thisPositionMs = 1_000,
@@ -333,6 +321,50 @@ class PlaybackRulesTest {
         val target = MixMath.autoGainLinear(0.25f)
         val matched = 0.25f * target
         assertTrue(matched > 0.2f)
+    }
+
+    @Test
+    fun peakAwareTrimCapsBoostAndProtectsHotTracks() {
+        val quietPeak = 0.20f
+        val quietLoudness = MixMath.autoGainLinear(0.20f)
+        val quiet = MixMath.peakAwareTrim(quietLoudness, quietPeak, autoGainOn = true)
+        assertTrue(quietLoudness > 1f)
+        assertEquals(quietLoudness, quiet.trim, 0.0001f)
+        assertFalse(quiet.peakCapped)
+        assertTrue(quietPeak * quiet.trim <= MixMath.PEAK_CEILING + 1e-5f)
+
+        val capped = MixMath.peakAwareTrim(2.0f, 0.50f, autoGainOn = true)
+        assertEquals(MixMath.PEAK_CEILING / 0.50f, capped.trim, 0.0001f)
+        assertTrue(capped.peakCapped)
+        assertTrue(0.50f * capped.trim <= MixMath.PEAK_CEILING + 1e-5f)
+
+        val hot = MixMath.peakAwareTrim(1.30f, 1.43f, autoGainOn = true)
+        assertTrue(1.43f * hot.trim <= 1.0f + 1e-5f)
+        assertEquals(1.0f / 1.43f, hot.trim, 0.0001f)
+        assertTrue(hot.trim < 1f)
+
+        val missing = MixMath.peakAwareTrim(1.30f, null, autoGainOn = true)
+        assertEquals(1.0f, missing.trim, 0.0001f)
+        assertTrue(missing.peakCapped)
+        val missingCut = MixMath.peakAwareTrim(0.80f, null, autoGainOn = true)
+        assertEquals(0.80f, missingCut.trim, 0.0001f)
+
+        val off = MixMath.peakAwareTrim(1.30f, 1.43f, autoGainOn = false)
+        assertEquals(1.0f, off.trim, 0.0001f)
+        assertFalse(off.peakCapped)
+
+        val silence = MixMath.peakAwareTrim(1.50f, 0f, autoGainOn = true)
+        assertEquals(1.50f, silence.trim, 0.0001f)
+        assertFalse(silence.peakCapped)
+
+        val nanPeak = MixMath.peakAwareTrim(1.40f, Float.NaN, autoGainOn = true)
+        assertEquals(1.0f, nanPeak.trim, 0.0001f)
+        val negPeak = MixMath.peakAwareTrim(1.40f, -0.2f, autoGainOn = true)
+        assertEquals(1.0f, negPeak.trim, 0.0001f)
+        val nanTrim = MixMath.peakAwareTrim(Float.NaN, 0.5f, autoGainOn = true)
+        assertEquals(1.0f, nanTrim.trim, 0.0001f)
+        val negTrim = MixMath.peakAwareTrim(-1f, 0.5f, autoGainOn = true)
+        assertEquals(1.0f, negTrim.trim, 0.0001f)
     }
 
     @Test

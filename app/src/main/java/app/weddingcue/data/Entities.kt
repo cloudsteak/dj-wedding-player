@@ -28,6 +28,7 @@ data class TrackEntity(
     val firstBeatMs: Long?,
     val rms: Float?,
     val analysisState: String,
+    val peak: Float? = null,
     val musicalKey: String? = null,
     val downbeatBeatIndex: Int = 0,
     val downbeatConfident: Boolean = true,

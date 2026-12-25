@@ -27,6 +27,7 @@ data class AnalysisBackup(
     val rms: Float?,
     val state: String,
     val musicalKey: String? = null,
+    val peak: Float? = null,
 )
 
 data class PlaylistBackup(
@@ -67,6 +68,7 @@ object BackupCodec {
                         .put("bpm", it.bpm ?: JSONObject.NULL)
                         .put("firstBeatMs", it.firstBeatMs ?: JSONObject.NULL)
                         .put("rms", it.rms ?: JSONObject.NULL)
+                        .put("peak", it.peak ?: JSONObject.NULL)
                         .put("state", it.state)
                         .put("musicalKey", it.musicalKey ?: JSONObject.NULL),
                 )
@@ -105,6 +107,7 @@ object BackupCodec {
                 bpm = it.optFloat("bpm"),
                 firstBeatMs = it.optLongOrNull("firstBeatMs"),
                 rms = it.optFloat("rms"),
+                peak = it.optFloat("peak"),
                 state = it.optString("state", "ready"),
                 musicalKey = if (it.has("musicalKey") && !it.isNull("musicalKey")) it.getString("musicalKey") else null,
             )
@@ -160,8 +163,6 @@ object BackupCodec {
             .put("masterTempoA", settings.masterTempoA)
             .put("masterTempoB", settings.masterTempoB)
             .put("invertTempoFader", settings.invertTempoFader)
-            .put("audioTrackTempo", settings.audioTrackTempo)
-            .put("audioTrackTempoChosen", settings.audioTrackTempoChosen)
             .put("glideTempoAfterMix", settings.glideTempoAfterMix)
             .put(
                 "mixer",
@@ -228,12 +229,6 @@ object BackupCodec {
             masterTempoA = json.optBoolean("masterTempoA", true),
             masterTempoB = json.optBoolean("masterTempoB", true),
             invertTempoFader = json.optBoolean("invertTempoFader", true),
-            audioTrackTempo = if (json.has("audioTrackTempoChosen") && json.optBoolean("audioTrackTempoChosen")) {
-                json.optBoolean("audioTrackTempo", true)
-            } else {
-                true
-            },
-            audioTrackTempoChosen = json.has("audioTrackTempoChosen") && json.optBoolean("audioTrackTempoChosen"),
             glideTempoAfterMix = json.optBoolean("glideTempoAfterMix", false),
             mixer = MixerState(
                 gainAutoA = mixer.optBoolean("gainAutoA", true),
@@ -350,7 +345,7 @@ class SettingsBackup(
             PlaylistBackup(playlist, db.playlists().entries(playlist.id))
         }
         val analysis = db.tracks().analyzed().map {
-            AnalysisBackup(it.id, it.bpm, it.firstBeatMs, it.rms, it.analysisState)
+            AnalysisBackup(it.id, it.bpm, it.firstBeatMs, it.rms, it.analysisState, it.musicalKey, it.peak)
         }
         BackupCodec.encode(
             BackupDocument(
@@ -435,6 +430,7 @@ class SettingsBackup(
                         bpm = item.bpm,
                         firstBeatMs = item.firstBeatMs,
                         rms = item.rms,
+                        peak = item.peak,
                         analysisState = item.state,
                         musicalKey = item.musicalKey,
                     ),
@@ -445,6 +441,7 @@ class SettingsBackup(
                     bpm = item.bpm,
                     firstBeatMs = item.firstBeatMs,
                     rms = item.rms,
+                    peak = item.peak,
                     state = item.state,
                     readable = existing.readable,
                     durationMs = existing.durationMs,

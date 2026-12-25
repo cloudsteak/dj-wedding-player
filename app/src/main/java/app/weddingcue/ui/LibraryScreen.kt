@@ -599,10 +599,25 @@ private fun ColumnScope.DownloadedPane(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (jobs.isNotEmpty()) {
-                Text(stringResource(R.string.downloads_section), style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.downloads_section),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (jobs.any { it.error == null }) {
+                        TextButton(onClick = { graph.drive.cancelAllDownloads() }) {
+                            Text(stringResource(R.string.download_stop_all))
+                        }
+                    }
+                }
                 jobs.forEach { job ->
                     key(job.id) {
-                        DownloadJobRow(job = job, onRetry = { graph.drive.retryDownload(job.id) })
+                        DownloadJobRow(
+                            job = job,
+                            onRetry = { graph.drive.retryDownload(job.id) },
+                            onStop = { graph.drive.cancelDownload(job.id) },
+                        )
                     }
                 }
             }
@@ -712,7 +727,11 @@ private fun DownloadedTrackRow(
 }
 
 @Composable
-private fun DownloadJobRow(job: app.weddingcue.drive.DownloadJob, onRetry: () -> Unit) {
+private fun DownloadJobRow(
+    job: app.weddingcue.drive.DownloadJob,
+    onRetry: () -> Unit,
+    onStop: () -> Unit,
+) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -744,6 +763,9 @@ private fun DownloadJobRow(job: app.weddingcue.drive.DownloadJob, onRetry: () ->
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (job.error == null) {
+                TextButton(onClick = onStop) { Text(stringResource(R.string.download_stop)) }
             }
         }
         if (job.error != null) {
@@ -840,6 +862,19 @@ private fun ColumnScope.DrivePane(
         }
         drive.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (drive.loading) Text(stringResource(R.string.scanning))
+        if (drive.pendingDownloads > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.download_waiting, drive.pendingDownloads),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = { graph.drive.cancelAllDownloads() }) {
+                    Text(stringResource(R.string.download_stop_all))
+                }
+            }
+        }
         if (files.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TriStateCheckbox(state = selectionState, onClick = { toggleAll() })
@@ -882,13 +917,6 @@ private fun ColumnScope.DrivePane(
                     LoadButtons { onLoad(LibraryRepository.driveId(only.id), it) }
                 }
             }
-            if (drive.pendingDownloads > 0) {
-                Text(
-                    stringResource(R.string.download_waiting, drive.pendingDownloads),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()),
@@ -929,14 +957,17 @@ private fun ColumnScope.DrivePane(
             }
             files.forEach { entry ->
                 FocusAnchor(focused = entry.id == focusFileId) {
+                val job = drive.jobs.firstOrNull { it.id == entry.id }
                 DriveFileRow(
                     entry = entry,
                     checked = entry.id in selected,
                     download = drive.downloads[entry.id],
+                    pending = job != null && job.error == null,
                     onChecked = { on ->
                         selected = if (on) selected + entry.id else selected - entry.id
                     },
                     onRetry = { startDownloads(listOf(entry)) },
+                    onStop = { graph.drive.cancelDownload(entry.id) },
                 )
                 }
             }
@@ -949,8 +980,10 @@ private fun DriveFileRow(
     entry: DriveEntry,
     checked: Boolean,
     download: app.weddingcue.drive.DownloadState?,
+    pending: Boolean,
     onChecked: (Boolean) -> Unit,
     onRetry: () -> Unit,
+    onStop: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -976,6 +1009,7 @@ private fun DriveFileRow(
                     )
                     TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
                 }
+                pending -> TextButton(onClick = onStop) { Text(stringResource(R.string.download_stop)) }
                 entry.downloaded -> Text(
                     stringResource(R.string.source_downloaded),
                     style = MaterialTheme.typography.bodySmall,
@@ -984,8 +1018,11 @@ private fun DriveFileRow(
                 )
             }
         }
-        if (download != null && download.error == null) {
-            LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth())
+        if ((download != null && download.error == null) || pending) {
+            LinearProgressIndicator(
+                progress = { download?.progress?.coerceIn(0f, 1f) ?: 0f },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

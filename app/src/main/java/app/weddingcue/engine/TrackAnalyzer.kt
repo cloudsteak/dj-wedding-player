@@ -107,7 +107,7 @@ class TrackAnalyzer(
         if (decoded == null) {
             if (!track.gridLocked) {
                 kotlinx.coroutines.runBlocking {
-                    db.tracks().updateAnalysis(trackId, null, null, null, "failed", false, 0L, "", 0, false, true, track.gridLocked)
+                    db.tracks().updateAnalysis(trackId, null, null, null, null, "failed", false, 0L, "", 0, false, true, track.gridLocked)
                 }
             }
             return previousBeat
@@ -146,6 +146,7 @@ class TrackAnalyzer(
                 bpm = kept?.bpm,
                 firstBeatMs = kept?.firstBeatMs,
                 rms = decoded.rms,
+                peak = decoded.peak,
                 state = "ready",
                 readable = true,
                 durationMs = decoded.durationMs,
@@ -227,6 +228,7 @@ class TrackAnalyzer(
         var beatLow = Biquad.lowpass(sampleRate, 140.0)
         var sampleCount = 0L
         var loudest = LoudestWindow((sampleRate * MixMath.LOUDNESS_WINDOW_MS / 1000).coerceAtLeast(1))
+        val peakMeter = TrackPeakMeter()
         val key = MusicalKey.Collector()
         val decoderName = codec.name
         Log.i(
@@ -304,6 +306,7 @@ class TrackAnalyzer(
                             if (sampleCount == 0L) {
                                 buckets = WaveformBuckets(sampleRate)
                                 loudest = LoudestWindow((sampleRate * MixMath.LOUDNESS_WINDOW_MS / 1000).coerceAtLeast(1))
+                                peakMeter.reset()
                             }
                             split = BandSplit(sampleRate)
                             beatLow = Biquad.lowpass(sampleRate, 140.0)
@@ -314,7 +317,9 @@ class TrackAnalyzer(
                             while (index + channels <= count) {
                                 var mixed = 0f
                                 for (channel in 0 until channels) {
-                                    mixed += buffer.float
+                                    val sample = buffer.float
+                                    peakMeter.observe(sample)
+                                    mixed += sample
                                     index++
                                 }
                                 take(mixed / channels)
@@ -323,12 +328,14 @@ class TrackAnalyzer(
                             val count = info.size / 2
                             var index = 0
                             while (index + channels <= count) {
-                                var mixed = 0
+                                var mixed = 0f
                                 for (channel in 0 until channels) {
-                                    mixed += buffer.short.toInt()
+                                    val sample = buffer.short / 32768f
+                                    peakMeter.observe(sample)
+                                    mixed += sample
                                     index++
                                 }
-                                take((mixed / channels) / 32768f)
+                                take(mixed / channels)
                             }
                         }
                     }
@@ -344,6 +351,7 @@ class TrackAnalyzer(
         if (sampleCount == 0L) return null
         val durationMs = if (durationUs > 0) durationUs / 1000L else sampleCount * 1000L / sampleRate
         val rms = loudest.finish()
+        val peak = peakMeter.peak()
         return Decoded(
             buckets.finish(),
             bass.toFloatArray(),
@@ -351,6 +359,7 @@ class TrackAnalyzer(
             midHop.toFloatArray(),
             highHop.toFloatArray(),
             rms,
+            peak,
             durationMs,
             hopMs,
             key.finish(),
@@ -386,6 +395,7 @@ class TrackAnalyzer(
         val midHop: FloatArray,
         val highHop: FloatArray,
         val rms: Float,
+        val peak: Float,
         val durationMs: Long,
         val hopMs: Float,
         val musicalKey: String,
@@ -399,4 +409,22 @@ class TrackAnalyzer(
     companion object {
         private const val TAG = "WeddingCue"
     }
+}
+
+/** Whole-track sample peak on the analysis decode: max absolute channel sample. */
+internal class TrackPeakMeter {
+    var samplePeak: Float = 0f
+        private set
+
+    fun reset() {
+        samplePeak = 0f
+    }
+
+    fun observe(sample: Float) {
+        if (!sample.isFinite()) return
+        val amplitude = abs(sample)
+        if (amplitude > samplePeak) samplePeak = amplitude
+    }
+
+    fun peak(): Float = samplePeak
 }

@@ -56,7 +56,9 @@ internal class DeckPlayer(
     /** True only while a stable grid is allowed to stay in sync lock. */
     var syncLockHeld: Boolean = false
     var rms: Float = 0f
+    var peak: Float? = null
     var autoGainLinear: Float = 1f
+    var peakCapped: Boolean = false
     /** Auto gain is chosen once for this load and then left alone while the song plays. */
     var autoGainSettled: Boolean = false
     var playWhenGainReady: Boolean = false
@@ -364,10 +366,6 @@ internal class DeckPlayer(
     fun setIsolator(enabled: Boolean) {
         isolator = enabled
         applyEq(eqHi, eqMid, eqLow)
-    }
-
-    fun setBoost(millibels: Int) {
-        // Native gain already carries the part above unity.
     }
 
     fun setOutputGain(linear: Float) {

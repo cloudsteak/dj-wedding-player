@@ -50,7 +50,7 @@ interface TrackDao {
     @Query("DELETE FROM tracks WHERE folderUri = :folder")
     suspend fun deleteFolder(folder: String)
 
-    @Query("SELECT * FROM tracks WHERE bpm IS NOT NULL OR firstBeatMs IS NOT NULL OR rms IS NOT NULL")
+    @Query("SELECT * FROM tracks WHERE bpm IS NOT NULL OR firstBeatMs IS NOT NULL OR rms IS NOT NULL OR peak IS NOT NULL")
     suspend fun analyzed(): List<TrackEntity>
 
     @Query("SELECT id FROM tracks WHERE readable = 1 AND playUri IS NOT NULL")
@@ -68,7 +68,7 @@ interface TrackDao {
     @Query(
         """
         UPDATE tracks
-        SET bpm = :bpm, firstBeatMs = :firstBeatMs, rms = :rms, musicalKey = :musicalKey,
+        SET bpm = :bpm, firstBeatMs = :firstBeatMs, rms = :rms, peak = :peak, musicalKey = :musicalKey,
             analysisState = :state, readable = :readable,
             downbeatBeatIndex = :downbeatBeatIndex,
             downbeatConfident = :downbeatConfident,
@@ -83,6 +83,7 @@ interface TrackDao {
         bpm: Float?,
         firstBeatMs: Long?,
         rms: Float?,
+        peak: Float?,
         state: String,
         readable: Boolean,
         durationMs: Long,

@@ -5,7 +5,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.pow
-import kotlin.math.roundToInt
 
 /**
  * Mixer math for WeddingCue.
@@ -111,6 +110,36 @@ object MixMath {
         return (target / rms).coerceIn(0.25f, 4f)
     }
 
+    /** −1 dBFS. Auto-gain boosts may not push the stored peak above this. */
+    const val PEAK_CEILING = 0.8913f
+
+    /**
+     * Peak-aware auto-gain trim.
+     *
+     * Auto gain off returns 1. A missing, NaN, or negative [peak] never boosts
+     * ([loudnessTrim] is limited to ≤ 1). Peak 0 is silence and keeps the
+     * loudness trim. Otherwise the loudness trim is kept, then capped so
+     * `peak * trim` stays at or below [PEAK_CEILING]. If the peak at trim 1
+     * already exceeds that ceiling, the cap is 0 dBFS (`peak * trim ≤ 1`)
+     * instead, so a hot track is turned down only as far as needed to avoid
+     * clipping.
+     */
+    fun peakAwareTrim(loudnessTrim: Float, peak: Float?, autoGainOn: Boolean): PeakAwareTrim {
+        if (!autoGainOn) return PeakAwareTrim(1f, false)
+        val loudness = when {
+            !loudnessTrim.isFinite() || loudnessTrim < 0f -> 1f
+            else -> loudnessTrim
+        }
+        if (peak == null || !peak.isFinite() || peak < 0f) {
+            val trim = loudness.coerceAtMost(1f)
+            return PeakAwareTrim(trim, trim + 1e-6f < loudness)
+        }
+        if (peak == 0f) return PeakAwareTrim(loudness, false)
+        val maxTrim = if (peak <= PEAK_CEILING) PEAK_CEILING / peak else 1f / peak
+        val trim = loudness.coerceAtMost(maxTrim)
+        return PeakAwareTrim(trim, trim + 1e-6f < loudness)
+    }
+
     /** Bottom of the channel meter. Full scale, 0 dBFS, is the top. */
     const val METER_FLOOR_DB = -48f
 
@@ -138,31 +167,15 @@ object MixMath {
     }
 
     const val LOUDNESS_WINDOW_MS = 3_000
-    const val LOUDNESS_VERSION = 2
-
-    /**
-     * Split a linear gain into an ExoPlayer volume (never above 1) and a
-     * LoudnessEnhancer boost in millibels for the part above unity.
-     */
-    fun playerVolumeAndBoostMb(
-        gainLinear: Float,
-        channel: Float,
-        crossfade: Float,
-        master: Float,
-    ): Pair<Float, Int> {
-        val gain = gainLinear.coerceIn(0.25f, 4f)
-        val cut = if (gain < 1f) gain else 1f
-        val boost = if (gain > 1f) gain else 1f
-        val millibels = (ln(boost.toDouble()) / ln(10.0) * 20.0 * 100.0).roundToInt()
-        val volume = (
-            cut *
-                channel.coerceIn(0f, 1f) *
-                crossfade.coerceIn(0f, 1f) *
-                master.coerceIn(0f, 1f)
-            ).coerceIn(0f, 1f)
-        return volume to millibels
-    }
+    /** 3: whole-track peak stored with loudness. Older libraries are remeasured. */
+    const val LOUDNESS_VERSION = 3
 }
+
+/** Result of [MixMath.peakAwareTrim]. [peakCapped] is true when the peak rule lowered the trim. */
+data class PeakAwareTrim(
+    val trim: Float,
+    val peakCapped: Boolean,
+)
 
 /** Loudest sliding window of a song, used so auto gain matches the peak section. */
 class LoudestWindow(windowSamples: Int) {

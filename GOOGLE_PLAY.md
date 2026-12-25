@@ -92,7 +92,7 @@ Amit ugyanabban a változtatásban kell megtenni:
 
 Android 16 a legalább 600 dp széles képernyőn, tehát a tableten, figyelmen kívül hagyja a `sensorLandscape` zárolást, ha a cél a 36-os. A fenti sor a régi viselkedést kéri vissza. Ez átmeneti: API 37-nél a Google kiveszi. A Lenovo Tab M10 Pluson, fekvő és álló tartásban is meg kell nézni, hogy a keverő használható marad. Ezt a lépést ne a feltöltés napján, próbálkozással intézd.
 
-A 16 KB-os memórialap külön határidő. 2027. február 1-jétől a Play nem ad ki olyan frissítést, amelynek a natív könyvtárai nincsenek 16 KB-ra igazítva. Az első csomagnál a Play Console csomagböngészője megmutatja, ha a Media3 könyvtár még a régi igazítású. Ha jelez, a Media3-at frissíteni kell, nem a saját kódot átírni.
+A 16 KB-os memórialap külön határidő. 2027. február 1-jétől a Play nem ad ki olyan frissítést, amelynek a natív könyvtárai nincsenek 16 KB-ra igazítva. Az első csomagnál a Play Console csomagböngészője megmutatja, ha egy natív könyvtár még a régi igazítású. Ha jelez, azt a könyvtárat kell frissíteni, nem a saját kódot átírni.
 
 ## 6. Play App Signing és a Drive SHA-1
 

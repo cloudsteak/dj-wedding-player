@@ -1000,8 +1000,8 @@ class AudioEngine(
                 deck.tempoStable = track.tempoStable
                 deck.gridLocked = track.gridLocked
                 deck.syncLockHeld = deck.syncLockHeld && SyncPolicy.holdLock(track.tempoStable)
-                if (!gainHeld(deck) && (!deck.autoGainSettled || deck.rms <= 0.0001f)) {
-                    assignAutoGain(deck, track.rms ?: 0f)
+                if (!gainHeld(deck) && (!deck.autoGainSettled || deck.rms <= 0.0001f || (deck.peak == null && track.peak != null))) {
+                    assignAutoGain(deck, track.rms ?: 0f, track.peak)
                     deck.autoGainSettled = true
                     applyVolumes()
                 }
@@ -1174,7 +1174,9 @@ class AudioEngine(
         deck.gridLocked = false
         deck.syncLockHeld = false
         deck.rms = 0f
+        deck.peak = null
         deck.autoGainLinear = 1f
+        deck.peakCapped = false
         deck.autoGainSettled = false
         deck.playWhenGainReady = autoStart
         deck.playWhenGainReadyManual = false
@@ -1197,11 +1199,11 @@ class AudioEngine(
             deck.tempoStable = track?.tempoStable ?: true
             deck.gridLocked = track?.gridLocked ?: false
             deck.syncLockHeld = false
-            assignAutoGain(deck, track?.rms ?: 0f)
+            assignAutoGain(deck, track?.rms ?: 0f, track?.peak)
             deck.autoGainSettled = true
             if ((track?.durationMs ?: 0L) > 0) deck.storedDuration = track?.durationMs ?: deck.storedDuration
             deck.waveform = loadWaveform(item.trackId)
-            if (track != null && track.analysisState != "ready" && track.readable) {
+            if (track != null && track.readable && (track.analysisState != "ready" || track.peak == null)) {
                 library.requestAnalysis(item.trackId)
             }
             val beat = track?.firstBeatMs
@@ -1385,6 +1387,7 @@ class AudioEngine(
                     track?.bpm,
                     track?.firstBeatMs,
                     track?.rms,
+                    track?.peak,
                     "failed",
                     false,
                     track?.durationMs ?: 0L,
@@ -1769,8 +1772,11 @@ class AudioEngine(
 
     private fun applyDeckVolume(deckId: DeckId) {
         val deck = deck(deckId)
-        val gain = (if (gainAuto(deckId)) deck.autoGainLinear else MixMath.knobToLinear(gainKnob(deckId)))
-            .coerceIn(0.25f, 4f)
+        val gain = if (gainAuto(deckId)) {
+            deck.autoGainLinear.coerceIn(0f, 4f)
+        } else {
+            MixMath.knobToLinear(gainKnob(deckId)).coerceIn(0.25f, 4f)
+        }
         val channel = if (deckId == DeckId.A) mixer.channelA else mixer.channelB
         val cross = MixMath.crossfadeGain(
             deckId == DeckId.A,
@@ -1807,16 +1813,24 @@ class AudioEngine(
         handler.post { writingSystemVolume = false }
     }
 
-    private fun assignAutoGain(deck: DeckPlayer, rms: Float) {
+    private fun assignAutoGain(deck: DeckPlayer, rms: Float, peak: Float?) {
         deck.rms = rms
-        deck.autoGainLinear = MixMath.autoGainLinear(rms, autoGainDb)
+        deck.peak = peak
+        applyPeakAwareGain(deck)
     }
 
     private fun refreshAutoGain(deckId: DeckId, force: Boolean = false) {
         if (!gainAuto(deckId)) return
         val deck = deck(deckId)
         if (!force && gainHeld(deck)) return
-        deck.autoGainLinear = MixMath.autoGainLinear(deck.rms, autoGainDb)
+        applyPeakAwareGain(deck)
+    }
+
+    private fun applyPeakAwareGain(deck: DeckPlayer) {
+        val loudness = MixMath.autoGainLinear(deck.rms, autoGainDb)
+        val limited = MixMath.peakAwareTrim(loudness, deck.peak, autoGainOn = true)
+        deck.autoGainLinear = limited.trim
+        deck.peakCapped = limited.peakCapped
     }
 
     /** Analysis finishing mid-song must not move the gain. A Settings change still may. */
@@ -1946,6 +1960,7 @@ class AudioEngine(
             masterTempo = deck.tempo.masterTempo,
             syncLocked = deck.tempo.syncLocked,
             effectiveBpm = deck.tempo.effectiveBpm(deck.bpm),
+            peakCapped = deck.peakCapped,
         )
     }
 
