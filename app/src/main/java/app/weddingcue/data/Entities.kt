@@ -1,5 +1,6 @@
 package app.weddingcue.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -34,6 +35,15 @@ data class TrackEntity(
     val downbeatConfident: Boolean = true,
     val tempoStable: Boolean = true,
     val gridLocked: Boolean = false,
+    @ColumnInfo(defaultValue = "pending")
+    val fileStatus: String = TrackFileStatus.PENDING,
+    val fileStatusReason: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val modifiedMs: Long = 0L,
+    @ColumnInfo(defaultValue = "0")
+    val checkedSizeBytes: Long = 0L,
+    @ColumnInfo(defaultValue = "0")
+    val checkedModifiedMs: Long = 0L,
 )
 
 @Entity(
@@ -108,6 +118,7 @@ data class ResolvedEntry(
     val available: Boolean,
     val bpm: Float? = null,
     val musicalKey: String? = null,
+    val fileStatus: String = TrackFileStatus.PENDING,
 )
 
 data class TrackFacts(
@@ -115,4 +126,5 @@ data class TrackFacts(
     val bpm: Float?,
     val musicalKey: String?,
     val tempoStable: Boolean,
+    val fileStatus: String = TrackFileStatus.PENDING,
 )

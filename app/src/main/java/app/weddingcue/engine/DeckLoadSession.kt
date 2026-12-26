@@ -21,8 +21,7 @@ internal interface DeckNativePort {
  *
  * An [AutoCloseable] track stays open until the native engine no longer
  * references it: after the next successful load, or after an unload. A failed
- * load follows [dj_load]: analysis can fail before the deck is touched, so the
- * previous track may still be loaded; a later failure unloads the deck.
+ * load follows [dj_load]: the previous track stays loaded.
  */
 internal class DeckLoadSession(
     private val deck: Int,

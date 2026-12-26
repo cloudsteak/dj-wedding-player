@@ -113,6 +113,15 @@ object MixMath {
     /** −1 dBFS. Auto-gain boosts may not push the stored peak above this. */
     const val PEAK_CEILING = 0.8913f
 
+    /** Strictly below full scale so `peak * trim` stays ≤ 1.0 in float. */
+    const val PEAK_NO_CLIP = 0.9999f
+
+    /** Linear peak from the native load-time peak dBFS. Null if the scan had no peak. */
+    fun peakFromDb(peakDb: Float): Float? {
+        if (!peakDb.isFinite() || peakDb <= -99f) return null
+        return 10.0.pow(peakDb / 20.0).toFloat()
+    }
+
     /**
      * Peak-aware auto-gain trim.
      *
@@ -120,9 +129,9 @@ object MixMath {
      * ([loudnessTrim] is limited to ≤ 1). Peak 0 is silence and keeps the
      * loudness trim. Otherwise the loudness trim is kept, then capped so
      * `peak * trim` stays at or below [PEAK_CEILING]. If the peak at trim 1
-     * already exceeds that ceiling, the cap is 0 dBFS (`peak * trim ≤ 1`)
-     * instead, so a hot track is turned down only as far as needed to avoid
-     * clipping.
+     * already exceeds that ceiling, the cap is [PEAK_NO_CLIP] instead of 1.0,
+     * so a hot track is turned down only as far as needed to stay strictly
+     * inside full scale.
      */
     fun peakAwareTrim(loudnessTrim: Float, peak: Float?, autoGainOn: Boolean): PeakAwareTrim {
         if (!autoGainOn) return PeakAwareTrim(1f, false)
@@ -135,7 +144,7 @@ object MixMath {
             return PeakAwareTrim(trim, trim + 1e-6f < loudness)
         }
         if (peak == 0f) return PeakAwareTrim(loudness, false)
-        val maxTrim = if (peak <= PEAK_CEILING) PEAK_CEILING / peak else 1f / peak
+        val maxTrim = if (peak <= PEAK_CEILING) PEAK_CEILING / peak else PEAK_NO_CLIP / peak
         val trim = loudness.coerceAtMost(maxTrim)
         return PeakAwareTrim(trim, trim + 1e-6f < loudness)
     }

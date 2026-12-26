@@ -27,6 +27,9 @@ class DjEngine : AutoCloseable {
     fun analyzeFile(path: String, bpm: FloatArray, key: IntArray, beatOffset: FloatArray): Boolean =
         nativeAnalyzeFile(path, bpm, key, beatOffset) == 1
 
+    /** Empty string when the native load decoder can play the whole file. */
+    fun checkPlayable(path: String): String = nativeCheckPlayable(path)
+
     fun unload(deck: Int) = nativeHandle.read { nativeUnload(it, deck) }
 
     fun play(deck: Int, playing: Boolean) =
@@ -170,6 +173,7 @@ class DjEngine : AutoCloseable {
         key: Int,
         beatOffset: Float,
     ): Int
+    private external fun nativeCheckPlayable(path: String): String
     private external fun nativeAnalyzeFile(
         path: String,
         bpm: FloatArray,

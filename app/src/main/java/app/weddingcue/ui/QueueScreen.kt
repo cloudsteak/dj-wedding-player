@@ -24,6 +24,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
+import app.weddingcue.data.TrackFileStatus
 import app.weddingcue.engine.LoadPlace
 import app.weddingcue.model.DeckId
 import kotlinx.coroutines.launch
@@ -45,6 +46,8 @@ fun QueueScreen(
     ScreenColumn(onPlayer) {
         Column(Modifier.fillMaxSize().padding(12.dp)) {
             BackTitle(stringResource(R.string.mode_queue), onBack)
+            AnalysisProgress()
+            EngineBanner()
             MixControls(queue = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
@@ -88,10 +91,15 @@ fun QueueScreen(
                                 },
                             ) {
                                 if (entry.available) {
+                                    val damagedText = stringResource(R.string.file_damaged)
                                     LoadButtons { deck ->
-                                        graph.engine.rememberLoad(LoadPlace.Queue(entry.entryId))
-                                        graph.engine.loadTrack(deck, entry.trackId)
-                                        onLoaded()
+                                        if (TrackFileStatus.normalize(entry.fileStatus) == TrackFileStatus.DAMAGED) {
+                                            graph.engine.showBanner(damagedText)
+                                        } else {
+                                            graph.engine.rememberLoad(LoadPlace.Queue(entry.entryId))
+                                            graph.engine.loadTrack(deck, entry.trackId)
+                                            if (TrackFileStatus.normalize(entry.fileStatus) == TrackFileStatus.OK) onLoaded()
+                                        }
                                     }
                                 }
                             }

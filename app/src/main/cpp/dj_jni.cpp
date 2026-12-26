@@ -67,6 +67,17 @@ JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeLoadWithAnalysi
   return dj_load_with_analysis(asEngine(handle), deck, utf.c_str(), bpm, key, beatOffset);
 }
 
+JNIEXPORT jstring JNICALL Java_app_weddingcue_engine_DjEngine_nativeCheckPlayable(JNIEnv* env, jobject,
+                                                                               jstring path) {
+  const std::string utf = jstringToUtf8(env, path);
+  char reason[160] = {};
+  const int ok = dj_check_playable(utf.c_str(), reason, (int)sizeof(reason));
+  if (ok == 1) {
+    return env->NewStringUTF("");
+  }
+  return env->NewStringUTF(reason[0] ? reason : "unplayable");
+}
+
 JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeAnalyzeFile(
     JNIEnv* env, jobject, jstring path, jfloatArray bpm, jintArray key, jfloatArray beatOffset) {
   const std::string utf = jstringToUtf8(env, path);

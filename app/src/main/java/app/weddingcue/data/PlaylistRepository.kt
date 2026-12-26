@@ -212,6 +212,7 @@ class PlaylistRepository(
             available = uri != null,
             bpm = facts?.bpm,
             musicalKey = facts?.musicalKey?.takeIf { it.isNotBlank() },
+            fileStatus = facts?.fileStatus ?: TrackFileStatus.PENDING,
         )
     }
 
@@ -227,6 +228,7 @@ class PlaylistRepository(
             available = uri != null,
             bpm = facts?.bpm,
             musicalKey = facts?.musicalKey?.takeIf { it.isNotBlank() },
+            fileStatus = facts?.fileStatus ?: TrackFileStatus.PENDING,
         )
     }
 

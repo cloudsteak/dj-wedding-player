@@ -127,6 +127,8 @@
     <string name="drive_disconnect">Leválasztás</string>
     <string name="no_space">Nincs elég hely a tableten.</string>
     <string name="unreadable">A fájl nem olvasható.</string>
+    <string name="file_damaged">A fájl sérült</string>
+    <string name="load_failed">A számot nem sikerült betölteni.</string>
     <string name="delete">Törlés</string>
     <string name="remove">Eltávolítás</string>
     <string name="remove_track_body">Kiveszed ezt a számot?</string>

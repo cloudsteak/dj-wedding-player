@@ -59,6 +59,7 @@ import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.data.LibraryRepository
 import app.weddingcue.data.TrackEntity
+import app.weddingcue.data.TrackFileStatus
 import app.weddingcue.drive.DriveEntry
 import app.weddingcue.engine.LibraryArea
 import app.weddingcue.engine.LoadPlace
@@ -136,6 +137,7 @@ fun LibraryScreen(
                 }
             }
             AnalysisProgress()
+            EngineBanner()
             if (targetDeck != null) Text(stringResource(R.string.load_on_deck, targetDeck.name))
             if (playlistId != null) {
                 val playlistName = playlists.firstOrNull { it.id == playlistId }?.name
@@ -179,7 +181,7 @@ fun LibraryScreen(
                             LoadPlace.Library(track.id, LibraryArea.TABLET, track.folderUri, null),
                         )
                         graph.engine.loadTrack(deck, track.id)
-                        onLoaded()
+                        if (TrackFileStatus.normalize(track.fileStatus) == TrackFileStatus.OK) onLoaded()
                     },
                     onQueue = { tracks ->
                         scope.launch {
@@ -201,7 +203,10 @@ fun LibraryScreen(
                             LoadPlace.Library(id, LibraryArea.DRIVE, folder.first, folder.second),
                         )
                         graph.engine.loadTrack(deck, id)
-                        onLoaded()
+                        scope.launch {
+                            val track = graph.library.track(id)
+                            if (TrackFileStatus.normalize(track?.fileStatus) == TrackFileStatus.OK) onLoaded()
+                        }
                     },
                     onQueue = { entries ->
                         scope.launch {
@@ -230,7 +235,7 @@ fun LibraryScreen(
                             LoadPlace.Library(track.id, LibraryArea.DOWNLOADED, null, null),
                         )
                         graph.engine.loadTrack(deck, track.id)
-                        onLoaded()
+                        if (TrackFileStatus.normalize(track.fileStatus) == TrackFileStatus.OK) onLoaded()
                     },
                     onDelete = { track ->
                         scope.launch { graph.library.deleteDownload(track.id) }
@@ -670,11 +675,19 @@ private fun DownloadedTrackRow(
     onLoad: ((DeckId) -> Unit)?,
 ) {
     var confirmRemove by remember { mutableStateOf(false) }
+    val graph = LocalGraph.current
+    val damagedText = stringResource(R.string.file_damaged)
+    val damaged = TrackFileStatus.normalize(track.fileStatus) == TrackFileStatus.DAMAGED
     Row(
-        Modifier.fillMaxWidth().clickable { onChecked(!checked) },
+        Modifier.fillMaxWidth().clickable {
+            if (damaged) graph.engine.showBanner(damagedText) else onChecked(!checked)
+        },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = checked, onCheckedChange = onChecked)
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { if (damaged) graph.engine.showBanner(damagedText) else onChecked(it) },
+        )
         Text(
             track.title,
             modifier = Modifier.weight(1.4f).padding(end = 8.dp),
@@ -692,15 +705,24 @@ private fun DownloadedTrackRow(
             )
         }
         Text(formatClock(track.durationMs), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
-        if (!available) {
-            Text(
+        when {
+            damaged -> Text(
+                damagedText,
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            !available -> Text(
                 stringResource(R.string.unavailable),
                 modifier = Modifier.padding(end = 8.dp),
                 maxLines = 1,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (onLoad != null) LoadButtons(onLoad)
+        if (onLoad != null) LoadButtons { deck ->
+            if (damaged) graph.engine.showBanner(damagedText) else onLoad(deck)
+        }
         if (onReanalyze != null) {
             IconButton(onClick = onReanalyze) {
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reanalyze_track))
@@ -1038,11 +1060,19 @@ private fun TrackRow(
     onDelete: ((TrackEntity) -> Unit)?,
     onReanalyze: (() -> Unit)? = null,
 ) {
+    val graph = LocalGraph.current
+    val damagedText = stringResource(R.string.file_damaged)
+    val damaged = TrackFileStatus.normalize(track.fileStatus) == TrackFileStatus.DAMAGED
     Row(
-        Modifier.fillMaxWidth().clickable { onChecked(!checked) }.padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().clickable {
+            if (damaged) graph.engine.showBanner(damagedText) else onChecked(!checked)
+        }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = checked, onCheckedChange = onChecked)
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { if (damaged) graph.engine.showBanner(damagedText) else onChecked(it) },
+        )
         Text(
             track.title,
             modifier = Modifier.weight(1.4f).padding(end = 8.dp),
@@ -1061,6 +1091,13 @@ private fun TrackRow(
         }
         Text(formatClock(track.durationMs), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
         when {
+            damaged -> Text(
+                damagedText,
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
             !track.readable -> Text(
                 stringResource(R.string.unreadable),
                 modifier = Modifier.padding(end = 8.dp),
@@ -1074,7 +1111,9 @@ private fun TrackRow(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (showLoad) LoadButtons { onLoad(track, it) }
+        if (showLoad) LoadButtons { deck ->
+            if (damaged) graph.engine.showBanner(damagedText) else onLoad(track, deck)
+        }
         if (onReanalyze != null) {
             IconButton(onClick = onReanalyze) {
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reanalyze_track))

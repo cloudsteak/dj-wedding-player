@@ -127,6 +127,8 @@
     <string name="drive_disconnect">Disconnect</string>
     <string name="no_space">There is not enough space on the tablet.</string>
     <string name="unreadable">The file cannot be read.</string>
+    <string name="file_damaged">File damaged</string>
+    <string name="load_failed">The track could not be loaded.</string>
     <string name="delete">Delete</string>
     <string name="remove">Remove</string>
     <string name="remove_track_body">Remove this song?</string>

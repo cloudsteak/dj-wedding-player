@@ -130,11 +130,17 @@ fun EngineLabScreen(onBack: () -> Unit) {
             updateDeck(deck) { it.copy(error = "Loading…") }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    engine.play(deck, false)
-                    engine.unload(deck)
-                    opened[deck]?.close()
-                    opened[deck] = null
                     var track = access.open(uri)
+                    var reason = engine.checkPlayable(track.path)
+                    if (reason.isNotEmpty() && track.usedFdPath) {
+                        track.close()
+                        track = access.copyToCache(uri)
+                        reason = engine.checkPlayable(track.path)
+                    }
+                    if (reason.isNotEmpty()) {
+                        track.close()
+                        error(reason)
+                    }
                     var ok = engine.load(deck, track.path)
                     if (!ok && track.usedFdPath) {
                         Log.w(TAG, "fd path failed for deck $deck: ${engine.lastError()}; copying to cache")
@@ -147,6 +153,8 @@ fun EngineLabScreen(onBack: () -> Unit) {
                         track.close()
                         error(err)
                     }
+                    opened[deck]?.close()
+                    opened[deck] = null
                     track
                 }
             }
@@ -170,7 +178,9 @@ fun EngineLabScreen(onBack: () -> Unit) {
                 }
                 Log.i(TAG, "loaded deck $deck ${track.displayName} via ${if (track.usedFdPath) "fd" else "file"}")
             }.onFailure { err ->
-                updateDeck(deck) { it.copy(loaded = false, error = err.message ?: "load failed") }
+                updateDeck(deck) {
+                    it.copy(loaded = engine.loaded(deck), error = err.message ?: "load failed")
+                }
                 Log.e(TAG, "load deck $deck failed", err)
             }
         }

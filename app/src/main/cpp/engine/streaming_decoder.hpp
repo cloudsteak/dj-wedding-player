@@ -522,3 +522,141 @@ inline void scanWaveform(StreamingDecoder& dec, int bins, std::vector<float>& wa
     }
   }
 }
+
+/**
+ * Full-file decode with the same StreamingDecoder the engine uses at load.
+ * Playable means: the decoder opens, at least one frame is decoded, and if the
+ * container declares a length the decoded duration is not shorter than that
+ * length by more than max(1 s, 2%).
+ *
+ * Returns true when playable. On failure, writes a short reason into [reason].
+ */
+inline int mp3FrameBytes(unsigned char b1, unsigned char b2, unsigned char b3) {
+  const int ver = (b2 >> 3) & 3;
+  const int layer = (b2 >> 1) & 3;
+  const int brIdx = (b3 >> 4) & 15;
+  const int srIdx = (b3 >> 2) & 3;
+  const int pad = (b3 >> 1) & 1;
+  if (layer != 1 || brIdx == 0 || brIdx == 15 || srIdx == 3) {
+    return 0;
+  }
+  static const int kMpeg1L3[] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
+  static const int kMpeg2L3[] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160};
+  static const int kSr1[] = {44100, 48000, 32000};
+  static const int kSr2[] = {22050, 24000, 16000};
+  static const int kSr25[] = {11025, 12000, 8000};
+  int br = 0;
+  int sr = 0;
+  int coeff = 144;
+  if (ver == 3) {
+    br = kMpeg1L3[brIdx] * 1000;
+    sr = kSr1[srIdx];
+    coeff = 144;
+  } else if (ver == 2) {
+    br = kMpeg2L3[brIdx] * 1000;
+    sr = kSr2[srIdx];
+    coeff = 72;
+  } else if (ver == 0) {
+    br = kMpeg2L3[brIdx] * 1000;
+    sr = kSr25[srIdx];
+    coeff = 72;
+  } else {
+    return 0;
+  }
+  if (br <= 0 || sr <= 0) {
+    return 0;
+  }
+  return coeff * br / sr + pad;
+}
+
+inline bool mp3TailIncomplete(const char* path) {
+  FILE* f = std::fopen(path, "rb");
+  if (!f) {
+    return true;
+  }
+  if (std::fseek(f, 0, SEEK_END) != 0) {
+    std::fclose(f);
+    return true;
+  }
+  const long size = std::ftell(f);
+  if (size < 4) {
+    std::fclose(f);
+    return true;
+  }
+  const long window = size < 8192 ? size : 8192;
+  std::vector<unsigned char> buf((size_t)window);
+  if (std::fseek(f, size - window, SEEK_SET) != 0 ||
+      std::fread(buf.data(), 1, (size_t)window, f) != (size_t)window) {
+    std::fclose(f);
+    return true;
+  }
+  std::fclose(f);
+  for (long i = window - 4; i >= 0; --i) {
+    if (buf[(size_t)i] == 0xFF && (buf[(size_t)i + 1] & 0xE0) == 0xE0) {
+      const int frame = mp3FrameBytes(buf[(size_t)i], buf[(size_t)i + 1], buf[(size_t)i + 2]);
+      if (frame > 0) {
+        const long start = size - window + i;
+        return start + frame > size;
+      }
+    }
+  }
+  return false;
+}
+
+inline bool checkPlayable(const char* path, char* reason, int reasonLen) {
+  auto fail = [&](const char* code) {
+    if (reason && reasonLen > 0) {
+      std::snprintf(reason, (size_t)reasonLen, "%s", code);
+    }
+    return false;
+  };
+  if (!path || !path[0]) {
+    return fail("missing_path");
+  }
+  djClearLastError();
+  StreamingDecoder dec;
+  if (!dec.open(path)) {
+    const char* err = djGetLastError();
+    return fail(err && err[0] ? "open_failed" : "open_failed");
+  }
+  if (dec.sampleRate == 0 || dec.channels == 0) {
+    return fail("bad_format");
+  }
+  const uint64_t declared = dec.totalFrames;
+  const unsigned sr = dec.sampleRate;
+  dec.seek(0);
+  constexpr uint64_t kBuf = 4096;
+  std::vector<float> buf((size_t)kBuf * 2);
+  uint64_t decoded = 0;
+  while (true) {
+    const uint64_t got = dec.readStereo(buf.data(), kBuf);
+    if (got == 0) {
+      break;
+    }
+    decoded += got;
+    if (declared > 0 && decoded > declared + (uint64_t)sr * 2) {
+      break;
+    }
+  }
+  if (decoded == 0) {
+    return fail("zero_frames");
+  }
+  if (djGetLastError()[0] != '\0') {
+    return fail("decode_error");
+  }
+  if (declared > 0 && sr > 0) {
+    const double declaredMs = (double)declared * 1000.0 / (double)sr;
+    const double decodedMs = (double)decoded * 1000.0 / (double)sr;
+    const double slackMs = std::max(1000.0, declaredMs * 0.02);
+    if (decodedMs + slackMs < declaredMs) {
+      return fail("truncated");
+    }
+  }
+  if (dec.kind == StreamingDecoder::Kind::Mp3 && mp3TailIncomplete(path)) {
+    return fail("truncated");
+  }
+  if (reason && reasonLen > 0) {
+    reason[0] = '\0';
+  }
+  return true;
+}

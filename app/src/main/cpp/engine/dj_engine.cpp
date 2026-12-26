@@ -5,6 +5,7 @@
 #include "eq3band.hpp"
 #include "id3_meta.hpp"
 #include "last_error.hpp"
+#include "limiter.hpp"
 
 #include "log.hpp"
 #include "signalsmith-stretch.h"
@@ -85,7 +86,7 @@ inline void xfaderGains(float x, float& gainA, float& gainB) {
 
 struct Deck {
   std::mutex mutex;
-  ChunkCache cache;
+  std::unique_ptr<ChunkCache> cache = std::make_unique<ChunkCache>();
   std::string path;
   int64_t totalFrames = 0;
   int sampleRate = 48000;
@@ -150,7 +151,7 @@ struct Deck {
     const double b = loopEnd * sr;
     const double len = b - a;
     if (!allowWrap || !loopEnabled || len <= 1.0e-6) {
-      cache.readRun(pos, st, L, R, n, priming);
+      cache->readRun(pos, st, L, R, n, priming);
       return pos + (double)n * st;
     }
     // Stay inside the loop, and only fade from run-up that exists. A loop
@@ -172,9 +173,9 @@ struct Deck {
       const bool fading = fade > 0.0 && pos >= fadeStart;
       int cnt = (int)std::ceil(((fading ? b : fadeStart) - pos) / st);
       cnt = std::max(1, std::min(cnt, n - done));
-      cache.readRun(pos, st, L + done, R + done, cnt, priming);
+      cache->readRun(pos, st, L + done, R + done, cnt, priming);
       if (fading) {
-        cache.readRun(pos - len, st, loopXfL.data(), loopXfR.data(), cnt, priming);
+        cache->readRun(pos - len, st, loopXfL.data(), loopXfR.data(), cnt, priming);
         for (int k = 0; k < cnt; ++k) {
           const float u = clamp01((float)((pos + (double)k * st - fadeStart) / fade));
           L[done + k] = L[done + k] * (1.0f - u) + loopXfL[k] * u;
@@ -209,18 +210,18 @@ struct Deck {
       spans[n++] = {loopEndFrame - ChunkCache::kChunkFrames,
                     ChunkCache::kChunkFrames * 2};
     }
-    cache.hintEngineSpans(spans, n);
+    cache->hintEngineSpans(spans, n);
   }
 
   void hintHot() {
     const int sr = std::max(1, sampleRate);
-    cache.setHotFrame((int64_t)playhead);
-    cache.hintEngineFrames((int64_t)playhead, sr);
+    cache->setHotFrame((int64_t)playhead);
+    cache->hintEngineFrames((int64_t)playhead, sr);
     hintAnchors();
   }
 
   void commitJumpTo(double destFrames, bool shiftLoop = false, double loopDelta = 0.0) {
-    cache.jumpTo((int64_t)destFrames);
+    cache->jumpTo((int64_t)destFrames);
     hintAnchors();
     if (shiftLoop) {
       pendingLoopDelta.store(loopDelta);
@@ -431,6 +432,9 @@ struct Engine {
   std::atomic<bool> reconnecting{false};
   std::atomic<bool> managingStream{false};
   std::vector<float> mixAL, mixAR, mixBL, mixBR;
+  MasterLimiter masterLim;
+  MasterLimiter usbLimA;
+  MasterLimiter usbLimB;
 
   Engine() {
 #ifdef __APPLE__
@@ -450,6 +454,13 @@ struct Engine {
       d.loopXfL.assign((size_t)kMaxStretchInFrames, 0.0f);
       d.loopXfR.assign((size_t)kMaxStretchInFrames, 0.0f);
     }
+    prepareLimiters(48000.0f);
+  }
+
+  void prepareLimiters(float sampleRate) {
+    masterLim.prepare(sampleRate);
+    usbLimA.prepare(sampleRate);
+    usbLimB.prepare(sampleRate);
   }
 
   ~Engine() {
@@ -459,11 +470,12 @@ struct Engine {
     ios_audio_destroy(iosAudio);
     iosAudio = nullptr;
 #endif
-    decks[0].cache.stop();
-    decks[1].cache.stop();
+    decks[0].cache->stop();
+    decks[1].cache->stop();
   }
 
   void applyLoadedDeckSampleRate(int newSr) {
+    prepareLimiters((float)newSr);
     for (auto& d : decks) {
       std::string path;
       double playhead = 0;
@@ -486,11 +498,11 @@ struct Engine {
       }
       if (loaded && !path.empty() && oldSr > 0 && oldSr != newSr) {
         const double scale = (double)newSr / (double)oldSr;
-        d.cache.open(path.c_str(), newSr);
+        d.cache->open(path.c_str(), newSr);
         std::lock_guard<std::mutex> dl(d.mutex);
         d.playhead = playhead * scale;
         d.sampleRate = newSr;
-        d.totalFrames = d.cache.engineFrames();
+        d.totalFrames = d.cache->engineFrames();
         d.flushStretcher();
         d.stretcherReady = false;
         d.stretcherSr = 0;
@@ -826,24 +838,35 @@ struct Engine {
 
     if (split) {
       for (int i = 0; i < n; ++i) {
+        mixAL[i] *= m;
+        mixAR[i] *= m;
+        mixBL[i] *= m;
+        mixBR[i] *= m;
+      }
+      usbLimA.processBlock(mixAL.data(), mixAR.data(), n);
+      usbLimB.processBlock(mixBL.data(), mixBR.data(), n);
+      for (int i = 0; i < n; ++i) {
         const int base = i * channels;
-        out[base + 0] = std::max(-1.0f, std::min(1.0f, mixAL[i] * m));
-        out[base + 1] = std::max(-1.0f, std::min(1.0f, mixAR[i] * m));
-        out[base + 2] = std::max(-1.0f, std::min(1.0f, mixBL[i] * m));
-        out[base + 3] = std::max(-1.0f, std::min(1.0f, mixBR[i] * m));
+        out[base + 0] = std::max(-1.0f, std::min(1.0f, mixAL[i]));
+        out[base + 1] = std::max(-1.0f, std::min(1.0f, mixAR[i]));
+        out[base + 2] = std::max(-1.0f, std::min(1.0f, mixBL[i]));
+        out[base + 3] = std::max(-1.0f, std::min(1.0f, mixBR[i]));
         for (int c = 4; c < channels; ++c) {
           out[base + c] = 0.0f;
         }
       }
     } else {
       for (int i = 0; i < n; ++i) {
-        const float l = (mixAL[i] * gainA + mixBL[i] * gainB) * m;
-        const float r = (mixAR[i] * gainA + mixBR[i] * gainB) * m;
-        out[i * channels + 0] = std::max(-1.0f, std::min(1.0f, l));
-        out[i * channels + 1] = std::max(-1.0f, std::min(1.0f, r));
+        out[i * channels + 0] = (mixAL[i] * gainA + mixBL[i] * gainB) * m;
+        out[i * channels + 1] = (mixAR[i] * gainA + mixBR[i] * gainB) * m;
         for (int c = 2; c < channels; ++c) {
           out[i * channels + c] = 0.0f;
         }
+      }
+      masterLim.processInterleaved(out, n, channels);
+      for (int i = 0; i < n; ++i) {
+        out[i * channels + 0] = std::max(-1.0f, std::min(1.0f, out[i * channels + 0]));
+        out[i * channels + 1] = std::max(-1.0f, std::min(1.0f, out[i * channels + 1]));
       }
     }
     if (frames > n) {
@@ -1017,6 +1040,36 @@ int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm
   }
 
   Deck& d = e->decks[deck];
+  auto incoming = std::make_unique<ChunkCache>();
+  if (!incoming->open(path, sr)) {
+    if (djGetLastError()[0] == '\0') {
+      djSetLastError("Couldn't open this file for playback.");
+    }
+    return 0;
+  }
+  incoming->hintEngineFrames(0, (int64_t)sr * 2);
+
+  std::vector<float> wmin, wmax;
+  TrackLevel level;
+  {
+    StreamingDecoder scan;
+    if (!scan.open(path)) {
+      incoming->stop();
+      if (djGetLastError()[0] == '\0') {
+        djSetLastError("Couldn't open this file for playback.");
+      }
+      return 0;
+    }
+    scanWaveform(scan, kWaveformBins, wmin, wmax, &level);
+  }
+
+  incoming->waitChunk(0, 2500);
+  if (incoming->engineFrames() <= 1) {
+    incoming->stop();
+    djSetLastError("Couldn't decode this file.");
+    return 0;
+  }
+
   {
     std::lock_guard<std::mutex> lock(d.mutex);
     d.playing = false;
@@ -1026,35 +1079,14 @@ int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm
     d.gate = 0.0f;
     d.pauseXf = false;
   }
-  if (!d.cache.open(path, sr)) {
-    if (djGetLastError()[0] == '\0') {
-      djSetLastError("Couldn't open this file for playback.");
-    }
-    return 0;
-  }
-  d.cache.hintEngineFrames(0, (int64_t)sr * 2);
-
-  std::vector<float> wmin, wmax;
-  TrackLevel level;
-  {
-    StreamingDecoder scan;
-    if (!scan.open(path)) {
-      d.cache.stop();
-      if (djGetLastError()[0] == '\0') {
-        djSetLastError("Couldn't open this file for playback.");
-      }
-      return 0;
-    }
-    scanWaveform(scan, kWaveformBins, wmin, wmax, &level);
-  }
-
-  d.cache.waitChunk(0, 2500);
+  d.cache->stop();
+  d.cache = std::move(incoming);
 
   std::lock_guard<std::mutex> lock(d.mutex);
   d.path = path;
   d.sampleRate = sr;
   d.channels = 2;
-  d.totalFrames = d.cache.engineFrames();
+  d.totalFrames = d.cache->engineFrames();
   d.playhead = 0;
   d.cuePoint = 0;
   d.playing = false;
@@ -1085,6 +1117,11 @@ int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm
 }
 
 const char* dj_last_error(void) { return djGetLastError(); }
+
+int dj_check_playable(const char* path, char* reason, int reason_len) {
+  djClearLastError();
+  return checkPlayable(path, reason, reason_len) ? 1 : 0;
+}
 
 int dj_analyze_file(const char* path, float* bpm, int* key, float* beat_offset) {
   if (!path) {
@@ -1136,7 +1173,7 @@ void dj_unload(DjEngine engine, int deck) {
     d.totalFrames = 0;
     d.path.clear();
   }
-  d.cache.stop();
+  d.cache->stop();
 }
 
 void dj_play(DjEngine engine, int deck, int playing) {

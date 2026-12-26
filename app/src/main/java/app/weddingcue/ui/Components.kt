@@ -490,6 +490,19 @@ fun AnalysisProgress() {
 }
 
 @Composable
+fun EngineBanner() {
+    val graph = LocalGraph.current
+    val ui by graph.engine.ui.collectAsState()
+    val banner = ui.banner ?: return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(banner, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = { graph.engine.dismissBanner() }) {
+            Text(stringResource(R.string.confirm))
+        }
+    }
+}
+
+@Composable
 fun GridUpdateWarning() {
     val library = LocalGraph.current.library
     val needed by library.gridUpdateNeeded.collectAsState()

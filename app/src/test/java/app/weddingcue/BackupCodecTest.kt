@@ -116,6 +116,18 @@ class BackupCodecTest {
     }
 
     @Test
+    fun oldBackupWithoutFileStatusImportsAsPending() {
+        val encoded = JSONObject(BackupCodec.encode(minimalBackup().copy(
+            analysis = listOf(AnalysisBackup("tablet:song", 120f, 40L, 0.2f, "ready", "Am")),
+        )))
+        val analysis = encoded.getJSONArray("analysis").getJSONObject(0)
+        analysis.remove("fileStatus")
+        analysis.remove("fileStatusReason")
+        val restored = BackupCodec.decode(encoded.toString())
+        assertEquals("pending", restored.analysis.single().fileStatus)
+    }
+
+    @Test
     fun oldBackupWithRemovedTempoPathKeysStillImports() {
         val encoded = JSONObject(BackupCodec.encode(minimalBackup()))
         val settings = encoded.getJSONObject("settings")

@@ -339,9 +339,17 @@ class PlaybackRulesTest {
         assertTrue(0.50f * capped.trim <= MixMath.PEAK_CEILING + 1e-5f)
 
         val hot = MixMath.peakAwareTrim(1.30f, 1.43f, autoGainOn = true)
-        assertTrue(1.43f * hot.trim <= 1.0f + 1e-5f)
-        assertEquals(1.0f / 1.43f, hot.trim, 0.0001f)
+        assertTrue(1.43f * hot.trim <= 1.0f)
+        assertEquals(MixMath.PEAK_NO_CLIP / 1.43f, hot.trim, 0.0001f)
         assertTrue(hot.trim < 1f)
+
+        val hotUnity = MixMath.peakAwareTrim(1.0f, 1.43f, autoGainOn = true)
+        assertTrue(1.43f * hotUnity.trim <= 1.0f)
+        assertEquals(MixMath.PEAK_NO_CLIP / 1.43f, hotUnity.trim, 0.0001f)
+
+        val slightOver = MixMath.peakAwareTrim(1.0f, 1.0006f, autoGainOn = true)
+        assertTrue(1.0006f * slightOver.trim <= 1.0f)
+        assertEquals(MixMath.PEAK_NO_CLIP / 1.0006f, slightOver.trim, 0.0001f)
 
         val missing = MixMath.peakAwareTrim(1.30f, null, autoGainOn = true)
         assertEquals(1.0f, missing.trim, 0.0001f)

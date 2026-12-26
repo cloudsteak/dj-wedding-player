@@ -77,6 +77,12 @@ DJ_FFI_EXPORT int dj_analyze_file(const char* path, float* bpm, int* key, float*
 /** Length in seconds from the file header / decoder. Does not decode PCM. */
 DJ_FFI_EXPORT double dj_file_duration(const char* path);
 
+/**
+ * Full-file decode with the load-time StreamingDecoder.
+ * Returns 1 when playable. On failure writes a short reason into [reason].
+ */
+DJ_FFI_EXPORT int dj_check_playable(const char* path, char* reason, int reason_len);
+
 /** Load PCM and apply previously cached analysis (skips BPM/key). bpm<=0 runs a full analyze. */
 DJ_FFI_EXPORT int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm, int key,
                                         float beat_offset);

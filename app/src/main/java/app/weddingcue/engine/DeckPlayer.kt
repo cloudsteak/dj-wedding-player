@@ -22,6 +22,7 @@ internal class DeckPlayer(
     private val onError: () -> Unit,
 ) {
     var onPlayingChanged: (() -> Unit)? = null
+    var onLoaded: (() -> Unit)? = null
     private val index = if (id == DeckId.A) 0 else 1
     private val engine get() = host.engine
 
@@ -61,6 +62,8 @@ internal class DeckPlayer(
     var peakCapped: Boolean = false
     /** Auto gain is chosen once for this load and then left alone while the song plays. */
     var autoGainSettled: Boolean = false
+    /** Library RMS for this load has been applied. Native peak may still be pending. */
+    var libraryGainReady: Boolean = false
     var playWhenGainReady: Boolean = false
     var playWhenGainReadyManual: Boolean = false
     var waveform: Waveform? = null
@@ -74,6 +77,16 @@ internal class DeckPlayer(
     var mediaReady: Boolean = false
     var ended: Boolean = false
         private set
+    var pendingLoad: PendingLoad? = null
+
+    data class PendingLoad(
+        val trackId: String,
+        val title: String,
+        val artist: String,
+        val durationMs: Long,
+        val byUser: Boolean,
+        val autoStart: Boolean,
+    )
 
     /** Bumped to drop a sync that is still waiting to start. */
     var phaseToken: Int = 0
@@ -171,7 +184,6 @@ internal class DeckPlayer(
      * empty.
      */
     fun prepare(uri: Uri) {
-        mediaReady = false
         ended = false
         loads.requestLoad(
             openAndLoad = { host.load(index, uri) },
@@ -181,15 +193,19 @@ internal class DeckPlayer(
                 applyTempo()
                 applyEq(eqHi, eqMid, eqLow)
                 engine.seek(index, 0.0)
-                if (wantPlay) player.play()
+                wantPlay = false
+                engine.play(index, false)
+                onLoaded?.invoke()
                 onPlayingChanged?.invoke()
             },
             onFailure = { engineLoaded ->
                 Log.e("WeddingCueEngine", "load deck $index failed")
                 mediaReady = engineLoaded
-                wantPlay = false
-                pendingStart = false
-                acceptEnd = false
+                if (!engineLoaded) {
+                    wantPlay = false
+                    pendingStart = false
+                    acceptEnd = false
+                }
                 onError()
             },
         )
@@ -326,6 +342,7 @@ internal class DeckPlayer(
         ended = false
         cuePreview = false
         wantPlay = false
+        libraryGainReady = false
         unload()
     }
 
@@ -375,6 +392,15 @@ internal class DeckPlayer(
     /** Trim gain. May sit above unity so a quiet song can be brought up. */
     fun setTrimGain(linear: Float) {
         engine.setGain(index, linear.coerceAtLeast(0f))
+    }
+
+    /** Whole-track native load-time sample peak, linear. Null if the deck is empty or silent. */
+    fun nativePeakLinear(): Float? {
+        if (!mediaReady) return null
+        val loudnessDb = FloatArray(1)
+        val peakDb = FloatArray(1)
+        engine.getLevel(index, loudnessDb, peakDb)
+        return MixMath.peakFromDb(peakDb[0])
     }
 
     /** Channel fader, crossfader and master, kept off the trim so the meter stays pre-fader. */

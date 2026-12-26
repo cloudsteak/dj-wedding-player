@@ -28,6 +28,8 @@ data class AnalysisBackup(
     val state: String,
     val musicalKey: String? = null,
     val peak: Float? = null,
+    val fileStatus: String = TrackFileStatus.PENDING,
+    val fileStatusReason: String? = null,
 )
 
 data class PlaylistBackup(
@@ -70,7 +72,9 @@ object BackupCodec {
                         .put("rms", it.rms ?: JSONObject.NULL)
                         .put("peak", it.peak ?: JSONObject.NULL)
                         .put("state", it.state)
-                        .put("musicalKey", it.musicalKey ?: JSONObject.NULL),
+                        .put("musicalKey", it.musicalKey ?: JSONObject.NULL)
+                        .put("fileStatus", it.fileStatus)
+                        .put("fileStatusReason", it.fileStatusReason ?: JSONObject.NULL),
                 )
             }
         })
@@ -110,6 +114,14 @@ object BackupCodec {
                 peak = it.optFloat("peak"),
                 state = it.optString("state", "ready"),
                 musicalKey = if (it.has("musicalKey") && !it.isNull("musicalKey")) it.getString("musicalKey") else null,
+                fileStatus = TrackFileStatus.normalize(
+                    if (it.has("fileStatus") && !it.isNull("fileStatus")) it.getString("fileStatus") else TrackFileStatus.PENDING,
+                ),
+                fileStatusReason = if (it.has("fileStatusReason") && !it.isNull("fileStatusReason")) {
+                    it.getString("fileStatusReason")
+                } else {
+                    null
+                },
             )
         }
         val playlists = root.getJSONArray("playlists").objects().map { playlist ->
@@ -344,8 +356,18 @@ class SettingsBackup(
         val playlists = db.playlists().all().map { playlist ->
             PlaylistBackup(playlist, db.playlists().entries(playlist.id))
         }
-        val analysis = db.tracks().analyzed().map {
-            AnalysisBackup(it.id, it.bpm, it.firstBeatMs, it.rms, it.analysisState, it.musicalKey, it.peak)
+        val analysis = db.tracks().all().map {
+            AnalysisBackup(
+                it.id,
+                it.bpm,
+                it.firstBeatMs,
+                it.rms,
+                it.analysisState,
+                it.musicalKey,
+                it.peak,
+                it.fileStatus,
+                it.fileStatusReason,
+            )
         }
         BackupCodec.encode(
             BackupDocument(
@@ -433,6 +455,8 @@ class SettingsBackup(
                         peak = item.peak,
                         analysisState = item.state,
                         musicalKey = item.musicalKey,
+                        fileStatus = item.fileStatus,
+                        fileStatusReason = item.fileStatusReason,
                     ),
                 )
             } else {
@@ -450,6 +474,10 @@ class SettingsBackup(
                     downbeatConfident = existing.downbeatConfident,
                     tempoStable = existing.tempoStable,
                     gridLocked = existing.gridLocked,
+                    fileStatus = item.fileStatus,
+                    fileStatusReason = item.fileStatusReason,
+                    checkedSizeBytes = existing.checkedSizeBytes,
+                    checkedModifiedMs = existing.checkedModifiedMs,
                 )
             }
         }

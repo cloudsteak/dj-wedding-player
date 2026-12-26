@@ -34,10 +34,10 @@ internal class NativeEngineHost(context: Context) : DeckNativePort {
     /**
      * Opens [uri] and loads it into the native deck.
      *
-     * On failure the opened track for this attempt is closed. [dj_load] may
-     * leave the previous track in the engine if analysis fails before the deck
-     * is touched; a later open/scan failure unloads the deck. Callers must
-     * read [loaded] to see the real engine state.
+     * On failure the opened track for this attempt is closed. [dj_load] opens
+     * and scans the new file before replacing the deck, so a failed load leaves
+     * the previous track in the engine. Callers must read [loaded] to see the
+     * real engine state.
      */
     fun load(deck: Int, uri: Uri): EngineTrackAccess.OpenedTrack {
         var track = access.open(uri)

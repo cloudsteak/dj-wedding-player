@@ -130,7 +130,7 @@ Default 12 o'clock playback no longer adds the old reconstruction overshoot. The
 
 Tablet HGR3N0MT. Analysis now stores the whole-track sample peak from the existing MediaCodec decode (max absolute channel sample, not the mono mix). A 4× Catmull-Rom inter-sample peak was measured and dropped: Keep Up decode went from 14150 ms to 21173 ms, and the 3:39 radio edit from 18842 ms to 28284 ms.
 
-Sample-peak decode time after the change: Keep Up 15937 ms (was 14150 ms), radio edit 21934 ms (was 18842 ms). The extra work is one abs/max per decoded channel sample.
+Remeasured 2026-12-26 on the same tablet, peak observe off then on: Keep Up decode 15377 ms → 17179 ms, radio edit 20889 ms → 23901 ms. The extra work is one abs/max per decoded channel sample.
 
 Auto gain uses the stored loudness trim, then `MixMath.peakAwareTrim`. Ceiling is −1 dBFS (0.8913). If the stored peak at trim 1 already exceeds that ceiling, trim may fall only as far as 0 dBFS. A track with no stored peak is not boosted (trim ≤ 1.0) until analysis writes the peak. `LOUDNESS_VERSION` is 3 and Room is version 6.
 
@@ -155,3 +155,76 @@ Playback, same 12 s window from 15 s, keylock on, EQ centered, filter off, fader
 | Baby One More Time | 1.000000 | 1.000000 |
 
 Baby One More Time read 1.0000002, the same float noise as the earlier decoder peak of 1.000001. Temporary probes were removed afterwards. EQ off-center and two-deck sums can still exceed 1.0; this change only keeps the auto-gain trim from boosting the track itself over full scale.
+
+## Native peak for auto gain
+
+The MediaCodec analysis peak cannot exceed 1.0. Auto gain now uses the native load-time scan instead. `scanWaveform` already walks the whole file (`pos < dec.totalFrames`) at the file's own sample rate, before the chunk-cache resample to 48 kHz. That existing whole-track value is used. No second decode was added. Playback still resamples in `readRun`; the tablet measurement below is the check that the post-trim peak stays inside full scale.
+
+The stored analysis peak column is kept. MediaCodec PCM16 cannot report a peak above 1.0, so that stored value is not trusted for boost. Until this load's native peak is known, trim stays ≤ 1.0. After native load, the scan peak is written to the library, trim is recomputed with `peakAwareTrim`, and deck trim / `peakCapped` update. Later analysis does not overwrite a peak that is already stored.
+
+The no-clip cap is 0.9999 instead of 1.0, so `peak * trim` stays strictly ≤ 1.0 in float. Boosts still stop at −1 dBFS (0.8913).
+
+Tablet HGR3N0MT, 2026-12-26. Native peak is the whole-track scan. Resulting peak is native peak × final trim.
+
+| Track | MediaCodec peak | Native peak | Loudness trim | Final trim | Resulting peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mr. Navigator | 1.000000 | 1.000000 | 0.512950 | 0.512950 | 0.512950 |
+| You drive me crazy | 1.000000 | 1.000000 | 1.006784 | 0.999900 | 0.999900 |
+| Keep Up | 1.000000 | 1.000000 | 0.506208 | 0.506208 | 0.506208 |
+| Funky Town | 1.000000 | 1.000000 | 0.530818 | 0.530818 | 0.530818 |
+| In And Out | 1.000000 | 1.000000 | 0.648883 | 0.648883 | 0.648883 |
+| Baby One More Time | 1.000000 | 1.000000 | 1.110030 | 0.999900 | 0.999900 |
+
+On these six files the native whole-track peak is 1.0, the same ceiling MediaCodec already reported. The earlier 1.0006 / 1.2353 / 1.43 readings were not this scan.
+
+Playback of the whole file, auto gain on, EQ centered, keylock on, filter off:
+
+| Track | Trim | Post-trim peak |
+| --- | ---: | ---: |
+| Keep Up | 0.506208 | 0.5062091 |
+| Baby One More Time | 0.999900 | 0.9999014 |
+
+Load time for `Block & Crown-Beggin'.wav` (4:21, the closest tablet file to 4 minutes): 3600 ms before, 3537 ms after. The native scan was already whole-track, so load cost did not grow.
+
+Room schemas were not exported before this change. Export is now on, and `app/schemas/.../6.json` is written. The installed release APK already contained the 5→6 `ADD COLUMN peak` migration, and that package is not debuggable, so the live 5→6 step was checked on the debug app: a v5 debug build imported 22 tablet tracks, then the current debug build was installed with `adb install -r`. After migration the database was version 6, still 22 tracks, and every `peak` was null. The release library UI showed 49 tracks before the check. An unsigned release APK cannot replace the signed install (`INSTALL_PARSE_FAILED_NO_CERTIFICATES`). Temporary probes were removed afterwards.
+
+## Master look-ahead limiter
+
+`renderInterleaved` now runs a stereo-linked look-ahead peak limiter before the ±1 safety clamp. Ceiling is 0.9999. Look-ahead is 1.5 ms (72 samples at 48 kHz). Gain reduction uses the maximum absolute sample of both channels in that window. Attack is a constant ramp that reaches the needed gain by the time the peak leaves the delay line. Release is linear and returns to gain 1.0 in 100 ms. Below the ceiling the gain stays exactly 1.0 and the delayed samples pass through unchanged. USB 4-channel split uses the same limiter on each stereo pair, because those outputs had the same hard clamp. There is no separate headphone cue bus; jack and Bluetooth are output routes of this master path. Deck meters stay pre-limiter. Playhead sync is unchanged; the added delay is 1.5 ms, inside the 35 ms settle window.
+
+Host test at 48 kHz: a 0.9 sine and random signal below the ceiling came out bit-exact after the 72-sample delay, gain 1.0. A 1.8× ceiling sine peaked at 0.99989998. A 0.2→1.8 step peaked at 0.99989998. Full-scale square and noise bursts stayed finite and peaked at 0.99989998. After a 50 ms burst at 1.8, gain returned to 1.0 in 44.438 ms. On a sine above the ceiling, the largest output step divided by the input step was 0.982722. A left-only peak applied gain 0.55550003 to both channels.
+
+Tablet HGR3N0MT, same five tracks, 12 s from 15 s, keylock on, filter off, fader 1, master 1. EQ +6 means all three bands at +6 dB, trim 1. The mix is Mr. Navigator + You drive me crazy, EQ centered, trim 1, xfader center. Default is EQ centered, auto-gain trim, one deck. Gain reduction is `−20 log10(min gain)`. Temporary probes were removed afterwards.
+
+| Case | Master peak | Max gain reduction |
+| --- | ---: | ---: |
+| Mr. Navigator, EQ +6 | 0.999900 | 7.472 dB |
+| You drive me crazy, EQ +6 | 0.999900 | 8.122 dB |
+| Keep Up, EQ +6 | 0.999900 | 10.203 dB |
+| Funky Town, EQ +6 | 0.999900 | 11.063 dB |
+| In And Out, EQ +6 | 0.999900 | 9.205 dB |
+| Two-deck mix, EQ centered | 0.999900 | 4.028 dB |
+| Mr. Navigator, default | 0.503186 | 0.000 dB |
+| You drive me crazy, default | 0.937727 | 0.000 dB |
+| Keep Up, default | 0.506208 | 0.000 dB |
+| Funky Town, default | 0.530818 | 0.000 dB |
+| In And Out, default | 0.648883 | 0.000 dB |
+
+Audio callback time on Keep Up, EQ centered, trim 1, 4 s after a 500 ms settle: 673.576 µs average / 2030.469 µs max before the limiter (1063 callbacks), 921.828 µs average / 2693.698 µs max after (1062 callbacks). The average rose by 248.252 µs.
+
+## Limiter callback budget
+
+Tablet HGR3N0MT, debug package. The release APK is unsigned (`INSTALL_PARSE_FAILED_NO_CERTIFICATES`) and was not installed. Native code is already `-O2` in both debug and release. Oboe opened 48000 Hz, buffer 384 frames (8000 µs), burst 192 frames. Callbacks arrived in 64 to 192 frames; the usual callback was 192 frames, 4000 µs. USB 4-channel mode stops Oboe. This Android app has no USB AudioTrack sink wired, so USB buffer size and period were not available.
+
+The old limiter scanned the 72-sample look-ahead window on every sample. The new limiter keeps the same gain law and uses a fixed monotonic deque for that window minimum, plus a quiet-block copy when the delay line and the incoming block are both under the ceiling and gain is 1. Host output stayed bit-identical to the old implementation.
+
+Same method as the earlier callback measurement: Keep Up, 4 s after a 500 ms settle. Worst case is Keep Up on both decks, all EQ bands at +6 dB, trim 1, xfader center. Percent is of the 4000 µs callback period. Temporary probes were removed afterwards.
+
+| Case | Before avg / max / p99 µs | Before % of 4000 µs | After avg / max / p99 µs | After % of 4000 µs |
+| --- | ---: | ---: | ---: | ---: |
+| One deck | 950.513 / 3052.396 / 1787.865 | 23.8 / 76.3 / 44.7 | 888.566 / 2159.011 / 1710.989 | 22.2 / 54.0 / 42.8 |
+| Two decks, EQ +6 | 1842.554 / 4602.448 / 3795.886 | 46.1 / 115.1 / 94.9 | 1831.452 / 3574.948 / 3269.791 | 45.8 / 89.4 / 81.7 |
+| Limiter bypassed, one deck | 719.026 / 2003.698 / 1687.032 | 18.0 / 50.1 / 42.2 | 918.523 / 2086.302 / 1824.479 | 23.0 / 52.2 / 45.6 |
+| Limiter bypassed, two decks EQ +6 | 1781.033 / 3957.188 / 3665.469 | 44.5 / 98.9 / 91.6 | 1789.493 / 3864.791 / 3631.875 | 44.7 / 96.6 / 90.8 |
+
+Oboe xrun count over 3 minutes of the two-deck EQ +6 case: 0 before, 0 after. The worst-case maximum before the change, 4602 µs, was above the 4000 µs callback period and below the 8000 µs buffer. After the change the worst-case maximum was 3575 µs.

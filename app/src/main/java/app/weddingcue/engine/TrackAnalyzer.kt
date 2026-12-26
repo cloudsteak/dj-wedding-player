@@ -11,8 +11,10 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import app.weddingcue.data.AppDatabase
+import app.weddingcue.data.TrackFileStatus
 import app.weddingcue.data.WaveformStore
 import app.weddingcue.engine.MixMath
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteOrder
@@ -58,6 +60,8 @@ class TrackAnalyzer(
     private val handler = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private var draining = false
+    private val nativeEngine = DjEngine()
+    private val access = EngineTrackAccess(context.applicationContext)
 
     fun enqueue(trackId: String) {
         enqueueAll(listOf(trackId))
@@ -85,7 +89,12 @@ class TrackAnalyzer(
         while (true) {
             val id = if (queue.isEmpty()) null else queue.removeFirst()
             if (id == null) break
-            val previousBeat = runCatching { analyze(id) }.getOrNull()
+            val previousBeat = try {
+                analyze(id)
+            } catch (_: Exception) {
+                markDamaged(id, "exception")
+                null
+            }
             pending.remove(id)
             publishRemaining()
             main.post { onDone?.invoke(id, previousBeat) }
@@ -102,14 +111,25 @@ class TrackAnalyzer(
     private fun analyze(trackId: String): Long? {
         val track = kotlinx.coroutines.runBlocking { db.tracks().get(trackId) } ?: return null
         val previousBeat = track.firstBeatMs
-        val uriValue = track.playUri ?: return previousBeat
-        val decoded = decode(Uri.parse(uriValue))
+        val uriValue = track.playUri ?: run {
+            markDamaged(trackId, "missing_uri", track)
+            return previousBeat
+        }
+        val uri = Uri.parse(uriValue)
+        val stamp = stamp(uri, track.sizeBytes, track.modifiedMs)
+        if (TrackFileStatus.normalize(track.fileStatus) == TrackFileStatus.DAMAGED &&
+            !TrackFileStatus.fileChanged(stamp.size, stamp.modifiedMs, track.checkedSizeBytes, track.checkedModifiedMs)
+        ) {
+            return previousBeat
+        }
+        val nativeReason = nativePlayableReason(uri)
+        if (nativeReason != null) {
+            markDamaged(trackId, nativeReason, track, stamp)
+            return previousBeat
+        }
+        val decoded = decode(uri)
         if (decoded == null) {
-            if (!track.gridLocked) {
-                kotlinx.coroutines.runBlocking {
-                    db.tracks().updateAnalysis(trackId, null, null, null, null, "failed", false, 0L, "", 0, false, true, track.gridLocked)
-                }
-            }
+            markDamaged(trackId, "decode_failed", track, stamp)
             return previousBeat
         }
         WaveformStore.save(context, trackId, WaveformAnalysis.encode(decoded.waveform))
@@ -141,12 +161,13 @@ class TrackAnalyzer(
         }
         val kept = mergeAnalysis(track.gridLocked, stored, measured)
         kotlinx.coroutines.runBlocking {
+            val latestPeak = db.tracks().get(trackId)?.peak
             db.tracks().updateAnalysis(
                 id = trackId,
                 bpm = kept?.bpm,
                 firstBeatMs = kept?.firstBeatMs,
                 rms = decoded.rms,
-                peak = decoded.peak,
+                peak = latestPeak ?: decoded.peak,
                 state = "ready",
                 readable = true,
                 durationMs = decoded.durationMs,
@@ -155,9 +176,74 @@ class TrackAnalyzer(
                 downbeatConfident = kept?.downbeatConfident ?: false,
                 tempoStable = kept?.tempoStable ?: true,
                 gridLocked = track.gridLocked,
+                fileStatus = TrackFileStatus.OK,
+                fileStatusReason = null,
+                checkedSizeBytes = stamp.size,
+                checkedModifiedMs = stamp.modifiedMs,
             )
         }
         return previousBeat
+    }
+
+    /** Native load-decoder check used by analysis and instrumented tests. */
+    fun checkPlayable(uri: Uri): String? = nativePlayableReason(uri)
+
+    private fun nativePlayableReason(uri: Uri): String? {
+        var opened = try {
+            access.open(uri)
+        } catch (_: Exception) {
+            return "open_failed"
+        }
+        try {
+            var reason = nativeEngine.checkPlayable(opened.path)
+            if (reason.isNotEmpty() && opened.usedFdPath) {
+                opened.close()
+                opened = access.copyToCache(uri)
+                reason = nativeEngine.checkPlayable(opened.path)
+            }
+            return reason.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            return "native_failed"
+        } finally {
+            opened.close()
+        }
+    }
+
+    private fun markDamaged(
+        trackId: String,
+        reason: String,
+        track: app.weddingcue.data.TrackEntity? = null,
+        stamp: Stamp? = null,
+    ) {
+        val current = track ?: kotlinx.coroutines.runBlocking { db.tracks().get(trackId) } ?: return
+        val checked = stamp ?: Stamp(current.sizeBytes, current.modifiedMs)
+        kotlinx.coroutines.runBlocking {
+            db.tracks().updateFileStatus(
+                id = trackId,
+                fileStatus = TrackFileStatus.DAMAGED,
+                fileStatusReason = reason.take(80),
+                checkedSizeBytes = checked.size,
+                checkedModifiedMs = checked.modifiedMs,
+                analysisState = "failed",
+                readable = current.playUri != null,
+            )
+        }
+    }
+
+    private data class Stamp(val size: Long, val modifiedMs: Long)
+
+    private fun stamp(uri: Uri, fallbackSize: Long, fallbackModified: Long): Stamp {
+        if (uri.scheme == "file") {
+            val file = File(uri.path ?: return Stamp(fallbackSize, fallbackModified))
+            return Stamp(file.length(), file.lastModified())
+        }
+        val size = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: fallbackSize
+        }.getOrDefault(fallbackSize)
+        val modified = runCatching {
+            androidx.documentfile.provider.DocumentFile.fromSingleUri(context, uri)?.lastModified()
+        }.getOrNull()?.takeIf { it > 0L } ?: fallbackModified
+        return Stamp(if (size > 0L) size else fallbackSize, modified)
     }
 
     private fun decode(uri: Uri): Decoded? {
