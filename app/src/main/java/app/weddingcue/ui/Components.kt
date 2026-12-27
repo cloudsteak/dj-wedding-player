@@ -189,8 +189,9 @@ private fun DeckSummary(label: String, deck: DeckUi, modifier: Modifier) {
     } else {
         stringResource(R.string.stopped_short)
     }
+    val emergency = if (deck.sourceLost) " · ${stringResource(R.string.emergency_loop_short)}" else ""
     Text(
-        text = "$label · $title · $state",
+        text = "$label · $title · $state$emergency",
         modifier = modifier,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

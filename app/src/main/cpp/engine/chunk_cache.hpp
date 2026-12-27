@@ -8,6 +8,7 @@
 // chunk boundary is never a resampling boundary and there is nothing to splice.
 
 #include "streaming_decoder.hpp"
+#include "emergency_loop.hpp"
 #include "log.hpp"
 
 #include <algorithm>
@@ -89,10 +90,15 @@ struct ChunkCache {
       nativeSr_.store(0);
       nativeFrames_.store(0);
       stop_.store(false);
+      injectNative_.store(-1);
     }
     ramp_ = 0.0f;
     lastL_ = 0.0f;
     lastR_ = 0.0f;
+    sourceLost_.store(false);
+    sourceLostReason_.store(0);
+    retried_ = false;
+    loggedLost_ = false;
     missFrames_.store(0);
     missEvents_.store(0);
     primeFrames_.store(0);
@@ -127,6 +133,11 @@ struct ChunkCache {
     stop_.store(false);
     opened_.store(false);
     openFailed_.store(false);
+    sourceLost_.store(false);
+    sourceLostReason_.store(0);
+    injectNative_.store(-1);
+    retried_ = false;
+    loggedLost_ = false;
     {
       std::lock_guard<std::mutex> lock(cacheMu_);
       index_.clear();
@@ -209,6 +220,13 @@ struct ChunkCache {
   // the same, but is counted apart: one prime read is thousands of frames, and
   // folding that into the playback figure makes a healthy jump look like a
   // dropout.
+  bool sourceLost() const { return sourceLost_.load(std::memory_order_acquire); }
+  int sourceLostReason() const { return sourceLostReason_.load(std::memory_order_relaxed); }
+
+  void injectReadFailureAtEngine(int64_t engineFrame) {
+    injectNative_.store(toNative(engineFrame), std::memory_order_release);
+  }
+
   void readRun(double pos, double step, float* L, float* R, int n,
                bool priming = false) {
     const int64_t total = nativeFrames_.load();
@@ -496,8 +514,33 @@ struct ChunkCache {
         continue;
       }
       std::vector<float> filled;
-      if (!decodeChunk(dec, chunkIndex, filled)) {
+      if (sourceLost_.load(std::memory_order_acquire)) {
         continue;
+      }
+      if (!decodeChunk(dec, chunkIndex, filled)) {
+        if (sourceLost_.load(std::memory_order_acquire)) {
+          continue;
+        }
+        if (!retried_ && !sourceLost_.load(std::memory_order_relaxed)) {
+          retried_ = true;
+          std::string path;
+          {
+            std::lock_guard<std::mutex> lock(workMu_);
+            path = path_;
+          }
+          dec.close();
+          if (dec.open(path.c_str()) && decodeChunk(dec, chunkIndex, filled)) {
+            // Retry succeeded. Fall through and publish the chunk.
+          } else {
+            markSourceLost(dec.readError ? EmergencyLoop::kReasonDecode
+                                         : EmergencyLoop::kReasonRead);
+            continue;
+          }
+        } else {
+          markSourceLost(dec.readError ? EmergencyLoop::kReasonDecode
+                                       : EmergencyLoop::kReasonRead);
+          continue;
+        }
       }
       std::lock_guard<std::mutex> lock(cacheMu_);
       const int slot = allocateSlotUnlocked(chunkIndex);
@@ -571,13 +614,41 @@ struct ChunkCache {
     if (nativeStart >= (int64_t)dec.totalFrames) {
       return true;
     }
+    const int64_t injectAt = injectNative_.load(std::memory_order_acquire);
+    if (injectAt >= 0 && nativeStart + kChunkFrames > injectAt) {
+      markSourceLost(EmergencyLoop::kReasonInject);
+      return false;
+    }
+    dec.readError = false;
+    dec.reachedEof = false;
     if (!seekNativeTo(dec, nativeStart)) {
       return false;
     }
-    // A short read near EOF leaves zeros, which readRun() never reaches: it
-    // stops at nativeFrames_.
-    dec.readStereo(out.data(), (uint64_t)kChunkFrames);
+    const uint64_t want = (uint64_t)kChunkFrames;
+    const uint64_t got = dec.readStereo(out.data(), want);
+    const int64_t remain = (int64_t)dec.totalFrames - nativeStart;
+    const bool nearEnd = remain <= (int64_t)kChunkFrames ||
+                         (dec.sampleRate > 0 && remain <= (int64_t)dec.sampleRate);
+    if (dec.readError && !nearEnd) {
+      return false;
+    }
+    // A short read at the declared end is normal EOF. Zeros stay in the tail,
+    // which readRun() never reaches: it stops at nativeFrames_.
+    if (got < want && remain > (int64_t)kChunkFrames && !nearEnd) {
+      return false;
+    }
     return true;
+  }
+
+  void markSourceLost(int reason) {
+    const bool already = sourceLost_.exchange(true, std::memory_order_acq_rel);
+    if (!already) {
+      sourceLostReason_.store(reason, std::memory_order_relaxed);
+    }
+    if (!already && !loggedLost_) {
+      loggedLost_ = true;
+      CACHE_LOGI("source lost, emergency loop: reason=%d path=%s", reason, path_.c_str());
+    }
   }
 
   Slot slots_[kCacheChunks];
@@ -601,6 +672,11 @@ struct ChunkCache {
   std::atomic<uint32_t> missEvents_{0};
   std::atomic<uint64_t> primeFrames_{0};
   std::atomic<uint32_t> primeEvents_{0};
+  std::atomic<bool> sourceLost_{false};
+  std::atomic<int> sourceLostReason_{0};
+  std::atomic<int64_t> injectNative_{-1};
+  bool retried_ = false;
+  bool loggedLost_ = false;
   float ramp_ = 1.0f;
   float lastL_ = 0.0f;
   float lastR_ = 0.0f;

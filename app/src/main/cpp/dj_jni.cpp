@@ -312,6 +312,23 @@ JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeLoaded(JNIEnv*,
   return handle == 0 ? 0 : dj_loaded(asEngine(handle), deck);
 }
 
+JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeSourceLost(JNIEnv*, jobject, jlong handle,
+                                                                         jint deck) {
+  return handle == 0 ? 0 : dj_source_lost(asEngine(handle), deck);
+}
+
+JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeSourceLostReason(JNIEnv*, jobject,
+                                                                               jlong handle, jint deck) {
+  return handle == 0 ? 0 : dj_source_lost_reason(asEngine(handle), deck);
+}
+
+JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeDebugInjectReadFailure(
+    JNIEnv*, jobject, jlong handle, jint deck, jdouble seconds) {
+  if (handle != 0) {
+    dj_debug_inject_read_failure(asEngine(handle), deck, seconds);
+  }
+}
+
 JNIEXPORT jstring JNICALL Java_app_weddingcue_engine_DjEngine_nativeLastError(JNIEnv* env, jobject) {
   const char* err = dj_last_error();
   return env->NewStringUTF(err ? err : "");

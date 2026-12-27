@@ -239,6 +239,10 @@ internal class DeckPlayer(
         return (engine.position(index) * 1000.0).toLong().coerceAtLeast(0L)
     }
 
+    fun sourceLost(): Boolean = mediaReady && engine.sourceLost(index)
+
+    fun sourceLostReason(): Int = if (mediaReady) engine.sourceLostReason(index) else 0
+
     fun duration(): Long {
         val live = if (mediaReady) (engine.duration(index) * 1000.0).toLong() else 0L
         return if (mediaReady && live > 0L) live else storedDuration.coerceAtLeast(0L)

@@ -42,6 +42,7 @@
 #include <vorbis/vorbisfile.h>
 
 #include "chunk_cache.hpp"
+#include "emergency_loop.hpp"
 
 namespace {
 
@@ -136,6 +137,8 @@ struct Deck {
   double stretchInAccum = 0.0;
   double stretchRead = 0.0;
   std::vector<float> stretchInL, stretchInR, stretchOutL, stretchOutR;
+  EmergencyLoop emergency;
+  std::vector<float> histL, histR;
 
   // Wrap at loopEnd without a click: over the last kLoopFadeFrames of the
   // loop, crossfade into the run-up before loopStart. The fade lands exactly
@@ -150,6 +153,19 @@ struct Deck {
     const double a = loopStart * sr;
     const double b = loopEnd * sr;
     const double len = b - a;
+    if (emergency.active) {
+      // Source is gone. Read the captured history window at the same step the
+      // deck already uses, so tempo and keylock keep working.
+      int done = 0;
+      double p = pos;
+      while (done < n) {
+        emergency.read(p, L + done, R + done, 1);
+        p += st;
+        p = emergency.wrapPlayhead(p);
+        done += 1;
+      }
+      return p;
+    }
     if (!allowWrap || !loopEnabled || len <= 1.0e-6) {
       cache->readRun(pos, st, L, R, n, priming);
       return pos + (double)n * st;
@@ -252,6 +268,10 @@ struct Deck {
   // readLooped crossfades into loopXf, so it must hold as many frames as the
   // stretcher can ever ask for in one go.
   void growReadBuffers(int frames) {
+    if ((int)histL.size() < frames) {
+      histL.resize((size_t)frames, 0.0f);
+      histR.resize((size_t)frames, 0.0f);
+    }
     if ((int)stretchInL.size() >= frames) {
       return;
     }
@@ -259,6 +279,29 @@ struct Deck {
     stretchInR.resize((size_t)frames, 0.0f);
     loopXfL.resize((size_t)frames, 0.0f);
     loopXfR.resize((size_t)frames, 0.0f);
+  }
+
+  void maybeEnterEmergency() {
+    if (emergency.active || !cache || !cache->sourceLost()) {
+      return;
+    }
+    emergency.enter(playhead, bpm, cache->sourceLostReason());
+    flushStretcher();
+  }
+
+  void recordHistory(double from, double to) {
+    if (emergency.active || !cache || !loaded) {
+      return;
+    }
+    const int a = (int)std::floor(from);
+    const int b = (int)std::floor(to);
+    const int n = b - a;
+    if (n < 1) {
+      return;
+    }
+    growReadBuffers(n);
+    cache->readRun((double)a, 1.0, histL.data(), histR.data(), n, true);
+    emergency.pushBlock(histL.data(), histR.data(), n);
   }
 
   void flushStretcher() {
@@ -511,6 +554,7 @@ struct Engine {
         d.hintHot();
         d.rebuildEq((float)newSr);
         d.rebuildFilter((float)newSr);
+        d.emergency.prepare(newSr);
       } else {
         std::lock_guard<std::mutex> dl(d.mutex);
         if (!d.loaded) {
@@ -751,12 +795,14 @@ struct Engine {
       d.liveRms.store(coeff * prev + (1.0f - coeff) * block, std::memory_order_relaxed);
     };
 
+    d.maybeEnterEmergency();
+
     if (useKeylock) {
       d.ensureStretcher();
       if (!d.stretchPrimed) {
         d.primeStretcher(rate);
       }
-      if (d.playhead >= totalFrames - 1) {
+      if (!d.emergency.active && d.playhead >= totalFrames - 1) {
         d.playing = false;
         d.playhead = (double)std::max(0, totalFrames - 1);
         std::fill(left, left + frames, 0.0f);
@@ -783,8 +829,11 @@ struct Engine {
         left[i] = l;
         right[i] = r;
       }
+      const double before = d.playhead;
       d.playhead += (double)frames * (double)rate;
-      if (allowLoopWrap && d.loopEnabled) {
+      if (d.emergency.active) {
+        d.playhead = d.emergency.wrapPlayhead(d.playhead);
+      } else if (allowLoopWrap && d.loopEnabled) {
         const double sr = (double)std::max(1, d.sampleRate);
         const double a = d.loopStart * sr;
         const double b = d.loopEnd * sr;
@@ -797,7 +846,10 @@ struct Engine {
           d.playhead = a + rel;
         }
       }
-      if (d.playhead >= totalFrames - 1) {
+      if (!d.emergency.active) {
+        d.recordHistory(before, d.playhead);
+      }
+      if (!d.emergency.active && d.playhead >= totalFrames - 1) {
         d.playing = false;
         d.playhead = (double)std::max(0, totalFrames - 1);
       }
@@ -809,12 +861,18 @@ struct Engine {
     d.stretchPrimed = false;
 
     // Keylock off: classic resample (pitch follows tempo).
+    const double before = d.playhead;
     d.playhead = d.readLooped(d.playhead, (double)rate, left, right, frames, allowLoopWrap);
+    if (d.emergency.active) {
+      d.playhead = d.emergency.wrapPlayhead(d.playhead);
+    } else {
+      d.recordHistory(before, d.playhead);
+    }
     for (int i = 0; i < frames; ++i) {
       applyFx(left[i], right[i]);
     }
     publishMeter();
-    if (!d.loopEnabled && d.playhead >= totalFrames - 1) {
+    if (!d.emergency.active && !d.loopEnabled && d.playhead >= totalFrames - 1) {
       d.playing = false;
       d.playhead = (double)std::max(0, totalFrames - 1);
     }
@@ -1111,12 +1169,55 @@ int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm
   d.rebuildEq((float)sr);
   d.rebuildFilter((float)sr);
   d.liveRms.store(0.0f, std::memory_order_relaxed);
+  d.emergency.prepare(sr);
+  d.growReadBuffers(kMaxCallbackFrames * 2 + 256);
   d.hintHot();
   LOGI("loaded deck %d frames=%lld bpm=%.2f key=%d", deck, (long long)d.totalFrames, d.bpm, d.key);
   return d.loaded ? 1 : 0;
 }
 
 const char* dj_last_error(void) { return djGetLastError(); }
+
+int dj_source_lost(DjEngine engine, int deck) {
+  if (deck < 0 || deck > 1) {
+    return 0;
+  }
+  Deck& d = asEngine(engine)->decks[deck];
+  std::lock_guard<std::mutex> lock(d.mutex);
+  return (d.emergency.active || (d.cache && d.cache->sourceLost())) ? 1 : 0;
+}
+
+int dj_source_lost_reason(DjEngine engine, int deck) {
+  if (deck < 0 || deck > 1) {
+    return 0;
+  }
+  Deck& d = asEngine(engine)->decks[deck];
+  std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active) {
+    return d.emergency.reason;
+  }
+  return d.cache ? d.cache->sourceLostReason() : 0;
+}
+
+void dj_debug_inject_read_failure(DjEngine engine, int deck, double seconds) {
+#if defined(NDEBUG)
+  (void)engine;
+  (void)deck;
+  (void)seconds;
+#else
+  if (deck < 0 || deck > 1) {
+    return;
+  }
+  Deck& d = asEngine(engine)->decks[deck];
+  std::lock_guard<std::mutex> lock(d.mutex);
+  if (!d.cache || d.sampleRate < 1) {
+    return;
+  }
+  const int64_t engineFrame = (int64_t)std::llround(seconds * (double)d.sampleRate);
+  d.cache->injectReadFailureAtEngine(engineFrame);
+  d.cache->hintEngineFrames(engineFrame, ChunkCache::kChunkFrames, true);
+#endif
+}
 
 int dj_check_playable(const char* path, char* reason, int reason_len) {
   djClearLastError();
@@ -1172,6 +1273,7 @@ void dj_unload(DjEngine engine, int deck) {
     d.liveRms.store(0.0f, std::memory_order_relaxed);
     d.totalFrames = 0;
     d.path.clear();
+    d.emergency.clear();
   }
   d.cache->stop();
 }
@@ -1197,6 +1299,9 @@ void dj_seek(DjEngine engine, int deck, double seconds) {
   }
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active || (d.cache && d.cache->sourceLost())) {
+    return;
+  }
   const double maxFrame = d.totalFrames < 2 ? 0.0 : (double)d.totalFrames - 1.0;
   const double dest =
       std::max(0.0, std::min(seconds * (double)std::max(1, d.sampleRate), maxFrame));
@@ -1218,6 +1323,9 @@ void dj_jump_cue(DjEngine engine, int deck) {
   }
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active || (d.cache && d.cache->sourceLost())) {
+    return;
+  }
   d.commitJumpTo(d.cuePoint * (double)d.sampleRate);
 }
 
@@ -1393,6 +1501,9 @@ void dj_set_loop(DjEngine engine, int deck, int enabled, float bars) {
   }
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active || (d.cache && d.cache->sourceLost())) {
+    return;
+  }
   d.loopBars = std::max(0.25f, std::min(8.0f, bars));
   const bool wasOn = d.loopEnabled;
   d.loopEnabled = enabled != 0;
@@ -1440,6 +1551,9 @@ void dj_jump_hotcue(DjEngine engine, int deck, int index) {
   }
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active || (d.cache && d.cache->sourceLost())) {
+    return;
+  }
   if (d.hotcues[index] >= 0) {
     d.commitJumpTo(d.hotcues[index] * (double)d.sampleRate);
   }
@@ -1469,6 +1583,9 @@ void dj_beat_jump(DjEngine engine, int deck, int beats) {
   }
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active || (d.cache && d.cache->sourceLost())) {
+    return;
+  }
   const double delta = (60.0 / (double)std::max(1.0f, d.bpm)) * (double)beats;
   const double dest = std::max(0.0, d.playhead + delta * (double)d.sampleRate);
   d.commitJumpTo(dest, d.loopEnabled, delta);

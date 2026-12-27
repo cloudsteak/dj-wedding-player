@@ -106,6 +106,13 @@ class DjEngine : AutoCloseable {
 
     fun lastError(): String = nativeLastError()
 
+    fun sourceLost(deck: Int): Boolean = nativeHandle.read(false) { nativeSourceLost(it, deck) == 1 }
+
+    fun sourceLostReason(deck: Int): Int = nativeHandle.read(0) { nativeSourceLostReason(it, deck) }
+
+    fun debugInjectReadFailure(deck: Int, seconds: Double) =
+        nativeHandle.read { nativeDebugInjectReadFailure(it, deck, seconds) }
+
     fun getLevel(deck: Int, loudnessDb: FloatArray, peakDb: FloatArray) =
         nativeHandle.read { nativeGetLevel(it, deck, loudnessDb, peakDb) }
 
@@ -219,6 +226,9 @@ class DjEngine : AutoCloseable {
     private external fun nativePlaying(handle: Long, deck: Int): Int
     private external fun nativeLoaded(handle: Long, deck: Int): Int
     private external fun nativeLastError(): String
+    private external fun nativeSourceLost(handle: Long, deck: Int): Int
+    private external fun nativeSourceLostReason(handle: Long, deck: Int): Int
+    private external fun nativeDebugInjectReadFailure(handle: Long, deck: Int, seconds: Double)
     private external fun nativeGetLevel(handle: Long, deck: Int, loudnessDb: FloatArray, peakDb: FloatArray)
     private external fun nativeGetMeter(handle: Long, deck: Int): Float
     private external fun nativeStreamInfo(handle: Long): IntArray

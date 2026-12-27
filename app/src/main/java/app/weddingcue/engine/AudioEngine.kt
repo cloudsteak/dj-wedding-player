@@ -93,6 +93,8 @@ class AudioEngine(
     private var transition: MixTransition? = null
     private var ticking = false
     private var lastStreamLogMs = 0L
+    private var emergencyToldA = false
+    private var emergencyToldB = false
     private var handlingEnd = false
     private var serviceNeeded = false
     private var writingSystemVolume = false
@@ -131,6 +133,7 @@ class AudioEngine(
                 return
             }
             onTick()
+            noteEmergencyLoops()
             handler.postDelayed(this, 50L)
         }
     }
@@ -1438,6 +1441,22 @@ class AudioEngine(
         publish()
     }
 
+    private fun noteEmergencyLoops() {
+        noteEmergency(deckA)
+        noteEmergency(deckB)
+    }
+
+    private fun noteEmergency(deck: DeckPlayer) {
+        if (!deck.sourceLost()) {
+            if (deck.id == DeckId.A) emergencyToldA = false else emergencyToldB = false
+            return
+        }
+        val told = if (deck.id == DeckId.A) emergencyToldA else emergencyToldB
+        if (told) return
+        if (deck.id == DeckId.A) emergencyToldA = true else emergencyToldB = true
+        showBanner(app.getString(R.string.emergency_loop))
+    }
+
     private fun logStreamIfDue() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastStreamLogMs < 5_000L) return
@@ -2015,6 +2034,8 @@ class AudioEngine(
             syncLocked = deck.tempo.syncLocked,
             effectiveBpm = deck.tempo.effectiveBpm(deck.bpm),
             peakCapped = deck.peakCapped,
+            sourceLost = deck.sourceLost(),
+            sourceLostReason = deck.sourceLostReason(),
         )
     }
 

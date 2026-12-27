@@ -37,6 +37,9 @@ struct StreamingDecoder {
   unsigned sampleRate = 0;
   uint64_t totalFrames = 0;
   std::vector<drmp3_seek_point> seekPoints;
+  // Set when a read or seek fails before the declared end. EOF is not an error.
+  bool readError = false;
+  bool reachedEof = false;
 
   StreamingDecoder() = default;
   StreamingDecoder(const StreamingDecoder&) = delete;
@@ -70,6 +73,8 @@ struct StreamingDecoder {
     sampleRate = 0;
     totalFrames = 0;
     seekPoints.clear();
+    readError = false;
+    reachedEof = false;
     std::memset(&wav, 0, sizeof(wav));
     std::memset(&mp3, 0, sizeof(mp3));
   }
@@ -188,27 +193,30 @@ struct StreamingDecoder {
   bool hasSeekTable() const { return kind == Kind::Mp3 && !seekPoints.empty(); }
 
   bool seek(uint64_t frame) {
+    bool ok = false;
     if (kind == Kind::Wav) {
-      return drwav_seek_to_pcm_frame(&wav, frame) == DRWAV_TRUE;
-    }
-    if (kind == Kind::Mp3) {
-      return drmp3_seek_to_pcm_frame(&mp3, frame) == DRMP3_TRUE;
-    }
-    if (kind == Kind::Flac && flac) {
-      return drflac_seek_to_pcm_frame(flac, frame) == DRFLAC_TRUE;
-    }
-    if (kind == Kind::Opus && opus) {
-      return op_pcm_seek(opus, (ogg_int64_t)frame) == 0;
-    }
-    if (kind == Kind::Vorbis && vorbis) {
-      return ov_pcm_seek(vorbis.get(), (ogg_int64_t)frame) == 0;
+      ok = drwav_seek_to_pcm_frame(&wav, frame) == DRWAV_TRUE;
+    } else if (kind == Kind::Mp3) {
+      ok = drmp3_seek_to_pcm_frame(&mp3, frame) == DRMP3_TRUE;
+    } else if (kind == Kind::Flac && flac) {
+      ok = drflac_seek_to_pcm_frame(flac, frame) == DRFLAC_TRUE;
+    } else if (kind == Kind::Opus && opus) {
+      ok = op_pcm_seek(opus, (ogg_int64_t)frame) == 0;
+    } else if (kind == Kind::Vorbis && vorbis) {
+      ok = ov_pcm_seek(vorbis.get(), (ogg_int64_t)frame) == 0;
     }
 #ifdef __ANDROID__
-    if (kind == Kind::M4a && aac) {
-      return aac->seek(frame);
+    else if (kind == Kind::M4a && aac) {
+      ok = aac->seek(frame);
     }
 #endif
-    return false;
+    if (!ok && totalFrames > 0 && frame + 1 < totalFrames) {
+      readError = true;
+    }
+    if (ok) {
+      reachedEof = false;
+    }
+    return ok;
   }
 
   // Always writes interleaved stereo. Returns frames actually read.
@@ -227,6 +235,21 @@ struct StreamingDecoder {
       }
       got += n;
     }
+    if (got < frames) {
+      const uint64_t pos = tell();
+      // More than one second before the declared end is a failure. A short
+      // tail is treated as EOF so a slightly long header does not start the
+      // emergency loop at the end of a healthy track.
+      const bool beforeEnd =
+          totalFrames > 0 && sampleRate > 0 && pos + (uint64_t)sampleRate < totalFrames;
+      if (readError || beforeEnd) {
+        if (beforeEnd) {
+          readError = true;
+        }
+      } else {
+        reachedEof = true;
+      }
+    }
     return got;
   }
 
@@ -235,17 +258,29 @@ struct StreamingDecoder {
   uint64_t readStereoOnce(float* out, uint64_t frames) {
 #ifdef __ANDROID__
     if (kind == Kind::M4a && aac) {
-      return aac->readStereo(out, frames);
+      const uint64_t n = aac->readStereo(out, frames);
+      if (n == 0 && aac->decodeError) {
+        readError = true;
+      }
+      return n;
     }
 #endif
     if (kind == Kind::Opus && opus) {
       if (channels >= 2) {
         const int n = op_read_float_stereo(opus, out, (int)frames * 2);
-        return n < 0 ? 0 : (uint64_t)n;
+        if (n < 0) {
+          readError = true;
+          return 0;
+        }
+        return (uint64_t)n;
       }
       std::vector<float> tmp((size_t)frames);
       const int n = op_read_float(opus, tmp.data(), (int)frames, nullptr);
-      if (n <= 0) {
+      if (n < 0) {
+        readError = true;
+        return 0;
+      }
+      if (n == 0) {
         return 0;
       }
       for (int i = 0; i < n; ++i) {
@@ -256,7 +291,11 @@ struct StreamingDecoder {
     if (kind == Kind::Vorbis && vorbis) {
       float** pcm = nullptr;
       const long n = ov_read_float(vorbis.get(), &pcm, (int)frames, nullptr);
-      if (n <= 0 || !pcm) {
+      if (n < 0) {
+        readError = true;
+        return 0;
+      }
+      if (n == 0 || !pcm) {
         return 0;
       }
       for (long i = 0; i < n; ++i) {

@@ -790,6 +790,14 @@ private fun DeckPane(
     Column(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.fillMaxWidth().height(4.dp).background(accent))
         Text(title, color = accent, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (deck.sourceLost) {
+            Text(
+                stringResource(R.string.emergency_loop_short),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+            )
+        }
         Text(
             namedArtist(deck.artist) ?: " ",
             style = MaterialTheme.typography.bodySmall,

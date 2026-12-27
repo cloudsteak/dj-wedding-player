@@ -128,6 +128,8 @@
     <string name="no_space">There is not enough space on the tablet.</string>
     <string name="unreadable">The file cannot be read.</string>
     <string name="file_damaged">File damaged</string>
+    <string name="emergency_loop">File unreadable, emergency loop running</string>
+    <string name="emergency_loop_short">Emergency loop</string>
     <string name="load_failed">The track could not be loaded.</string>
     <string name="delete">Delete</string>
     <string name="remove">Remove</string>

@@ -128,6 +128,8 @@
     <string name="no_space">Nincs elég hely a tableten.</string>
     <string name="unreadable">A fájl nem olvasható.</string>
     <string name="file_damaged">A fájl sérült</string>
+    <string name="emergency_loop">A fájl nem olvasható, vészhurok fut</string>
+    <string name="emergency_loop_short">Vészhurok</string>
     <string name="load_failed">A számot nem sikerült betölteni.</string>
     <string name="delete">Törlés</string>
     <string name="remove">Eltávolítás</string>

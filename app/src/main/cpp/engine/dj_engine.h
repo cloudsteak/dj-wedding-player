@@ -90,6 +90,13 @@ DJ_FFI_EXPORT int dj_load_with_analysis(DjEngine engine, int deck, const char* p
 /** Null-terminated reason for the last failed dj_load / open, or "". */
 DJ_FFI_EXPORT const char* dj_last_error(void);
 
+/** 1 when the playing source is lost and the emergency loop is armed or running. */
+DJ_FFI_EXPORT int dj_source_lost(DjEngine engine, int deck);
+/** 0 none, 1 read, 2 decode, 3 injected test failure. */
+DJ_FFI_EXPORT int dj_source_lost_reason(DjEngine engine, int deck);
+/** Debug/test only. No-op in release builds. Position is seconds on the deck. */
+DJ_FFI_EXPORT void dj_debug_inject_read_failure(DjEngine engine, int deck, double seconds);
+
 #ifdef __cplusplus
 }
 #endif
