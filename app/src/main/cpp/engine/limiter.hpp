@@ -71,9 +71,12 @@ struct MasterLimiter {
       copyQuiet(left, right, frames, 1);
       return;
     }
+    float localMin = 1.0f;
+    uint64_t localReduced = 0;
     for (int i = 0; i < frames; ++i) {
-      processSample(left[i], right[i]);
+      processSample(left[i], right[i], &localMin, &localReduced);
     }
+    publishStats(localMin, localReduced);
   }
 
   void processInterleaved(float* interleaved, int frames, int channels) {
@@ -84,13 +87,18 @@ struct MasterLimiter {
       copyQuiet(interleaved, interleaved + 1, frames, channels);
       return;
     }
+    float localMin = 1.0f;
+    uint64_t localReduced = 0;
+    float* p = interleaved;
     for (int i = 0; i < frames; ++i) {
-      processSample(interleaved[i * channels], interleaved[i * channels + 1]);
+      processSample(p[0], p[1], &localMin, &localReduced);
+      p += channels;
     }
+    publishStats(localMin, localReduced);
   }
 
  private:
-  void processSample(float& l, float& r) {
+  void processSample(float& l, float& r, float* localMin = nullptr, uint64_t* localReduced = nullptr) {
     if (!std::isfinite(l)) {
       l = 0.0f;
     }
@@ -113,6 +121,8 @@ struct MasterLimiter {
       pushReq(req);
       l = 0.0f;
       r = 0.0f;
+      (void)localMin;
+      (void)localReduced;
       return;
     }
 
@@ -129,10 +139,11 @@ struct MasterLimiter {
     pushReq(req);
 
     const float windowMin = dqVal_[dqHead_];
-    applyGain(l, r, outL, outR, outReq, windowMin);
+    applyGain(l, r, outL, outR, outReq, windowMin, localMin, localReduced);
   }
 
-  void applyGain(float& l, float& r, float outL, float outR, float outReq, float windowMin) {
+  void applyGain(float& l, float& r, float outL, float outR, float outReq, float windowMin,
+                 float* localMin, uint64_t* localReduced) {
     const float need = std::min(windowMin, outReq);
     if (need < 1.0f) {
       if (need < attackTarget_) {
@@ -165,10 +176,17 @@ struct MasterLimiter {
     }
 
     if (gain_ < 1.0f) {
-      reducedFrames_.fetch_add(1, std::memory_order_relaxed);
-      float prev = minGain_.load(std::memory_order_relaxed);
-      while (gain_ < prev &&
-             !minGain_.compare_exchange_weak(prev, gain_, std::memory_order_relaxed)) {
+      if (localReduced) {
+        *localReduced += 1;
+        if (gain_ < *localMin) {
+          *localMin = gain_;
+        }
+      } else {
+        reducedFrames_.fetch_add(1, std::memory_order_relaxed);
+        float prev = minGain_.load(std::memory_order_relaxed);
+        while (gain_ < prev &&
+               !minGain_.compare_exchange_weak(prev, gain_, std::memory_order_relaxed)) {
+        }
       }
       l = outL * gain_;
       r = outR * gain_;
@@ -248,6 +266,17 @@ struct MasterLimiter {
       pushReq(1.0f);
       *l = outL;
       *r = outR;
+    }
+  }
+
+  void publishStats(float localMin, uint64_t localReduced) {
+    if (localReduced == 0) {
+      return;
+    }
+    reducedFrames_.fetch_add(localReduced, std::memory_order_relaxed);
+    float prev = minGain_.load(std::memory_order_relaxed);
+    while (localMin < prev &&
+           !minGain_.compare_exchange_weak(prev, localMin, std::memory_order_relaxed)) {
     }
   }
 

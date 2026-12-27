@@ -228,3 +228,23 @@ Same method as the earlier callback measurement: Keep Up, 4 s after a 500 ms set
 | Limiter bypassed, two decks EQ +6 | 1781.033 / 3957.188 / 3665.469 | 44.5 / 98.9 / 91.6 | 1789.493 / 3864.791 / 3631.875 | 44.7 / 96.6 / 90.8 |
 
 Oboe xrun count over 3 minutes of the two-deck EQ +6 case: 0 before, 0 after. The worst-case maximum before the change, 4602 µs, was above the 4000 µs callback period and below the 8000 µs buffer. After the change the worst-case maximum was 3575 µs.
+
+## Optimized native callback cost
+
+Tablet HGR3N0MT. Debug `dj_engine` was already `-O2`. Debug C libraries had no `-O`. Release is `RelWithDebInfo` with `-O2 -g -DNDEBUG`. The local measurement APK kept the debug package and debug keystore, and temporarily set native `CMAKE_BUILD_TYPE=RelWithDebInfo`. Real release signing was unchanged. Each case ran 30 s after a 2 s settle, three times. Percent is of the 4000 µs callback period. Temporary timers and switches were removed afterwards.
+
+First optimized-build pass, before the history/limiter change. Worst-case max was 6467.657 µs. Two-deck history cost was 140.628 µs average. One-deck limiter cost was 120.181 µs average. Those crossed the 60% / 100 µs thresholds.
+
+| Case | Avg min / median / max µs | Median avg % | Median p99 µs / % | Median max µs / % |
+| --- | ---: | ---: | ---: | ---: |
+| (a) one deck Keep Up | 942.842 / 1029.612 / 1064.512 | 25.7 | 2766.927 / 69.2 | 3854.479 / 96.4 |
+| (b) two decks, EQ +6 | 1905.864 / 1915.240 / 1939.475 | 47.9 | 3621.562 / 90.5 | 5615.625 / 140.4 |
+| (c) one deck emergency loop | 919.967 / 1005.661 / 1035.848 | 25.1 | 2822.552 / 70.6 | 3768.125 / 94.2 |
+| (a) history off | 962.974 / 967.791 / 1017.573 | 24.2 | 2680.885 / 67.0 | 3849.271 / 96.2 |
+| (b) history off | 1831.770 / 1855.986 / 1858.628 | 46.4 | 3938.438 / 98.5 | 4897.760 / 122.4 |
+| (c) history off | 927.414 / 974.280 / 1019.442 | 24.4 | 2641.406 / 66.0 | 3914.427 / 97.9 |
+| (a) limiter off | 929.948 / 991.078 / 1021.428 | 24.8 | 2660.312 / 66.5 | 3885.885 / 97.1 |
+| (b) limiter off | 1868.507 / 1905.306 / 1913.753 | 47.6 | 3773.281 / 94.3 | 5903.282 / 147.6 |
+| (c) limiter off | 1010.339 / 1011.237 / 1028.326 | 25.3 | 2808.385 / 70.2 | 3747.447 / 93.7 |
+
+After the change, two-deck history cost was 59.254 µs and one-deck limiter cost was 38.534 µs. Worst-case max stayed 6332.031 µs, and the same spikes remained with history or limiter off. Oboe xrun count over 5 minutes of case (b): 34 before the change, 49 after. Host limiter output stayed bit-identical to the old implementation. `pushBlock` matched per-sample history writes.

@@ -174,6 +174,30 @@ int main() {
     std::printf("  no-history fadeFrames=%d tail=%.8f\n", fade, tail);
   }
 
+  {
+    EmergencyLoop a;
+    EmergencyLoop b;
+    a.prepare(sr);
+    b.prepare(sr);
+    ClickTrack src = makeClicks(124.0f, sr, 1.0);
+    const int n = (int)src.L.size();
+    for (int i = 0; i < n; ++i) {
+      a.push(src.L[(size_t)i], src.R[(size_t)i]);
+    }
+    b.pushBlock(src.L.data(), src.R.data(), n);
+    bool exact = a.written == b.written && a.writePos == b.writePos && a.lastL == b.lastL &&
+                 a.lastR == b.lastR && a.pcm.size() == b.pcm.size();
+    if (exact) {
+      for (size_t i = 0; i < a.pcm.size(); ++i) {
+        if (a.pcm[i] != b.pcm[i]) {
+          exact = false;
+          break;
+        }
+      }
+    }
+    expect(exact, "pushBlock matches per-sample push");
+  }
+
   if (gFails) {
     std::printf("FAILED %d\n", gFails);
   } else {

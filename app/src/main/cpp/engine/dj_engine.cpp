@@ -905,10 +905,11 @@ struct Engine {
       usbLimB.processBlock(mixBL.data(), mixBR.data(), n);
       for (int i = 0; i < n; ++i) {
         const int base = i * channels;
-        out[base + 0] = std::max(-1.0f, std::min(1.0f, mixAL[i]));
-        out[base + 1] = std::max(-1.0f, std::min(1.0f, mixAR[i]));
-        out[base + 2] = std::max(-1.0f, std::min(1.0f, mixBL[i]));
-        out[base + 3] = std::max(-1.0f, std::min(1.0f, mixBR[i]));
+        // Limiter output is already inside ±0.9999, so the ±1 clamp is a no-op.
+        out[base + 0] = mixAL[i];
+        out[base + 1] = mixAR[i];
+        out[base + 2] = mixBL[i];
+        out[base + 3] = mixBR[i];
         for (int c = 4; c < channels; ++c) {
           out[base + c] = 0.0f;
         }
@@ -922,10 +923,6 @@ struct Engine {
         }
       }
       masterLim.processInterleaved(out, n, channels);
-      for (int i = 0; i < n; ++i) {
-        out[i * channels + 0] = std::max(-1.0f, std::min(1.0f, out[i * channels + 0]));
-        out[i * channels + 1] = std::max(-1.0f, std::min(1.0f, out[i * channels + 1]));
-      }
     }
     if (frames > n) {
       std::fill(out + n * channels, out + frames * channels, 0.0f);

@@ -93,12 +93,41 @@ struct EmergencyLoop {
   }
 
   void pushBlock(const float* L, const float* R, int n) {
-    if (!L || !R || n < 1) {
+    if (!L || !R || n < 1 || capacity < 1 || pcm.empty()) {
       return;
     }
+    bool finite = true;
     for (int i = 0; i < n; ++i) {
-      push(L[i], R[i]);
+      if (!std::isfinite(L[i]) || !std::isfinite(R[i])) {
+        finite = false;
+        break;
+      }
     }
+    if (!finite) {
+      for (int i = 0; i < n; ++i) {
+        push(L[i], R[i]);
+      }
+      return;
+    }
+    int src = 0;
+    int left = n;
+    while (left > 0) {
+      const int room = capacity - writePos;
+      const int m = left < room ? left : room;
+      for (int i = 0; i < m; ++i) {
+        pcm[(size_t)(writePos + i) * 2] = L[src + i];
+        pcm[(size_t)(writePos + i) * 2 + 1] = R[src + i];
+      }
+      writePos += m;
+      if (writePos >= capacity) {
+        writePos = 0;
+      }
+      written += m;
+      src += m;
+      left -= m;
+    }
+    lastL = L[n - 1];
+    lastR = R[n - 1];
   }
 
   // Frame `ago` samples before the newest stored frame. ago=0 is the newest.

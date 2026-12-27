@@ -235,6 +235,69 @@ struct ChunkCache {
     int missed = 0;
     {
       std::lock_guard<std::mutex> lock(cacheMu_);
+      // Steady no-miss path: same interpolation as the loop below, without the
+      // per-sample miss/ramp branches. Any miss or out-of-range sample falls back.
+      bool fast = ramp_ == 1.0f && n > 0;
+      if (fast) {
+        int heldChunk = -1;
+        const float* held = nullptr;
+        for (int k = 0; k < n; ++k) {
+          const double p = (pos + (double)k * step) * ratio;
+          if (total < 2 || p < 0.0 || p >= (double)total - 1.0) {
+            fast = false;
+            break;
+          }
+          const int64_t i0 = (int64_t)p;
+          const int chunk = (int)(i0 / kChunkFrames);
+          if (chunk != heldChunk) {
+            heldChunk = chunk;
+            held = chunkDataUnlocked(chunk);
+          }
+          if (held == nullptr) {
+            fast = false;
+            break;
+          }
+          const int off = (int)(i0 - (int64_t)chunk * kChunkFrames);
+          if (off + 1 >= kChunkFrames && chunkDataUnlocked(chunk + 1) == nullptr &&
+              i0 + 1 < total) {
+            fast = false;
+            break;
+          }
+        }
+        if (fast) {
+          heldChunk = -1;
+          held = nullptr;
+          for (int k = 0; k < n; ++k) {
+            const double p = (pos + (double)k * step) * ratio;
+            const int64_t i0 = (int64_t)p;
+            const int chunk = (int)(i0 / kChunkFrames);
+            if (chunk != heldChunk) {
+              heldChunk = chunk;
+              held = chunkDataUnlocked(chunk);
+            }
+            const int off = (int)(i0 - (int64_t)chunk * kChunkFrames);
+            const float l0 = held[off * 2];
+            const float r0 = held[off * 2 + 1];
+            float l1 = l0;
+            float r1 = r0;
+            if (off + 1 < kChunkFrames) {
+              l1 = held[(off + 1) * 2];
+              r1 = held[(off + 1) * 2 + 1];
+            } else if (const float* next = chunkDataUnlocked(chunk + 1)) {
+              l1 = next[0];
+              r1 = next[1];
+            }
+            const float frac = (float)(p - (double)i0);
+            const float l = l0 * (1.0f - frac) + l1 * frac;
+            const float r = r0 * (1.0f - frac) + r1 * frac;
+            lastL_ = l;
+            lastR_ = r;
+            L[k] = l;
+            R[k] = r;
+          }
+        }
+      }
+      if (!fast) {
       int heldChunk = -1;
       const float* held = nullptr;
       for (int k = 0; k < n; ++k) {
@@ -285,6 +348,7 @@ struct ChunkCache {
         }
         L[k] = l * ramp_;
         R[k] = r * ramp_;
+      }
       }
     }
     hotNative_.store((int64_t)(pos * ratio));
