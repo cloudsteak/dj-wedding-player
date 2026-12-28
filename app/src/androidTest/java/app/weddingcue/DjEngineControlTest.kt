@@ -1,35 +1,22 @@
 package app.weddingcue
 
-import android.Manifest
-import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.rule.GrantPermissionRule
 import app.weddingcue.engine.DjEngine
-import app.weddingcue.engine.EngineTrackAccess
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DjEngineControlTest {
-    @get:Rule
-    val permissions: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.READ_MEDIA_AUDIO)
-
     @Test
     fun playSyncKeylockAndLoop() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val uris = queryTwoTracks(context)
-        assertTrue(uris.size >= 2)
-        val access = EngineTrackAccess(context)
+        val aFile = AndroidTestAssets.copyToCache("loopclick.wav", "control-loopclick.wav")
+        val bFile = AndroidTestAssets.copyToCache("good.mp3", "control-good.mp3")
         val engine = DjEngine()
-        val a = access.open(uris[0])
-        val b = access.open(uris[1])
         try {
             assertTrue(engine.start())
-            assertTrue(engine.load(0, a.path))
-            assertTrue(engine.load(1, b.path))
+            assertTrue(engine.load(0, aFile.absolutePath))
+            assertTrue(engine.load(1, bFile.absolutePath))
             engine.setKeylock(0, true)
             engine.setKeylock(1, true)
             engine.play(0, true)
@@ -62,27 +49,9 @@ class DjEngineControlTest {
             engine.play(1, false)
             engine.unload(0)
             engine.unload(1)
-            a.close()
-            b.close()
             engine.close()
+            aFile.delete()
+            bFile.delete()
         }
-    }
-
-    private fun queryTwoTracks(context: android.content.Context): List<android.net.Uri> {
-        val out = ArrayList<android.net.Uri>()
-        context.contentResolver.query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.Audio.Media._ID),
-            null,
-            null,
-            "${MediaStore.Audio.Media._ID} DESC",
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            while (cursor.moveToNext() && out.size < 2) {
-                val id = cursor.getLong(idCol)
-                out += android.content.ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-            }
-        }
-        return out
     }
 }
