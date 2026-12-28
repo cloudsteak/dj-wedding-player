@@ -118,6 +118,10 @@ class DjEngine : AutoCloseable {
 
     fun getMeter(deck: Int): Float = nativeHandle.read(0f) { nativeGetMeter(it, deck) }
 
+    fun gapReset() = nativeHandle.read { nativeGapReset(it) }
+
+    fun gapGet(): IntArray = nativeHandle.read(IntArray(3)) { nativeGapGet(it) }
+
     fun streamInfo(): StreamInfo {
         val raw = nativeHandle.read(IntArray(7) { if (it == 6) -1 else 0 }) { nativeStreamInfo(it) }
         return StreamInfo(
@@ -232,4 +236,6 @@ class DjEngine : AutoCloseable {
     private external fun nativeGetLevel(handle: Long, deck: Int, loudnessDb: FloatArray, peakDb: FloatArray)
     private external fun nativeGetMeter(handle: Long, deck: Int): Float
     private external fun nativeStreamInfo(handle: Long): IntArray
+    private external fun nativeGapReset(handle: Long)
+    private external fun nativeGapGet(handle: Long): IntArray
 }

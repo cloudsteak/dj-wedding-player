@@ -271,3 +271,27 @@ Uncapped 8-burst timer runs saw callback max 28824.323 µs and 27747.813 µs, an
 Time-stretch worker note, not implemented: a non-real-time thread could render Signalsmith output into a per-deck ring and let the callback copy ready frames. A ring of one stretch block is 4800 frames, 100 ms at 48 kHz. Tempo, pitch, seek, and sync would reach the speakers one ring later, and a jump would have to flush or crossfade the ring. That extra delay is larger than the 24 ms buffer increase.
 
 Temporary probes and the debug RelWithDebInfo override were removed afterwards. The measurement worktree was unregistered from git; the leftover directory stayed locked by another process.
+
+## Keylock bypass and buffer retune
+
+Tablet HGR3N0MT. Callback times used a temporary RelWithDebInfo debug native build, Keep Up, EQ +6, keylock on, 30 s after a 2 s settle. Percent is of the 4000 µs callback period. After the change, tempo 1.0 skips Signalsmith and uses the existing resample path. Pitch shift stays 0.
+
+| Case | Before avg / p99 / max µs | Before % of 4000 | After avg / p99 / max µs | After % of 4000 |
+| --- | --- | --- | --- | --- |
+| One deck | 830 / 2216 / 3614 | 20.8 / 55.4 / 90.4 | 327 / 817 / 1354 | 8.2 / 20.4 / 33.9 |
+| Two decks, tempo 1.0 | 1827 / 3777 / 6186 | 45.7 / 94.4 / 154.7 | 617 / 1409 / 3381 | 15.4 / 35.2 / 84.5 |
+| Two decks, one at +3% | 1962 / 3580 / 6095 | 49.1 / 89.5 / 152.4 | 1501 / 3721 / 5231 | 37.5 / 93.0 / 130.8 |
+
+Before the bypass, both decks still ran the stretcher at tempo 1.0. Same-callback stretch >800 µs on both decks was 1010 / 30 s at tempo 1.0 and 1339 / 30 s with one deck at +3%. After the bypass, the +3% mix stretches only the moving deck, so that coincidence count is 0. A both-decks +3% check without a phase change had 1473 coincidences / 30 s, p99 3451 µs, max 5269 µs. Signalsmith has no public split-phase API. Forcing `samplesSinceLast` to half the 1920-sample interval changed 47040 of 48000 output samples (max diff 0.388) and only moved the coincidence count from 1473 to 1410, so the decks were left in the library’s default phase.
+
+Host check: neutral bypass is bit-exact against the rate-1 resample path. A click-track switch 1.0 → 1.03 → 1.0 had alignment error 0.354 ms and click ratio 0.005565. Enter window is 1e-4, leave window is 5e-4, plus a 20 ms hold and a 20 ms equal-power crossfade. `dj_position` still returns `playhead / sampleRate`. Stretch output stays aligned by `outputSeek`. No extra latency compensation was added.
+
+Five minutes of the realistic mix at 8 bursts, uninstrumented except the lock-free gap stat: max start-to-start gap 20776 µs, 2 gaps above 12 ms, 0 gaps above 24 ms, 0 xruns.
+
+| Buffer | Frames | Mix +3% xruns | Both tempo 1.0 xruns |
+| --- | ---: | --- | --- |
+| 4 bursts | 768 | 2, 1 | 0, 0 |
+| 6 bursts | 1152 | 0, 1 | 0, 0 |
+| 8 bursts | 1536 | 0, 0 | 0, 0 |
+
+Production stays at min(capacity, 8 bursts). On this tablet that is 1536 frames, +24 ms versus the old 384-frame buffer. A watcher thread raises the buffer by one burst after an xrun and never lowers it, up to capacity. Capacity is already 8 bursts here, so that raise cannot go higher on this stream. Temporary callback timers, the RelWithDebInfo override, and the probe tests were removed afterwards. The lock-free gap counters stay.

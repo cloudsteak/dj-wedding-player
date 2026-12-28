@@ -161,15 +161,17 @@ struct ChunkCache {
 
   // Prefetch a span given in engine frames. Callers think in the output rate;
   // the chunks underneath are native, so convert before queueing.
-  void hintEngineFrames(int64_t start, int64_t count, bool urgent = false) {
+  void hintEngineFrames(int64_t start, int64_t count, bool urgent = false,
+                        bool realtime = false) {
     const Span span{start, count};
-    hintEngineSpans(&span, 1, urgent);
+    hintEngineSpans(&span, 1, urgent, realtime);
   }
 
   // Prefetch several spans at once. The audio thread re-hints every anchor on
   // every buffer, so it takes the locks once for the batch rather than once
   // per anchor.
-  void hintEngineSpans(const Span* spans, int n, bool urgent = false) {
+  void hintEngineSpans(const Span* spans, int n, bool urgent = false,
+                       bool realtime = false) {
     const int64_t total = nativeFrames_.load();
     if (!spans || n < 1 || total <= 0) {
       return;
@@ -177,8 +179,16 @@ struct ChunkCache {
     const double ratio = nativeRatio();
     bool wake = false;
     {
-      std::lock_guard<std::mutex> work(workMu_);
-      std::lock_guard<std::mutex> cached(cacheMu_);
+      std::unique_lock<std::mutex> work(workMu_, std::defer_lock);
+      std::unique_lock<std::mutex> cached(cacheMu_, std::defer_lock);
+      if (realtime) {
+        if (!work.try_lock() || !cached.try_lock()) {
+          return;
+        }
+      } else {
+        work.lock();
+        cached.lock();
+      }
       for (int i = 0; i < n; ++i) {
         if (spans[i].count <= 0) {
           continue;

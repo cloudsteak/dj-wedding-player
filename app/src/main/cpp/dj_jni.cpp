@@ -355,6 +355,29 @@ JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeGetLevel(JNIEnv
   }
 }
 
+JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeGapReset(JNIEnv*, jobject, jlong handle) {
+  extern void dj_gap_reset(DjEngine);
+  if (handle != 0) {
+    dj_gap_reset(asEngine(handle));
+  }
+}
+
+JNIEXPORT jintArray JNICALL Java_app_weddingcue_engine_DjEngine_nativeGapGet(JNIEnv* env, jobject,
+                                                                          jlong handle) {
+  extern void dj_gap_get(DjEngine, uint32_t*, int*, int*);
+  uint32_t maxUs = 0;
+  int over12 = 0, over24 = 0;
+  if (handle != 0) {
+    dj_gap_get(asEngine(handle), &maxUs, &over12, &over24);
+  }
+  jint vals[3] = {(jint)maxUs, over12, over24};
+  jintArray out = env->NewIntArray(3);
+  if (out) {
+    env->SetIntArrayRegion(out, 0, 3, vals);
+  }
+  return out;
+}
+
 JNIEXPORT jintArray JNICALL Java_app_weddingcue_engine_DjEngine_nativeStreamInfo(JNIEnv* env, jobject,
                                                                               jlong handle) {
   int sampleRate = 0;
