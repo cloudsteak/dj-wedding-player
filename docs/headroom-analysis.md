@@ -248,3 +248,26 @@ First optimized-build pass, before the history/limiter change. Worst-case max wa
 | (c) limiter off | 1010.339 / 1011.237 / 1028.326 | 25.3 | 2808.385 / 70.2 | 3747.447 / 93.7 |
 
 After the change, two-deck history cost was 59.254 µs and one-deck limiter cost was 38.534 µs. Worst-case max stayed 6332.031 µs, and the same spikes remained with history or limiter off. Oboe xrun count over 5 minutes of case (b): 34 before the change, 49 after. Host limiter output stayed bit-identical to the old implementation. `pushBlock` matched per-sample history writes.
+
+## Two-deck Oboe xruns
+
+Tablet HGR3N0MT, RelWithDebInfo native flags (`-O2 -g -DNDEBUG`). Worst case is Keep Up on both decks, all EQ bands at +6 dB, keylock on, 5 minutes after a 2 s settle, seeking back to 15 s near EOF. `getXRunCount` is the cumulative AAudio count of the current stream. Each `DjEngine` open starts a new stream at 0. A stream restart closes the old stream and opens a new one, so the counter starts at 0 again. The earlier 3-minute limiter check was a fresh stream and stayed at 0. The later 5-minute logs were `before=26 after=60 delta=34` and `before=32 after=81 delta=49`, taken at the end of the long callback-case suite on the same stream. Fresh 5-minute runs of the limiter-task tree (`df05640`) were 33 and 38 xruns, with callback max 28614.375 µs and 34724.323 µs. Fresh 5-minute runs of the current tree before the buffer change were 5 and 4 xruns.
+
+The stream is AAudio, Shared, LowLatency, mmap false, 48000 Hz, burst 192, default buffer 384, capacity 1536, usage Media, content Music. Exclusive open fails. The buffer was not tuned at runtime before this change. The callback thread is `SCHED_FIFO | SCHED_RESET_ON_FORK` priority 2 and runs on CPUs 0 through 7. During a 30 s worst-case run Thermal Status was 0, thermal zone 0 was 37.0 C, cpu0 was 1.9008 GHz, and cpu4/6/7 were 2.4 GHz.
+
+Temporary per-section timers, later removed, on a 30 s worst-case window: callback avg 1050.351 µs, p99 3292.448 µs, max 5433.958 µs. Deck 0 avg/p99/max 505.399 / 1648.958 / 3150.312 µs. Deck 1 501.937 / 1846.459 / 3291.510 µs. EQ/filter 163.258 / 549.115 / 1126.509 µs. Trim/meters 12.869 / 34.688 / 421.406 µs. Mix 6.559 / 17.552 / 438.385 µs. Limiter 29.703 / 110.105 / 546.875 µs. History 43.420 / 128.698 / 495.885 µs. Stretch deck 0 368.855 / 1339.635 / 2509.010 µs. Stretch deck 1 372.025 / 1529.166 / 2807.708 µs. The 20 slowest callbacks were stretch spikes on one or both decks. Keylock stays on the Signalsmith stretcher even at tempo 100%. `presetCheaper` uses block 4800 samples and interval 1920 samples, with split computation. Keylock off uses the resample path: 30 s avg 605.385 µs, max 1969.792 µs, and two 5-minute runs with 0 xruns.
+
+| Buffer | Frames | Added latency | 5-minute xruns |
+| --- | ---: | ---: | --- |
+| 2 bursts | 384 | 0 ms | 5, 4 |
+| 3 bursts | 576 | 4 ms | 4, 6 |
+| 4 bursts | 768 | 8 ms | 2, 2 |
+| Adaptive 2 to 4 | 384 then 768 | up to 8 ms | 6, 4 |
+| 8 bursts | 1536 | 24 ms | 0, 0 with temporary timers |
+| Production 8-burst fix | 1536 | 24 ms | 1, 1 |
+
+Uncapped 8-burst timer runs saw callback max 28824.323 µs and 27747.813 µs, and start-to-start gaps 28891.459 µs and 27853.177 µs. Seven bursts would be 28.0 ms and would not cover that stall. After open, the engine now sets the buffer to min(capacity, 8 bursts) and never lowers it. On this tablet that is 1536 frames, 32 ms, +24 ms versus the old 384-frame buffer. Two uninstrumented 5-minute runs of that fix each had 1 xrun. Capacity is already 1536, so the buffer cannot go higher on this stream.
+
+Time-stretch worker note, not implemented: a non-real-time thread could render Signalsmith output into a per-deck ring and let the callback copy ready frames. A ring of one stretch block is 4800 frames, 100 ms at 48 kHz. Tempo, pitch, seek, and sync would reach the speakers one ring later, and a jump would have to flush or crossfade the ring. That extra delay is larger than the 24 ms buffer increase.
+
+Temporary probes and the debug RelWithDebInfo override were removed afterwards. The measurement worktree was unregistered from git; the leftover directory stayed locked by another process.

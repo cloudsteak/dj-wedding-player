@@ -636,6 +636,21 @@ struct Engine {
 
     applyLoadedDeckSampleRate(newSr);
 
+    // Two-deck keylock can stall a callback for about 29 ms. The default
+    // 2-burst buffer is 8 ms, so raise to 8 bursts (capacity on this class of
+    // tablet) and never lower it during the session.
+    const int burst = stream->getFramesPerBurst();
+    const int cap = stream->getBufferCapacityInFrames();
+    if (burst > 0 && cap > 0) {
+      int want = burst * 8;
+      if (want > cap) {
+        want = cap;
+      }
+      const auto setBuf = stream->setBufferSizeInFrames(want);
+      LOGI("stream buffer want=%d got=%d cap=%d burst=%d", want,
+           setBuf ? setBuf.value() : -1, cap, burst);
+    }
+
     const oboe::Result result = stream->requestStart();
     return result == oboe::Result::OK;
 #elif defined(__APPLE__)
