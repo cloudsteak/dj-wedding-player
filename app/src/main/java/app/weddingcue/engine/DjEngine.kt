@@ -30,6 +30,15 @@ class DjEngine : AutoCloseable {
     /** Empty string when the native load decoder can play the whole file. */
     fun checkPlayable(path: String): String = nativeCheckPlayable(path)
 
+    fun aiffOpen(path: String): Long = nativeAiffOpen(path)
+
+    /** [ok, sampleRate, channels, framesPresent, framesDeclared] */
+    fun aiffInfo(handle: Long): LongArray = nativeAiffInfo(handle)
+
+    fun aiffRead(handle: Long, out: FloatArray, frames: Int): Int = nativeAiffRead(handle, out, frames)
+
+    fun aiffClose(handle: Long) = nativeAiffClose(handle)
+
     fun unload(deck: Int) = nativeHandle.read { nativeUnload(it, deck) }
 
     fun play(deck: Int, playing: Boolean) =
@@ -189,6 +198,10 @@ class DjEngine : AutoCloseable {
         beatOffset: Float,
     ): Int
     private external fun nativeCheckPlayable(path: String): String
+    private external fun nativeAiffOpen(path: String): Long
+    private external fun nativeAiffInfo(handle: Long): LongArray
+    private external fun nativeAiffRead(handle: Long, out: FloatArray, frames: Int): Int
+    private external fun nativeAiffClose(handle: Long)
     private external fun nativeAnalyzeFile(
         path: String,
         bpm: FloatArray,

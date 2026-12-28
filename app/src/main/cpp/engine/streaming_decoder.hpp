@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "aiff_decoder.hpp"
 #include "ebur128.h"
 #include "last_error.hpp"
 
@@ -22,10 +23,11 @@
 #endif
 
 struct StreamingDecoder {
-  enum class Kind { None, Wav, Mp3, Flac, Opus, Vorbis, M4a };
+  enum class Kind { None, Wav, Aiff, Mp3, Flac, Opus, Vorbis, M4a };
 
   Kind kind = Kind::None;
   drwav wav{};
+  AiffDecoder aiff{};
   drmp3 mp3{};
   drflac* flac = nullptr;
   OggOpusFile* opus = nullptr;
@@ -36,6 +38,9 @@ struct StreamingDecoder {
   unsigned channels = 0;
   unsigned sampleRate = 0;
   uint64_t totalFrames = 0;
+  // COMM frame count when it can differ from the frames actually present.
+  // 0 means the playable check should use totalFrames.
+  uint64_t declaredFrames = 0;
   std::vector<drmp3_seek_point> seekPoints;
   // Set when a read or seek fails before the declared end. EOF is not an error.
   bool readError = false;
@@ -49,6 +54,8 @@ struct StreamingDecoder {
   void close() {
     if (kind == Kind::Wav) {
       drwav_uninit(&wav);
+    } else if (kind == Kind::Aiff) {
+      aiff.close();
     } else if (kind == Kind::Mp3) {
       drmp3_bind_seek_table(&mp3, 0, nullptr);
       drmp3_uninit(&mp3);
@@ -72,6 +79,7 @@ struct StreamingDecoder {
     channels = 0;
     sampleRate = 0;
     totalFrames = 0;
+    declaredFrames = 0;
     seekPoints.clear();
     readError = false;
     reachedEof = false;
@@ -139,6 +147,18 @@ struct StreamingDecoder {
       return false;
     }
 #endif
+    // FORM/AIFF or FORM/AIFC is decided by content, even when the extension is wrong.
+    if (isAiff(head, nHead) || extIs(path, ".aif") || extIs(path, ".aiff") || extIs(path, ".aifc")) {
+      if (tryAiff(path)) {
+        return true;
+      }
+      if (isAiff(head, nHead)) {
+        if (djGetLastError()[0] == '\0') {
+          djSetLastError("Couldn't open this AIFF file.");
+        }
+        return false;
+      }
+    }
     if (isFlac(head, nHead) || extIs(path, ".flac")) {
       if (tryFlac(path)) {
         return true;
@@ -166,6 +186,9 @@ struct StreamingDecoder {
   uint64_t tell() const {
     if (kind == Kind::Wav) {
       return wav.readCursorInPCMFrames;
+    }
+    if (kind == Kind::Aiff) {
+      return aiff.tell();
     }
     if (kind == Kind::Mp3) {
       return mp3.currentPCMFrame;
@@ -196,6 +219,11 @@ struct StreamingDecoder {
     bool ok = false;
     if (kind == Kind::Wav) {
       ok = drwav_seek_to_pcm_frame(&wav, frame) == DRWAV_TRUE;
+    } else if (kind == Kind::Aiff) {
+      ok = aiff.seek(frame);
+      if (!ok && aiff.readError) {
+        readError = true;
+      }
     } else if (kind == Kind::Mp3) {
       ok = drmp3_seek_to_pcm_frame(&mp3, frame) == DRMP3_TRUE;
     } else if (kind == Kind::Flac && flac) {
@@ -217,6 +245,15 @@ struct StreamingDecoder {
       reachedEof = false;
     }
     return ok;
+  }
+
+  // Interleaved samples at the file channel count. Used by AIFF analysis so
+  // every channel can be averaged the same way MediaCodec analysis does.
+  uint64_t readNative(float* out, uint64_t frames) {
+    if (kind != Kind::Aiff || !out || frames == 0) {
+      return 0;
+    }
+    return readInterleaved(out, frames);
   }
 
   // Always writes interleaved stereo. Returns frames actually read.
@@ -339,6 +376,10 @@ struct StreamingDecoder {
            b[9] == 'A' && b[10] == 'V' && b[11] == 'E';
   }
 
+  static bool isAiff(const unsigned char* b, size_t n) {
+    return AiffDecoder::looksLikeAiff(b, n);
+  }
+
   static bool isFlac(const unsigned char* b, size_t n) {
     return n >= 4 && b[0] == 'f' && b[1] == 'L' && b[2] == 'a' && b[3] == 'C';
   }
@@ -356,6 +397,8 @@ struct StreamingDecoder {
     switch (k) {
       case Kind::Wav:
         return tryWav(path);
+      case Kind::Aiff:
+        return tryAiff(path);
       case Kind::Flac:
         return tryFlac(path);
       case Kind::Opus:
@@ -381,6 +424,13 @@ struct StreamingDecoder {
   uint64_t readInterleaved(float* out, uint64_t frames) {
     if (kind == Kind::Wav) {
       return drwav_read_pcm_frames_f32(&wav, frames, out);
+    }
+    if (kind == Kind::Aiff) {
+      const uint64_t n = aiff.readInterleaved(out, frames);
+      if (aiff.readError) {
+        readError = true;
+      }
+      return n;
     }
     if (kind == Kind::Flac && flac) {
       return drflac_read_pcm_frames_f32(flac, frames, out);
@@ -408,6 +458,18 @@ struct StreamingDecoder {
     }
     kind = Kind::Wav;
     return acceptOpen(wav.channels, wav.sampleRate, wav.totalPCMFrameCount);
+  }
+
+  bool tryAiff(const char* path) {
+    if (!aiff.open(path)) {
+      if (aiff.error == AiffDecoder::Error::Unsupported) {
+        djSetLastError("unsupported");
+      }
+      return false;
+    }
+    kind = Kind::Aiff;
+    declaredFrames = aiff.declaredFrames;
+    return acceptOpen(aiff.channels, aiff.sampleRate, aiff.totalFrames);
   }
 
   bool tryFlac(const char* path) {
@@ -656,12 +718,15 @@ inline bool checkPlayable(const char* path, char* reason, int reasonLen) {
   StreamingDecoder dec;
   if (!dec.open(path)) {
     const char* err = djGetLastError();
-    return fail(err && err[0] ? "open_failed" : "open_failed");
+    if (err && std::strcmp(err, "unsupported") == 0) {
+      return fail("unsupported");
+    }
+    return fail("open_failed");
   }
   if (dec.sampleRate == 0 || dec.channels == 0) {
     return fail("bad_format");
   }
-  const uint64_t declared = dec.totalFrames;
+  const uint64_t declared = dec.declaredFrames > 0 ? dec.declaredFrames : dec.totalFrames;
   const unsigned sr = dec.sampleRate;
   dec.seek(0);
   constexpr uint64_t kBuf = 4096;

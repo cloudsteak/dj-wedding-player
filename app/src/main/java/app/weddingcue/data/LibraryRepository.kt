@@ -282,10 +282,9 @@ class LibraryRepository(
 
     fun freeBytes(): Long = StatFs(context.filesDir.absolutePath).availableBytes
 
-    fun cacheFile(fileId: String, name: String): File {
+    fun cacheFile(fileId: String, name: String, mime: String? = null): File {
         val id = DriveSecurity.fileId(fileId) ?: error("drive")
-        val ext = name.substringAfterLast('.', "mp3").lowercase().filter { it.isLetterOrDigit() }
-        val safe = if (ext == "wav" || ext == "mp3") ext else "mp3"
+        val safe = AudioFormats.cacheExtension(name, mime)
         return StorageGuard.childFile(cacheDir(), "$id.$safe") ?: error("drive")
     }
 
@@ -665,10 +664,11 @@ class LibraryRepository(
                 val duration = if (durationCol >= 0) it.getLong(durationCol) else 0L
                 val modifiedMs = if (modifiedCol >= 0) it.getLong(modifiedCol) * 1000L else 0L
                 val fallback = name.substringBeforeLast('.').ifBlank { name }
+                val tagged = if (AudioFormats.isAiff(name, mime)) aiffTags(uri) else null
                 val meta = Meta(
-                    title = title?.takeIf { value -> value.isNotBlank() } ?: fallback,
-                    artist = artist,
-                    durationMs = duration,
+                    title = tagged?.title ?: title?.takeIf { value -> value.isNotBlank() } ?: fallback,
+                    artist = tagged?.artist ?: artist,
+                    durationMs = if (duration > 0L) duration else tagged?.durationMs ?: 0L,
                     readable = true,
                 )
                 val track = contentTrack(uri, name, size, TABLET_LIBRARY, meta, modifiedMs)
@@ -762,21 +762,56 @@ class LibraryRepository(
 
     private fun readMeta(uri: Uri, fileName: String): Meta {
         val fallbackTitle = fileName.substringBeforeLast('.').ifBlank { fileName }
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        val tagged = if (AudioFormats.isAiff(fileName, mime) || looksLikeAiff(uri)) aiffTags(uri) else null
         val retriever = android.media.MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, uri)
-            val title = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
-                ?.takeIf { it.isNotBlank() }
+            val title = tagged?.title
+                ?: retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    ?.takeIf { it.isNotBlank() }
                 ?: fallbackTitle
-            val artist = cleanArtist(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST))
+            val artist = tagged?.artist
+                ?: cleanArtist(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST))
             val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull() ?: 0L
+                ?.toLongOrNull()?.takeIf { it > 0L }
+                ?: tagged?.durationMs
+                ?: 0L
             Meta(title, artist, duration, readable = true)
         } catch (_: Exception) {
-            Meta(fallbackTitle, "", 0L, readable = false)
+            if (tagged != null) {
+                Meta(tagged.title ?: fallbackTitle, tagged.artist.orEmpty(), tagged.durationMs, readable = true)
+            } else {
+                Meta(fallbackTitle, "", 0L, readable = false)
+            }
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    private fun aiffTags(uri: Uri): AiffTags.Tags? {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { AiffTags.read(it) }
+        }.getOrNull()
+    }
+
+    private fun looksLikeAiff(uri: Uri): Boolean {
+        val head = ByteArray(12)
+        val got = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                var n = 0
+                while (n < head.size) {
+                    val read = input.read(head, n, head.size - n)
+                    if (read < 0) break
+                    n += read
+                }
+                n
+            } ?: 0
+        }.getOrDefault(0)
+        if (got < 12) return false
+        if (String(head, 0, 4, Charsets.US_ASCII) != "FORM") return false
+        val form = String(head, 8, 4, Charsets.US_ASCII)
+        return form == "AIFF" || form == "AIFC"
     }
 
     private fun deletePlayFile(playUri: String?) {
@@ -796,16 +831,7 @@ class LibraryRepository(
         return if (artist.equals("<unknown>", ignoreCase = true)) "" else artist
     }
 
-    private fun isAudio(name: String?, mime: String?): Boolean {
-        val lowerName = name?.lowercase().orEmpty()
-        val lowerMime = mime?.lowercase().orEmpty()
-        if (lowerName.endsWith(".mp3") || lowerName.endsWith(".wav")) return true
-        return lowerMime == "audio/mpeg" ||
-            lowerMime == "audio/mp3" ||
-            lowerMime == "audio/wav" ||
-            lowerMime == "audio/x-wav" ||
-            lowerMime == "audio/wave"
-    }
+    private fun isAudio(name: String?, mime: String?): Boolean = AudioFormats.isRecognized(name, mime)
 
     private data class Meta(
         val title: String,

@@ -763,7 +763,7 @@ struct ChunkCache {
     // for the synthesis filterbank overlap. Without a table a seek restarts
     // the file anyway, so come in from much further back. Opus always uses a
     // fixed preroll; MediaCodec AAC/ALAC seek discards to the target internally,
-    // so a small preroll is enough. FLAC/WAV are sample-accurate and need none.
+    // so a small preroll is enough. FLAC/WAV/AIFF are sample-accurate and need none.
     int64_t preroll = 0;
     if (isMp3) {
       preroll = dec.hasSeekTable() ? 4 * kMp3Frame : 29 * kMp3Frame;

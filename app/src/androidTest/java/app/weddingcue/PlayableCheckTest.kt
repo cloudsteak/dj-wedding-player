@@ -34,7 +34,64 @@ class PlayableCheckTest {
         assertEquals(TrackFileStatus.DAMAGED, truncated)
         assertEquals(TrackFileStatus.DAMAGED, random)
         assertEquals(TrackFileStatus.DAMAGED, empty)
+        val aiff = statusOf(analyzer, writeToneAiff("playable-tone.aiff", frames = 44100, declared = 44100))
+        val shortAiff = statusOf(analyzer, writeToneAiff("playable-short.aiff", frames = 1000, declared = 44100 * 4))
+        assertEquals(TrackFileStatus.OK, aiff)
+        assertEquals(TrackFileStatus.DAMAGED, shortAiff)
+        val measured = analyzer.measureFile(android.net.Uri.fromFile(
+            writeToneAiff("playable-tone.aiff", frames = 44100, declared = 44100),
+        ))
+        assertNotNull(measured)
+        assertEquals("aiff-native", measured!!.decoderName)
+        assertEquals(44100L, measured.trace.decodedFrames)
+        val engine = app.weddingcue.engine.DjEngine()
+        try {
+            val loaded = engine.load(0, writeToneAiff("playable-load.aiff", frames = 44100, declared = 44100).absolutePath)
+            assertEquals(true, loaded)
+            org.junit.Assert.assertTrue(engine.duration(0) > 0.9)
+        } finally {
+            engine.close()
+        }
     }
+
+    private fun writeToneAiff(name: String, frames: Int, declared: Int): File {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File(context.cacheDir, name)
+        val pcm = ByteArray(frames * 2)
+        val comm = java.io.ByteArrayOutputStream()
+        comm.write(byteArrayOf(0, 1))
+        comm.write(be32(declared))
+        comm.write(byteArrayOf(0, 16))
+        comm.write(byteArrayOf(0x40, 0x0E, 0xAC.toByte(), 0x44, 0, 0, 0, 0, 0, 0))
+        val ssnd = java.io.ByteArrayOutputStream()
+        ssnd.write(be32(0))
+        ssnd.write(be32(0))
+        ssnd.write(pcm)
+        val body = java.io.ByteArrayOutputStream()
+        fun chunk(id: String, data: ByteArray) {
+            body.write(id.toByteArray(Charsets.US_ASCII))
+            body.write(be32(data.size))
+            body.write(data)
+            if (data.size and 1 == 1) body.write(0)
+        }
+        chunk("COMM", comm.toByteArray())
+        chunk("SSND", ssnd.toByteArray())
+        val payload = body.toByteArray()
+        file.outputStream().use { out ->
+            out.write("FORM".toByteArray(Charsets.US_ASCII))
+            out.write(be32(4 + payload.size))
+            out.write("AIFF".toByteArray(Charsets.US_ASCII))
+            out.write(payload)
+        }
+        return file
+    }
+
+    private fun be32(value: Int) = byteArrayOf(
+        (value shr 24).toByte(),
+        (value shr 16).toByte(),
+        (value shr 8).toByte(),
+        value.toByte(),
+    )
 
     @Test
     fun viberMessageIsDamagedWhenPresent() {

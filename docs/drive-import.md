@@ -13,7 +13,7 @@ uses Drive REST v3, not the Storage Access Framework.
    A later resume sends `Range: bytes={already}-` and keeps the bytes only when
    the response is 206.
 3. `DriveByteCopy.copyToFile` reads a 256 KB buffer on `Dispatchers.IO` and
-   writes `files/drive-cache/{driveFileId}.wav` or `.mp3`. There is no second
+   writes `files/drive-cache/{driveFileId}.wav`, `.mp3`, `.aif`, `.aiff`, or `.aifc`. There is no second
    copy and no MediaStore insert.
 4. Progress is posted to the main thread at most every 200 ms. The reader does
    not wait for the screen.

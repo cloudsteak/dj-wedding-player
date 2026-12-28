@@ -40,6 +40,7 @@ data class DriveEntry(
     val folder: Boolean,
     val sizeBytes: Long,
     val downloaded: Boolean,
+    val mimeType: String = "",
 )
 
 data class DownloadState(val progress: Float, val error: String?)
@@ -403,7 +404,7 @@ class DriveClient(
     }
 
     private suspend fun save(entry: DriveEntry) = withContext(Dispatchers.IO) {
-        val file = library.cacheFile(entry.id, entry.name)
+        val file = library.cacheFile(entry.id, entry.name, entry.mimeType)
         file.parentFile?.mkdirs()
         var keepPartial = false
         try {
@@ -512,24 +513,32 @@ class DriveClient(
     }
 
     private fun deletePartial(entry: DriveEntry) {
-        runCatching { library.cacheFile(entry.id, entry.name).delete() }
+        runCatching { library.cacheFile(entry.id, entry.name, entry.mimeType).delete() }
     }
 
     private suspend fun finishDownload(entry: DriveEntry, file: java.io.File) {
         val track = library.ensureDriveTrack(entry.id, entry.name, file.length(), Uri.fromFile(file).toString(), true)
+        val tagged = if (app.weddingcue.data.AudioFormats.isAiff(entry.name, null) || looksLikeAiff(file)) {
+            runCatching { file.inputStream().use { app.weddingcue.data.AiffTags.read(it) } }.getOrNull()
+        } else {
+            null
+        }
+        val fallbackTitle = entry.name.substringBeforeLast('.').ifBlank { entry.name }
         val updated = track.copy(
             playUri = Uri.fromFile(file).toString(),
             downloaded = true,
             readable = true,
             sizeBytes = file.length(),
-            title = entry.name.substringBeforeLast('.').ifBlank { entry.name },
+            title = tagged?.title ?: fallbackTitle,
+            artist = tagged?.artist ?: track.artist,
+            durationMs = tagged?.durationMs?.takeIf { it > 0L } ?: track.durationMs,
             fileName = entry.name,
         )
         library.markDownloaded(updated)
     }
 
     private fun partialBytes(entry: DriveEntry): Long {
-        val file = runCatching { library.cacheFile(entry.id, entry.name) }.getOrNull() ?: return 0L
+        val file = runCatching { library.cacheFile(entry.id, entry.name, entry.mimeType) }.getOrNull() ?: return 0L
         return if (file.exists()) file.length() else 0L
     }
 
@@ -585,7 +594,8 @@ class DriveClient(
                 JSONObject()
                     .put("id", entry.id)
                     .put("name", entry.name)
-                    .put("sizeBytes", entry.sizeBytes),
+                    .put("sizeBytes", entry.sizeBytes)
+                    .put("mimeType", entry.mimeType),
             )
         }
         prefs.edit().putString(KEY_QUEUE, array.toString()).apply()
@@ -606,6 +616,7 @@ class DriveClient(
                 folder = false,
                 sizeBytes = item.optLong("sizeBytes", 0L),
                 downloaded = false,
+                mimeType = item.optString("mimeType"),
             )
         }
         return out
@@ -615,7 +626,10 @@ class DriveClient(
         val parent = DriveSecurity.fileId(folderId) ?: return@withContext emptyList()
         val query = "'$parent' in parents and trashed = false and (" +
             "mimeType = 'application/vnd.google-apps.folder' or " +
-            "mimeType = 'audio/mpeg' or mimeType = 'audio/wav' or mimeType = 'audio/x-wav')"
+            "mimeType = 'audio/mpeg' or mimeType = 'audio/wav' or mimeType = 'audio/x-wav' or " +
+            "mimeType = 'audio/aiff' or mimeType = 'audio/x-aiff' or " +
+            "mimeType = 'audio/aifc' or mimeType = 'audio/x-aifc' or " +
+            "name contains '.aif' or name contains '.aifc')"
         val found = ArrayList<DriveEntry>()
         val seenIds = HashSet<String>()
         val seenPages = HashSet<String>()
@@ -651,6 +665,7 @@ class DriveClient(
                         folder = folder,
                         sizeBytes = file.optLong("size", 0L),
                         downloaded = existing?.downloaded == true && library.uriExists(existing.playUri.orEmpty()),
+                        mimeType = mime,
                     )
                 }
             }
@@ -729,9 +744,26 @@ class DriveClient(
     }
 
     private fun isAudioName(name: String, mime: String): Boolean {
-        val lower = name.lowercase()
-        return lower.endsWith(".mp3") || lower.endsWith(".wav") ||
-            mime == "audio/mpeg" || mime == "audio/wav" || mime == "audio/x-wav"
+        return app.weddingcue.data.AudioFormats.isRecognized(name, mime)
+    }
+
+    private fun looksLikeAiff(file: java.io.File): Boolean {
+        val head = ByteArray(12)
+        val got = runCatching {
+            file.inputStream().use { input ->
+                var n = 0
+                while (n < head.size) {
+                    val read = input.read(head, n, head.size - n)
+                    if (read < 0) break
+                    n += read
+                }
+                n
+            }
+        }.getOrDefault(0)
+        if (got < 12) return false
+        if (String(head, 0, 4, Charsets.US_ASCII) != "FORM") return false
+        val form = String(head, 8, 4, Charsets.US_ASCII)
+        return form == "AIFF" || form == "AIFC"
     }
 
     suspend fun saveBackup(account: Boolean, json: String) = withContext(Dispatchers.IO) {

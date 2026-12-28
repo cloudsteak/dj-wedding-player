@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 /* Dart FFI resolves these via dlsym on the main executable. They must stay
  * globally visible and must not be stripped from Release/TestFlight builds. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -82,6 +84,14 @@ DJ_FFI_EXPORT double dj_file_duration(const char* path);
  * Returns 1 when playable. On failure writes a short reason into [reason].
  */
 DJ_FFI_EXPORT int dj_check_playable(const char* path, char* reason, int reason_len);
+
+/** Open an AIFF for analysis. Null when the file is not a readable AIFF. */
+DJ_FFI_EXPORT void* dj_aiff_pcm_open(const char* path);
+DJ_FFI_EXPORT int dj_aiff_pcm_info(void* handle, int* sample_rate, int* channels,
+                                   int64_t* frames, int64_t* declared_frames);
+/** Interleaved float frames at the file channel count. Returns frames read. */
+DJ_FFI_EXPORT int dj_aiff_pcm_read(void* handle, float* out, int frames);
+DJ_FFI_EXPORT void dj_aiff_pcm_close(void* handle);
 
 /** Load PCM and apply previously cached analysis (skips BPM/key). bpm<=0 runs a full analyze. */
 DJ_FFI_EXPORT int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm, int key,

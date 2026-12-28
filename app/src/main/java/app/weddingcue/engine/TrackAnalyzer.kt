@@ -247,6 +247,9 @@ class TrackAnalyzer(
     }
 
     private fun decode(uri: Uri): Decoded? {
+        if (looksLikeAiff(uri)) {
+            return decodeAiff(uri)
+        }
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(context, uri, null)
@@ -460,6 +463,157 @@ class TrackAnalyzer(
                 durationUs = durationUs,
             ),
         )
+    }
+
+    private fun looksLikeAiff(uri: Uri): Boolean {
+        val head = ByteArray(12)
+        val read = try {
+            val input = if (uri.scheme == "file") {
+                uri.path?.let { File(it).inputStream() }
+            } else {
+                context.contentResolver.openInputStream(uri)
+            }
+            input?.use { stream ->
+                var got = 0
+                while (got < head.size) {
+                    val n = stream.read(head, got, head.size - got)
+                    if (n < 0) break
+                    got += n
+                }
+                got
+            } ?: 0
+        } catch (_: Exception) {
+            0
+        }
+        if (read < 12) return false
+        if (head[0] != 'F'.code.toByte() || head[1] != 'O'.code.toByte() ||
+            head[2] != 'R'.code.toByte() || head[3] != 'M'.code.toByte()
+        ) {
+            return false
+        }
+        val form = String(head, 8, 4, Charsets.US_ASCII)
+        return form == "AIFF" || form == "AIFC"
+    }
+
+    /**
+     * AIFF analysis uses the native decoder. MediaCodec does not open AIFF.
+     * Peak is the loudest channel sample. The analysis sample is the average of
+     * every channel, matching the MediaCodec path used by the other formats.
+     */
+    private fun decodeAiff(uri: Uri): Decoded? {
+        var opened = try {
+            access.open(uri)
+        } catch (_: Exception) {
+            return null
+        }
+        var handle = nativeEngine.aiffOpen(opened.path)
+        if (handle == 0L && opened.usedFdPath) {
+            opened.close()
+            opened = try {
+                access.copyToCache(uri)
+            } catch (_: Exception) {
+                return null
+            }
+            handle = nativeEngine.aiffOpen(opened.path)
+        }
+        if (handle == 0L) {
+            opened.close()
+            return null
+        }
+        try {
+            val info = nativeEngine.aiffInfo(handle)
+            if (info.size < 5 || info[0] == 0L) return null
+            val sampleRate = info[1].toInt().coerceAtLeast(1)
+            val channels = info[2].toInt().coerceAtLeast(1)
+            val declaredFrames = info[4]
+            val buckets = WaveformBuckets(sampleRate)
+            val split = BandSplit(sampleRate)
+            val hop = max(1, sampleRate / 200)
+            val hopMs = hop * 1000f / sampleRate
+            val bass = ArrayList<Float>(16_384)
+            val lowHop = ArrayList<Float>(16_384)
+            val midHop = ArrayList<Float>(16_384)
+            val highHop = ArrayList<Float>(16_384)
+            var bassAcc = 0.0
+            var lowAcc = 0.0
+            var midAcc = 0.0
+            var highAcc = 0.0
+            var bassCount = 0
+            var beatLow = Biquad.lowpass(sampleRate, 140.0)
+            var sampleCount = 0L
+            val loudest = LoudestWindow((sampleRate * MixMath.LOUDNESS_WINDOW_MS / 1000).coerceAtLeast(1))
+            val peakMeter = TrackPeakMeter()
+            val key = MusicalKey.Collector()
+            fun take(sample: Float) {
+                val low = split.low(sample)
+                val mid = split.mid(sample)
+                val high = split.high(sample)
+                key.push(sample, sampleRate)
+                buckets.push(sample, low, mid, high)
+                loudest.push(sample)
+                bassAcc += abs(beatLow.process(sample)).toDouble()
+                lowAcc += abs(low).toDouble()
+                midAcc += abs(mid).toDouble()
+                highAcc += abs(high).toDouble()
+                bassCount++
+                sampleCount++
+                if (bassCount >= hop) {
+                    bass.add((bassAcc / bassCount).toFloat())
+                    lowHop.add((lowAcc / bassCount).toFloat())
+                    midHop.add((midAcc / bassCount).toFloat())
+                    highHop.add((highAcc / bassCount).toFloat())
+                    bassAcc = 0.0
+                    lowAcc = 0.0
+                    midAcc = 0.0
+                    highAcc = 0.0
+                    bassCount = 0
+                }
+            }
+            val block = 1024
+            val buf = FloatArray(block * channels)
+            while (true) {
+                val got = nativeEngine.aiffRead(handle, buf, block)
+                if (got <= 0) break
+                var index = 0
+                repeat(got) {
+                    var mixed = 0f
+                    for (channel in 0 until channels) {
+                        val sample = buf[index++]
+                        peakMeter.observe(sample)
+                        mixed += sample
+                    }
+                    take(mixed / channels)
+                }
+            }
+            if (sampleCount == 0L) return null
+            val durationFrames = if (declaredFrames > 0L) declaredFrames else sampleCount
+            val durationMs = durationFrames * 1000L / sampleRate
+            return Decoded(
+                buckets.finish(),
+                bass.toFloatArray(),
+                lowHop.toFloatArray(),
+                midHop.toFloatArray(),
+                highHop.toFloatArray(),
+                loudest.finish(),
+                peakMeter.peak(),
+                durationMs,
+                hopMs,
+                key.finish(),
+                "aiff-native",
+                DecodeTrace(
+                    encoderDelay = null,
+                    encoderPadding = null,
+                    outputEncoderDelay = null,
+                    outputEncoderPadding = null,
+                    firstPresentationTimeUs = null,
+                    decodedFrames = sampleCount,
+                    durationUs = durationMs * 1000L,
+                ),
+            )
+        } finally {
+            nativeEngine.aiffClose(handle)
+            opened.close()
+        }
     }
 
     /** Same decode and grid the library uses. The platform output is not trimmed again. */

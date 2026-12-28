@@ -67,6 +67,52 @@ JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeLoadWithAnalysi
   return dj_load_with_analysis(asEngine(handle), deck, utf.c_str(), bpm, key, beatOffset);
 }
 
+JNIEXPORT jlong JNICALL Java_app_weddingcue_engine_DjEngine_nativeAiffOpen(JNIEnv* env, jobject, jstring path) {
+  const std::string utf = jstringToUtf8(env, path);
+  return reinterpret_cast<jlong>(dj_aiff_pcm_open(utf.c_str()));
+}
+
+JNIEXPORT jlongArray JNICALL Java_app_weddingcue_engine_DjEngine_nativeAiffInfo(JNIEnv* env, jobject, jlong handle) {
+  int sampleRate = 0;
+  int channels = 0;
+  int64_t frames = 0;
+  int64_t declared = 0;
+  const int ok = dj_aiff_pcm_info(reinterpret_cast<void*>(handle), &sampleRate, &channels, &frames, &declared);
+  jlong values[5] = {ok, sampleRate, channels, frames, declared};
+  jlongArray out = env->NewLongArray(5);
+  if (out) {
+    env->SetLongArrayRegion(out, 0, 5, values);
+  }
+  return out;
+}
+
+JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeAiffRead(JNIEnv* env, jobject, jlong handle,
+                                                                        jfloatArray out, jint frames) {
+  if (handle == 0 || !out || frames <= 0) {
+    return 0;
+  }
+  const jsize cap = env->GetArrayLength(out);
+  jfloat* samples = env->GetFloatArrayElements(out, nullptr);
+  if (!samples) {
+    return 0;
+  }
+  int channels = 0;
+  dj_aiff_pcm_info(reinterpret_cast<void*>(handle), nullptr, &channels, nullptr, nullptr);
+  if (channels < 1 || (jlong)frames * channels > cap) {
+    env->ReleaseFloatArrayElements(out, samples, JNI_ABORT);
+    return 0;
+  }
+  const int got = dj_aiff_pcm_read(reinterpret_cast<void*>(handle), samples, frames);
+  env->ReleaseFloatArrayElements(out, samples, 0);
+  return got;
+}
+
+JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeAiffClose(JNIEnv*, jobject, jlong handle) {
+  if (handle != 0) {
+    dj_aiff_pcm_close(reinterpret_cast<void*>(handle));
+  }
+}
+
 JNIEXPORT jstring JNICALL Java_app_weddingcue_engine_DjEngine_nativeCheckPlayable(JNIEnv* env, jobject,
                                                                                jstring path) {
   const std::string utf = jstringToUtf8(env, path);

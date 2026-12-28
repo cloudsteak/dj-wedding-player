@@ -1428,6 +1428,42 @@ int dj_check_playable(const char* path, char* reason, int reason_len) {
   return checkPlayable(path, reason, reason_len) ? 1 : 0;
 }
 
+void* dj_aiff_pcm_open(const char* path) {
+  auto* dec = new StreamingDecoder();
+  if (!dec->open(path) || dec->kind != StreamingDecoder::Kind::Aiff) {
+    delete dec;
+    return nullptr;
+  }
+  return dec;
+}
+
+int dj_aiff_pcm_info(void* handle, int* sample_rate, int* channels, int64_t* frames,
+                     int64_t* declared_frames) {
+  auto* dec = static_cast<StreamingDecoder*>(handle);
+  if (!dec) {
+    return 0;
+  }
+  if (sample_rate) *sample_rate = (int)dec->sampleRate;
+  if (channels) *channels = (int)dec->channels;
+  if (frames) *frames = (int64_t)dec->totalFrames;
+  if (declared_frames) {
+    *declared_frames = (int64_t)(dec->declaredFrames > 0 ? dec->declaredFrames : dec->totalFrames);
+  }
+  return 1;
+}
+
+int dj_aiff_pcm_read(void* handle, float* out, int frames) {
+  auto* dec = static_cast<StreamingDecoder*>(handle);
+  if (!dec || !out || frames <= 0) {
+    return 0;
+  }
+  return (int)dec->readNative(out, (uint64_t)frames);
+}
+
+void dj_aiff_pcm_close(void* handle) {
+  delete static_cast<StreamingDecoder*>(handle);
+}
+
 int dj_analyze_file(const char* path, float* bpm, int* key, float* beat_offset) {
   if (!path) {
     return 0;
