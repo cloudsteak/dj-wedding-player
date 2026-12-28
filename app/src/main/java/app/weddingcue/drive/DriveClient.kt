@@ -3,6 +3,7 @@ package app.weddingcue.drive
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.os.SystemClock
 import android.util.Log
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -28,7 +29,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -84,6 +84,7 @@ class DriveClient(
     private var activeEntry: DriveEntry? = null
     @Volatile private var pausedOutsideApp = false
     @Volatile private var activeConnection: HttpURLConnection? = null
+    private val progressGate = ProgressGate(DriveByteCopy.PROGRESS_INTERVAL_MS)
     private val flow = MutableStateFlow(
         DriveUi(null, true, false, "", false, emptyList(), emptyMap(), emptyList(), null, null, 0),
     )
@@ -390,6 +391,7 @@ class DriveClient(
             activeEntry = null
             activeConnection = null
             persistQueue()
+            publish(downloads = downloads.toMap())
             pumpDownloads()
         }
     }
@@ -415,6 +417,7 @@ class DriveClient(
                 finishDownload(entry, file)
                 return@withContext
             }
+            progressGate.allow(0L, force = true)
             var token = token()
             if (cancelledIds.contains(entry.id)) error("cancelled")
             var connection = followGet(mediaUrl(entry.id), token, existing.takeIf { it > 0L })
@@ -460,31 +463,25 @@ class DriveClient(
             val cap = if (declared > 0) declared + 1024 * 1024 else MAX_DOWNLOAD_BYTES
             val total = declared.coerceAtLeast(1L)
             connection.inputStream.use { input ->
-                FileOutputStream(file, append).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    var readSum = existing
-                    while (true) {
-                        if (cancelledIds.contains(entry.id)) {
-                            error("cancelled")
+                DriveByteCopy.copyToFile(
+                    input = input,
+                    file = file,
+                    append = append,
+                    already = existing,
+                    expectedTotal = if (declared > 0) declared else 0L,
+                    maxBytes = cap,
+                    stopReason = {
+                        when {
+                            cancelledIds.contains(entry.id) -> "cancelled"
+                            pausedOutsideApp -> "paused"
+                            else -> null
                         }
-                        if (pausedOutsideApp) {
-                            keepPartial = true
-                            error("paused")
-                        }
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        readSum += read
-                        if (readSum > cap) {
-                            output.close()
-                            file.delete()
-                            error("drive")
-                        }
-                        output.write(buffer, 0, read)
-                        val progress = (readSum.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                        downloads[entry.id] = DownloadState(progress, null)
-                        withContext(Dispatchers.Main) { publish(downloads = downloads.toMap()) }
-                    }
-                }
+                    },
+                    deleteOnStop = { reason -> reason != "paused" },
+                    onProgress = { readSum ->
+                        publishDownloadProgress(entry.id, readSum, total, readSum >= total)
+                    },
+                )
             }
             connection.disconnect()
             if (cancelledIds.contains(entry.id)) error("cancelled")
@@ -493,14 +490,24 @@ class DriveClient(
             if (cancelledIds.contains(entry.id) || error.message == "cancelled") {
                 file.delete()
             } else if (!keepPartial && error.message != "paused") {
-                // Keep partial bytes for network/auth failures so retry can resume.
-                if (error.message == "drive" && file.exists() && entry.sizeBytes > 0 && file.length() > entry.sizeBytes) {
+                // A failed transfer must not stay in the cache. Pause keeps its partial.
+                if (file.exists() && entry.sizeBytes > 0L && file.length() < entry.sizeBytes) {
                     file.delete()
                 }
             }
             throw error
         } finally {
             activeConnection = null
+        }
+    }
+
+    private fun publishDownloadProgress(id: String, readSum: Long, total: Long, force: Boolean) {
+        if (!progressGate.allow(SystemClock.elapsedRealtime(), force)) return
+        val progress = (readSum.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        scope.launch {
+            if (activeDownloadId != id) return@launch
+            downloads[id] = DownloadState(progress, null)
+            publish(downloads = downloads.toMap())
         }
     }
 
