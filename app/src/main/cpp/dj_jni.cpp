@@ -355,6 +355,16 @@ JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeGetLevel(JNIEnv
   }
 }
 
+JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeRtAllocReset(JNIEnv*, jobject) {
+  extern void dj_rt_alloc_reset(void);
+  dj_rt_alloc_reset();
+}
+
+JNIEXPORT jlong JNICALL Java_app_weddingcue_engine_DjEngine_nativeRtAllocCount(JNIEnv*, jobject) {
+  extern uint64_t dj_rt_alloc_count(void);
+  return (jlong)dj_rt_alloc_count();
+}
+
 JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeGapReset(JNIEnv*, jobject, jlong handle) {
   extern void dj_gap_reset(DjEngine);
   if (handle != 0) {

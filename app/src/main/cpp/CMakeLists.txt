@@ -20,8 +20,13 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/third_party/opus_stack.cmake")
 add_library(dj_engine SHARED
   "${ENGINE_DIR}/dj_engine.cpp"
   "${ENGINE_DIR}/last_error.cpp"
+  "${ENGINE_DIR}/rt_alloc.cpp"
   dj_jni.cpp
 )
+if (WEDDINGCUE_RT_ALLOC)
+  target_compile_definitions(dj_engine PRIVATE WEDDINGCUE_RT_ALLOC=1)
+  target_link_options(dj_engine PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
+endif()
 target_compile_definitions(dj_engine PRIVATE _USE_MATH_DEFINES)
 target_compile_options(dj_engine PRIVATE -fexceptions)
 

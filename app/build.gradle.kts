@@ -75,6 +75,11 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            externalNativeBuild {
+                cmake {
+                    arguments += "-DWEDDINGCUE_RT_ALLOC=ON"
+                }
+            }
         }
         release {
             if (releaseStoreFile != null) {

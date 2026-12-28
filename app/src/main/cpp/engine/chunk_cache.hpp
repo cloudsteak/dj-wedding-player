@@ -9,6 +9,7 @@
 
 #include "streaming_decoder.hpp"
 #include "emergency_loop.hpp"
+#include "hint_ring.hpp"
 #include "log.hpp"
 
 #include <algorithm>
@@ -34,15 +35,19 @@ struct ChunkCache {
   static constexpr int kCacheChunks = 80;
 
   ChunkCache() {
-    for (auto& s : slots_) {
-      s.pcm.assign((size_t)kChunkFrames * 2, 0.0f);
+    for (int i = 0; i < kCacheChunks; ++i) {
+      slots_[i].pcm.assign((size_t)kChunkFrames * 2, 0.0f);
+      pubChunk_[i].store(-1, std::memory_order_relaxed);
+      pubPcm_[i].store(nullptr, std::memory_order_relaxed);
     }
   }
 
   ChunkCache(const ChunkCache&) = delete;
   ChunkCache& operator=(const ChunkCache&) = delete;
 
-  ~ChunkCache() { stop(); }
+  ~ChunkCache() {
+    stop();
+  }
 
   // Track length in engine frames, so callers can keep working in the output
   // rate without knowing the file's rate.
@@ -130,6 +135,9 @@ struct ChunkCache {
     if (thread_.joinable()) {
       thread_.join();
     }
+    waitForAudioReaders();
+    unpublishAll();
+    hintRing_.reset();
     stop_.store(false);
     opened_.store(false);
     openFailed_.store(false);
@@ -177,18 +185,24 @@ struct ChunkCache {
       return;
     }
     const double ratio = nativeRatio();
+    if (realtime) {
+      bool wake = false;
+      for (int i = 0; i < n; ++i) {
+        if (spans[i].count <= 0) {
+          continue;
+        }
+        const int64_t start = (int64_t)((double)spans[i].start * ratio);
+        const int64_t count =
+            std::max<int64_t>(1, (int64_t)((double)spans[i].count * ratio));
+        queueSpanRealtime(start, count, total, urgent, wake);
+      }
+      (void)wake;
+      return;
+    }
     bool wake = false;
     {
-      std::unique_lock<std::mutex> work(workMu_, std::defer_lock);
-      std::unique_lock<std::mutex> cached(cacheMu_, std::defer_lock);
-      if (realtime) {
-        if (!work.try_lock() || !cached.try_lock()) {
-          return;
-        }
-      } else {
-        work.lock();
-        cached.lock();
-      }
+      std::lock_guard<std::mutex> work(workMu_);
+      std::lock_guard<std::mutex> cached(cacheMu_);
       for (int i = 0; i < n; ++i) {
         if (spans[i].count <= 0) {
           continue;
@@ -223,8 +237,8 @@ struct ChunkCache {
   // neighbouring frame across a chunk edge so the interpolation stays
   // continuous. Never blocks: a miss decays the last good sample and then
   // ramps back in, so the first decoded block does not click against zeros.
-  // Locks once for the whole run, so slot pointers stay valid and the audio
-  // thread does not take a mutex per sample.
+  // Slot pointers are published with atomics. The worker unpublishes a slot
+  // and waits until this reader count is zero before reusing the PCM.
   // `priming` marks a speculative lookahead read (the stretcher seeking after
   // a jump) rather than frames on their way to the speaker. It reads exactly
   // the same, but is counted apart: one prime read is thousands of frames, and
@@ -243,8 +257,8 @@ struct ChunkCache {
     const double ratio = nativeRatio();
     int64_t missAt = -1;
     int missed = 0;
+    audioReaders_.fetch_add(1, std::memory_order_acq_rel);
     {
-      std::lock_guard<std::mutex> lock(cacheMu_);
       // Steady no-miss path: same interpolation as the loop below, without the
       // per-sample miss/ramp branches. Any miss or out-of-range sample falls back.
       bool fast = ramp_ == 1.0f && n > 0;
@@ -261,14 +275,14 @@ struct ChunkCache {
           const int chunk = (int)(i0 / kChunkFrames);
           if (chunk != heldChunk) {
             heldChunk = chunk;
-            held = chunkDataUnlocked(chunk);
+            held = chunkDataLockFree(chunk);
           }
           if (held == nullptr) {
             fast = false;
             break;
           }
           const int off = (int)(i0 - (int64_t)chunk * kChunkFrames);
-          if (off + 1 >= kChunkFrames && chunkDataUnlocked(chunk + 1) == nullptr &&
+          if (off + 1 >= kChunkFrames && chunkDataLockFree(chunk + 1) == nullptr &&
               i0 + 1 < total) {
             fast = false;
             break;
@@ -283,7 +297,11 @@ struct ChunkCache {
             const int chunk = (int)(i0 / kChunkFrames);
             if (chunk != heldChunk) {
               heldChunk = chunk;
-              held = chunkDataUnlocked(chunk);
+              held = chunkDataLockFree(chunk);
+            }
+            if (held == nullptr) {
+              fast = false;
+              break;
             }
             const int off = (int)(i0 - (int64_t)chunk * kChunkFrames);
             const float l0 = held[off * 2];
@@ -293,7 +311,7 @@ struct ChunkCache {
             if (off + 1 < kChunkFrames) {
               l1 = held[(off + 1) * 2];
               r1 = held[(off + 1) * 2 + 1];
-            } else if (const float* next = chunkDataUnlocked(chunk + 1)) {
+            } else if (const float* next = chunkDataLockFree(chunk + 1)) {
               l1 = next[0];
               r1 = next[1];
             }
@@ -322,7 +340,7 @@ struct ChunkCache {
         const int chunk = (int)(i0 / kChunkFrames);
         if (chunk != heldChunk) {
           heldChunk = chunk;
-          held = chunkDataUnlocked(chunk);
+          held = chunkDataLockFree(chunk);
         }
         if (held == nullptr) {
           // Decay the last good sample rather than stepping to zero. A miss
@@ -344,7 +362,7 @@ struct ChunkCache {
         if (off + 1 < kChunkFrames) {
           l1 = held[(off + 1) * 2];
           r1 = held[(off + 1) * 2 + 1];
-        } else if (const float* next = chunkDataUnlocked(chunk + 1)) {
+        } else if (const float* next = chunkDataLockFree(chunk + 1)) {
           l1 = next[0];
           r1 = next[1];
         }
@@ -361,8 +379,8 @@ struct ChunkCache {
       }
       }
     }
+    audioReaders_.fetch_sub(1, std::memory_order_acq_rel);
     hotNative_.store((int64_t)(pos * ratio));
-    // Outside cacheMu_: hintNativeFrames takes workMu_ and cacheMu_.
     if (missed > 0) {
       // Count rather than just hide it. A miss during steady playback means
       // the worker is losing to the audio thread, and the fade above would
@@ -374,7 +392,7 @@ struct ChunkCache {
         missFrames_.fetch_add((uint64_t)missed, std::memory_order_relaxed);
         missEvents_.fetch_add(1, std::memory_order_relaxed);
       }
-      hintNativeFrames(missAt, kChunkFrames * 4, true);
+      hintNativeFramesRt(missAt, kChunkFrames * 4, true);
     }
   }
 
@@ -419,6 +437,79 @@ struct ChunkCache {
     if (wake) {
       cv_.notify_one();
     }
+  }
+
+  void hintNativeFramesRt(int64_t start, int64_t count, bool urgent = false) {
+    const int64_t total = nativeFrames_.load();
+    if (total <= 0 || count <= 0) {
+      return;
+    }
+    bool wake = false;
+    queueSpanRealtime(start, count, total, urgent, wake);
+    (void)wake;
+  }
+
+  void queueSpanRealtime(int64_t start, int64_t count, int64_t total, bool urgent,
+                         bool& wake) {
+    const int64_t a = std::max<int64_t>(0, start);
+    if (a >= total) {
+      return;
+    }
+    const int64_t b = std::min(total, start + count);
+    const int first = (int)(a / kChunkFrames);
+    const int last = (int)((std::max(a, b - 1)) / kChunkFrames);
+    if (urgent) {
+      for (int i = last; i >= first; --i) {
+        if (chunkDataLockFree(i) != nullptr) {
+          continue;
+        }
+        hintRing_.push(i);
+        wake = true;
+      }
+    } else {
+      for (int i = first; i <= last; ++i) {
+        if (chunkDataLockFree(i) != nullptr) {
+          continue;
+        }
+        hintRing_.push(i);
+        wake = true;
+      }
+    }
+  }
+
+  void waitForAudioReaders() {
+    while (audioReaders_.load(std::memory_order_acquire) > 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+
+  void publishSlot(int slot) {
+    pubPcm_[slot].store(slots_[slot].pcm.data(), std::memory_order_release);
+    pubChunk_[slot].store(slots_[slot].chunkIndex, std::memory_order_release);
+  }
+
+  void unpublishSlot(int slot) {
+    pubChunk_[slot].store(-1, std::memory_order_release);
+    pubPcm_[slot].store(nullptr, std::memory_order_release);
+  }
+
+  void unpublishAll() {
+    for (int i = 0; i < kCacheChunks; ++i) {
+      unpublishSlot(i);
+    }
+  }
+
+  const float* chunkDataLockFree(int chunkIndex) const {
+    for (int i = 0; i < kCacheChunks; ++i) {
+      if (pubChunk_[i].load(std::memory_order_acquire) != chunkIndex) {
+        continue;
+      }
+      const float* pcm = pubPcm_[i].load(std::memory_order_acquire);
+      if (pcm != nullptr && pubChunk_[i].load(std::memory_order_acquire) == chunkIndex) {
+        return pcm;
+      }
+    }
+    return nullptr;
   }
 
   // Both workMu_ and cacheMu_ held, in that order.
@@ -520,6 +611,8 @@ struct ChunkCache {
       }
       lru_.erase(std::remove(lru_.begin(), lru_.end(), victim), lru_.end());
       slot = victim;
+      unpublishSlot(slot);
+      waitForAudioReaders();
       index_.erase(slots_[slot].chunkIndex);
     }
     slots_[slot].chunkIndex = chunkIndex;
@@ -556,14 +649,25 @@ struct ChunkCache {
 
     while (!stop_.load()) {
       int chunkIndex = -1;
-      {
+      if (!hintRing_.pop(chunkIndex)) {
         std::unique_lock<std::mutex> lock(workMu_);
-        cv_.wait(lock, [&]() { return stop_.load() || !requests_.empty(); });
+        if (requests_.empty() && !stop_.load()) {
+          lock.unlock();
+          // Poll so the audio thread never signals a condvar or semaphore.
+          // A new hint is seen within 1 ms.
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          lock.lock();
+        }
         if (stop_.load()) {
           break;
         }
-        chunkIndex = requests_.front();
-        requests_.pop_front();
+        if (!hintRing_.pop(chunkIndex)) {
+          if (requests_.empty()) {
+            continue;
+          }
+          chunkIndex = requests_.front();
+          requests_.pop_front();
+        }
       }
 
       // Report misses from the worker, not the audio thread, so the logging
@@ -623,6 +727,7 @@ struct ChunkCache {
         slots_[slot].pcm.resize((size_t)kChunkFrames * 2, 0.0f);
       }
       slots_[slot].ready = true;
+      publishSlot(slot);
       touchLruUnlocked(slot);
     }
   }
@@ -726,6 +831,10 @@ struct ChunkCache {
   }
 
   Slot slots_[kCacheChunks];
+  std::atomic<int> pubChunk_[kCacheChunks];
+  std::atomic<const float*> pubPcm_[kCacheChunks];
+  std::atomic<int> audioReaders_{0};
+  HintRing hintRing_;
   std::unordered_map<int, int> index_;
   std::deque<int> lru_;
   std::mutex cacheMu_;

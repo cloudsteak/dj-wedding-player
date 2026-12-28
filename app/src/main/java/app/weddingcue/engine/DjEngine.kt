@@ -122,6 +122,10 @@ class DjEngine : AutoCloseable {
 
     fun gapGet(): IntArray = nativeHandle.read(IntArray(3)) { nativeGapGet(it) }
 
+    fun rtAllocReset() = nativeHandle.read { nativeRtAllocReset() }
+
+    fun rtAllocCount(): Long = nativeHandle.read(0L) { nativeRtAllocCount() }
+
     fun streamInfo(): StreamInfo {
         val raw = nativeHandle.read(IntArray(7) { if (it == 6) -1 else 0 }) { nativeStreamInfo(it) }
         return StreamInfo(
@@ -238,4 +242,6 @@ class DjEngine : AutoCloseable {
     private external fun nativeStreamInfo(handle: Long): IntArray
     private external fun nativeGapReset(handle: Long)
     private external fun nativeGapGet(handle: Long): IntArray
+    private external fun nativeRtAllocReset()
+    private external fun nativeRtAllocCount(): Long
 }

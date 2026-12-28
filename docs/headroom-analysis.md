@@ -295,3 +295,21 @@ Five minutes of the realistic mix at 8 bursts, uninstrumented except the lock-fr
 | 8 bursts | 1536 | 0, 0 | 0, 0 |
 
 Production stays at min(capacity, 8 bursts). On this tablet that is 1536 frames, +24 ms versus the old 384-frame buffer. A watcher thread raises the buffer by one burst after an xrun and never lowers it, up to capacity. Capacity is already 8 bursts here, so that raise cannot go higher on this stream. Temporary callback timers, the RelWithDebInfo override, and the probe tests were removed afterwards. The lock-free gap counters stay.
+
+## Audio callback RT safety
+
+Tablet HGR3N0MT. Worst case is two decks, keylock on, rates 1.03 and 0.98, EQ moving, limiter on, emergency loop off. Gap and xrun runs used a temporary RelWithDebInfo debug native build. Production buffer stays min(capacity, 8 bursts).
+
+Cache reads on the audio thread now use published atomic chunk pointers. The worker unpublishes a slot and waits until no callback is inside `readRun` before reusing PCM. Miss fade is unchanged. Host interpolation of the full Keep Up wav (6,977,536 frames) was bit-identical between a mutex snapshot and the lock-free publish path. Audio hints go to a 64-slot ring; a full ring drops the oldest hint. The worker polls that ring every 1 ms, so a new hint is seen within 1 ms. Read buffers are sized at load for `kMaxCallbackFrames` 2048 and tempo 2.0: at 48 kHz that is 15,392 frames.
+
+Debug allocation counting, 5 minutes steady: 0. One minute with load/unload, seek, and bypass-to-stretch: 0.
+
+Leaving bypass first measured 37,942 µs max over 20 transitions. The stretcher is now kept warm while bypassed, and only one deck leaves bypass per callback. After that the max was 4,446 µs.
+
+| Buffer | Before xruns | Before max gap µs | Before gap>12 / >24 | After xruns | After max gap µs | After gap>12 / >24 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4 bursts | 2, 3 | 22435, 23203 | 4/0, 4/0 | 2, 2 | 22044, 23318 | 4/0, 4/0 |
+| 6 bursts | 0, 1 | 22741, 25728 | 4/0, 4/2 | 0, 0 | 23544, 21679 | 4/0, 2/0 |
+| 8 bursts | 0, 0 | 22083, 25562 | 4/0, 4/2 | 0, 0 | 23512, 24888 | 4/0, 4/1 |
+
+Temporary RelWithDebInfo, buffer-size setter, leave timers, and the probe test were removed afterwards. The debug/test allocation counter stays out of release.

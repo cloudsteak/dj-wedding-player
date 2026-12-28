@@ -46,6 +46,7 @@
 #include "chunk_cache.hpp"
 #include "emergency_loop.hpp"
 #include "stretch_bypass.hpp"
+#include "rt_alloc.hpp"
 
 namespace {
 
@@ -234,11 +235,11 @@ struct Deck {
     cache->hintEngineSpans(spans, n, false, realtime);
   }
 
-  void hintHot() {
+  void hintHot(bool realtime = true) {
     const int sr = std::max(1, sampleRate);
     cache->setHotFrame((int64_t)playhead);
-    cache->hintEngineFrames((int64_t)playhead, sr, false, true);
-    hintAnchors(true);
+    cache->hintEngineFrames((int64_t)playhead, sr, false, realtime);
+    hintAnchors(realtime);
   }
 
   void commitJumpTo(double destFrames, bool shiftLoop = false, double loopDelta = 0.0) {
@@ -261,18 +262,26 @@ struct Deck {
     if (stretcherReady && stretcherSr == sampleRate) {
       return;
     }
+    if (rtAudioActive()) {
+      return;
+    }
     stretcher.presetCheaper(2, (float)sampleRate, true);
     stretcher.setTransposeFactor(1.0f);
     stretcherSr = sampleRate;
     stretcherReady = true;
     stretchInAccum = 0.0;
     stretchPrimed = false;
-    growReadBuffers(stretcher.outputSeekLength(2.0f) + kMaxCallbackFrames * 2 + 256);
+    growReadBuffers(maxReadFrames());
   }
 
   // readLooped crossfades into loopXf, so it must hold as many frames as the
   // stretcher can ever ask for in one go.
   void growReadBuffers(int frames) {
+    // Load and configure run off the audio thread. The callback must already
+    // have these buffers; never resize on the audio path.
+    if (rtAudioActive()) {
+      return;
+    }
     if ((int)histL.size() < frames) {
       histL.resize((size_t)frames, 0.0f);
       histR.resize((size_t)frames, 0.0f);
@@ -284,6 +293,13 @@ struct Deck {
     stretchInR.resize((size_t)frames, 0.0f);
     loopXfL.resize((size_t)frames, 0.0f);
     loopXfR.resize((size_t)frames, 0.0f);
+  }
+
+  int maxReadFrames() const {
+    if (!stretcherReady) {
+      return kMaxCallbackFrames * 2 + 256;
+    }
+    return stretcher.outputSeekLength(2.0f) + kMaxCallbackFrames * 2 + 256;
   }
 
   void maybeEnterEmergency() {
@@ -300,11 +316,16 @@ struct Deck {
     }
     const int a = (int)std::floor(from);
     const int b = (int)std::floor(to);
-    const int n = b - a;
+    int n = b - a;
     if (n < 1) {
       return;
     }
-    growReadBuffers(n);
+    if ((int)histL.size() < n) {
+      n = (int)histL.size();
+    }
+    if (n < 1) {
+      return;
+    }
     cache->readRun((double)a, 1.0, histL.data(), histR.data(), n, true);
     emergency.pushBlock(histL.data(), histR.data(), n);
   }
@@ -326,7 +347,12 @@ struct Deck {
     if (need < 1) {
       need = 1;
     }
-    growReadBuffers(need);
+    if ((int)stretchInL.size() < need) {
+      need = (int)stretchInL.size();
+    }
+    if (need < 1) {
+      return;
+    }
     stretchRead =
         readLooped(playhead, 1.0, stretchInL.data(), stretchInR.data(), need, loopEnabled, true);
     float* ptrs[2] = {stretchInL.data(), stretchInR.data()};
@@ -485,6 +511,7 @@ struct Engine {
   std::atomic<int> gapOver12_{0};
   std::atomic<int> gapOver24_{0};
   std::atomic<int64_t> lastCbStartNs_{0};
+  int leaveBypassBudget_ = 1;
   int bufferBursts_ = 8;
   std::atomic<bool> bufWatchStop_{true};
   std::thread bufWatch_;
@@ -567,7 +594,7 @@ struct Engine {
         d.stretcherSr = 0;
         d.loaded = d.totalFrames > 1;
         d.playing = wasPlaying && d.loaded;
-        d.hintHot();
+        d.hintHot(false);
         d.rebuildEq((float)newSr);
         d.rebuildFilter((float)newSr);
         d.emergency.prepare(newSr);
@@ -903,20 +930,33 @@ struct Engine {
 
     if (useKeylock) {
       d.ensureStretcher();
+    }
+    if (useKeylock && d.stretcherReady) {
       bool change = false;
-      const bool bypass =
+      bool bypass =
           d.stretchBypass.update(rate, 1.0f, d.sampleRate, change);
+      if (change && !bypass && leaveBypassBudget_ <= 0) {
+        // Spread two-deck leave across callbacks so one period does not
+        // start both crossfades at once.
+        d.stretchBypass.active = true;
+        bypass = true;
+        change = false;
+      }
       if (change) {
         if (!bypass) {
-          d.stretchPrimed = false;
-          d.primeStretcher(rate);
+          leaveBypassBudget_ -= 1;
+          if (!d.stretchPrimed) {
+            d.primeStretcher(rate);
+          }
           d.stretchBypass.beginCrossfade(d.sampleRate, false);
         } else if (d.stretchPrimed) {
           d.stretchBypass.beginCrossfade(d.sampleRate, true);
         }
       }
       const bool fading = d.stretchBypass.xfLeft > 0;
-      const bool runStretch = !bypass || fading;
+      // Keep the stretcher warm while bypassed so leaving bypass does not
+      // prime thousands of frames in one callback. Audible output stays bypass.
+      const bool runStretch = true;
       const bool runBypass = bypass || fading;
 
       if (runStretch && !d.stretchPrimed) {
@@ -969,12 +1009,12 @@ struct Engine {
             l = d.bypassOutL[i] * outG + d.stretchOutL[i] * inG;
             r = d.bypassOutR[i] * outG + d.stretchOutR[i] * inG;
           }
-        } else if (runStretch) {
-          l = d.stretchOutL[i];
-          r = d.stretchOutR[i];
-        } else {
+        } else if (bypass) {
           l = left[i];
           r = right[i];
+        } else {
+          l = d.stretchOutL[i];
+          r = d.stretchOutR[i];
         }
         applyFx(l, r);
         left[i] = l;
@@ -998,9 +1038,6 @@ struct Engine {
         d.playhead = (double)std::max(0, totalFrames - 1);
       }
       d.stretchBypass.tickHold(frames);
-      if (bypass && d.stretchBypass.xfLeft <= 0) {
-        d.stretchPrimed = false;
-      }
       publishMeter();
       d.hintHot();
       return;
@@ -1104,7 +1141,10 @@ struct Engine {
       }
     }
     lastCbStartNs_.store(startNs, std::memory_order_relaxed);
+    leaveBypassBudget_ = 1;
+    rtAudioEnter();
     renderInterleaved(static_cast<float*>(audioData), numFrames, ch);
+    rtAudioLeave();
     return oboe::DataCallbackResult::Continue;
   }
 
@@ -1334,8 +1374,8 @@ int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm
   d.rebuildFilter((float)sr);
   d.liveRms.store(0.0f, std::memory_order_relaxed);
   d.emergency.prepare(sr);
-  d.growReadBuffers(kMaxCallbackFrames * 2 + 256);
-  d.hintHot();
+  d.growReadBuffers(d.maxReadFrames());
+  d.hintHot(false);
   LOGI("loaded deck %d frames=%lld bpm=%.2f key=%d", deck, (long long)d.totalFrames, d.bpm, d.key);
   return d.loaded ? 1 : 0;
 }
@@ -1452,9 +1492,7 @@ void dj_play(DjEngine engine, int deck, int playing) {
   d.playing = start;
   // Warm the stretcher here (UI thread) so the first keylock callback does
   // not spend its whole period priming and starve the other deck.
-  if (start && d.keylock && !d.stretchPrimed &&
-      !(StretchBypass::nearUnity(d.rate, StretchBypass::kEnter) &&
-        StretchBypass::pitchNeutral(1.0f))) {
+  if (start && d.keylock && !d.stretchPrimed) {
     d.primeStretcher(d.rate);
   }
 }
@@ -1819,6 +1857,10 @@ int dj_stream_info(DjEngine engine, int* sample_rate, int* frames_per_burst, int
 
 } // extern "C"
 
+extern "C" void dj_rt_alloc_reset(void) { rtAudioAllocReset(); }
+
+extern "C" uint64_t dj_rt_alloc_count(void) { return rtAudioAllocCount(); }
+
 extern "C" void dj_gap_reset(DjEngine engine) {
   auto* e = asEngine(engine);
   if (!e) {
@@ -1851,6 +1893,10 @@ Java_es_manifold_sidedeck_UsbPlayer_usbRender(JNIEnv* env, jclass, jlong handle,
   if (buf == nullptr) {
     return;
   }
-  asEngine(reinterpret_cast<DjEngine>(handle))->renderInterleaved(buf, (int)frames, (int)channels);
+  auto* engine = asEngine(reinterpret_cast<DjEngine>(handle));
+  engine->leaveBypassBudget_ = 1;
+  rtAudioEnter();
+  engine->renderInterleaved(buf, (int)frames, (int)channels);
+  rtAudioLeave();
 }
 #endif
