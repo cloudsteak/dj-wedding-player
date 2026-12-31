@@ -5,6 +5,7 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+import java.time.Instant
 import java.util.Properties
 
 val localProperties = Properties().apply {
@@ -14,6 +15,29 @@ val localProperties = Properties().apply {
     }
 }
 val googleWebClientId = localProperties.getProperty("WEDDINGCUE_GOOGLE_WEB_CLIENT_ID") ?: ""
+
+fun gitOutput(allowEmpty: Boolean, vararg args: String): String? {
+    return try {
+        val process = ProcessBuilder(listOf("git") + args.toList())
+            .directory(rootProject.projectDir)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        val code = process.waitFor()
+        when {
+            code != 0 -> null
+            output.isEmpty() && !allowEmpty -> null
+            else -> output
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+val gitHash = gitOutput(false, "rev-parse", "--short", "HEAD") ?: "unknown"
+val gitDirty = gitOutput(true, "status", "--porcelain")?.isNotEmpty() == true
+val gitCommitCount = gitOutput(false, "rev-list", "--count", "HEAD")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+val buildTimeIso = Instant.now().toString()
 
 fun localOrEnv(name: String): String? =
     localProperties.getProperty(name)?.takeIf { it.isNotBlank() }
@@ -32,13 +56,16 @@ android {
         applicationId = "app.weddingcue"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
+        versionCode = gitCommitCount
         versionName = "1.0.0"
         buildConfigField(
             "String",
             "GOOGLE_WEB_CLIENT_ID",
             "\"${googleWebClientId.replace("\"", "")}\"",
         )
+        buildConfigField("String", "GIT_HASH", "\"${gitHash.replace("\"", "")}\"")
+        buildConfigField("boolean", "GIT_DIRTY", gitDirty.toString())
+        buildConfigField("String", "BUILD_TIME", "\"${buildTimeIso.replace("\"", "")}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"

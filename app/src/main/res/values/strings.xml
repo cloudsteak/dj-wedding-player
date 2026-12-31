@@ -201,6 +201,12 @@
     <string name="midi">MIDI</string>
     <string name="name_label">Név</string>
     <string name="app_version">Verzió %1$s</string>
+    <string name="version_label">Verzió</string>
+    <string name="build_label">Build</string>
+    <string name="build_type_label">Típus</string>
+    <string name="commit_label">Commit</string>
+    <string name="build_time_label">Build ideje</string>
+    <string name="version_copied">A verzió a vágólapra került</string>
     <string name="not_connected">Nincs csatlakoztatva</string>
     <string name="active_controller">Aktív vezérlő: %1$s</string>
     <string name="delete_playlist_body">Törlöd a listát?</string>
