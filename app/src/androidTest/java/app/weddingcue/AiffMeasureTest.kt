@@ -16,6 +16,7 @@ import app.weddingcue.engine.DjEngine
 import app.weddingcue.engine.TrackAnalyzer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,15 +45,19 @@ class AiffMeasureTest {
         }
 
         val eq = listOf("eq.wav", "eq-16.aiff", "eq-24.aiff", "eq-sowt24.aifc")
-        for (name in eq) {
-            val file = File(dir, name)
-            assertTrue("missing $file", file.isFile && file.length() > 0L)
-            log(analyzeOne(context, file, "eq-$name"))
-        }
-
         val timingWav = File(dir, "timing.wav")
         val timingAiff = File(dir, "timing.aiff")
-        assertTrue(timingWav.isFile && timingAiff.isFile)
+        val missing = (eq.map { File(dir, it) } + timingWav + timingAiff)
+            .filter { file -> !file.isFile || file.length() <= 0L }
+            .map { it.name }
+        assumeTrue(
+            "AIFF measure inputs missing in $dir: $missing. Push eq.wav, eq-16.aiff, eq-24.aiff, eq-sowt24.aifc, timing.wav, timing.aiff to run this measurement.",
+            missing.isEmpty(),
+        )
+        for (name in eq) {
+            val file = File(dir, name)
+            log(analyzeOne(context, file, "eq-$name"))
+        }
         log(timeFormat(context, timingWav, "timing-wav"))
         log(timeFormat(context, timingAiff, "timing-aiff"))
 
