@@ -125,6 +125,8 @@
     <string name="drive_need_network">A network connection is needed to browse.</string>
     <string name="drive_connect">Connect</string>
     <string name="drive_disconnect">Disconnect</string>
+    <string name="drive_folder_up">Up to parent folder</string>
+    <string name="file_full_name">Full name</string>
     <string name="no_space">There is not enough space on the tablet.</string>
     <string name="unreadable">The file cannot be read.</string>
     <string name="file_damaged">File damaged</string>

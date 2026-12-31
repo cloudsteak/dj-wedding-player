@@ -125,6 +125,8 @@
     <string name="drive_need_network">A böngészéshez hálózat kell.</string>
     <string name="drive_connect">Csatlakoztatás</string>
     <string name="drive_disconnect">Leválasztás</string>
+    <string name="drive_folder_up">Vissza a szülőmappába</string>
+    <string name="file_full_name">Teljes név</string>
     <string name="no_space">Nincs elég hely a tableten.</string>
     <string name="unreadable">A fájl nem olvasható.</string>
     <string name="file_damaged">A fájl sérült</string>
