@@ -7,10 +7,10 @@ import android.util.Log
 import java.util.concurrent.Executors
 
 /**
- * One SideDeck engine for both decks. The Oboe stream stays open for the life
+ * One WeddingCue engine for both decks. The Oboe stream stays open for the life
  * of the host, including while a deck is empty.
  */
-internal class NativeEngineHost(context: Context) {
+internal class NativeEngineHost(context: Context) : DeckNativePort {
     val engine = DjEngine()
     private val access = EngineTrackAccess(context.applicationContext)
     private val audio = Executors.newSingleThreadExecutor()
@@ -31,6 +31,14 @@ internal class NativeEngineHost(context: Context) {
         }
     }
 
+    /**
+     * Opens [uri] and loads it into the native deck.
+     *
+     * On failure the opened track for this attempt is closed. [dj_load] opens
+     * and scans the new file before replacing the deck, so a failed load leaves
+     * the previous track in the engine. Callers must read [loaded] to see the
+     * real engine state.
+     */
     fun load(deck: Int, uri: Uri): EngineTrackAccess.OpenedTrack {
         var track = access.open(uri)
         if (engine.load(deck, track.path)) return track
@@ -44,6 +52,12 @@ internal class NativeEngineHost(context: Context) {
         track.close()
         error(err)
     }
+
+    override fun unload(deck: Int) {
+        engine.unload(deck)
+    }
+
+    override fun loaded(deck: Int): Boolean = engine.loaded(deck)
 
     fun setOutputDevice(device: AudioDeviceInfo?) {
         val id = device?.id ?: 0

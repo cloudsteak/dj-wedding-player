@@ -2,8 +2,12 @@ package app.weddingcue.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -11,6 +15,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +63,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import app.weddingcue.AppVersion
 import app.weddingcue.BuildConfig
 import app.weddingcue.LocalGraph
 import app.weddingcue.R
@@ -385,42 +391,6 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null, onEngineLab
                                     Text(stringResource(R.string.export_grids))
                                 }
                             }
-                            val measureContext = androidx.compose.ui.platform.LocalContext.current
-                            val measureStatus = app.weddingcue.engine.TempoProbe.status.collectAsState()
-                            SettingCard(stringResource(R.string.tempo_measure)) {
-                                Text(measureStatus.value)
-                                SwitchRow(
-                                    stringResource(R.string.tempo_sonic),
-                                    !settings.audioTrackTempo,
-                                ) { sonic -> graph.settings.setAudioTrackTempo(!sonic) }
-                                Button(onClick = {
-                                    app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO2_SONIC)
-                                }) { Text(stringResource(R.string.tempo2_sonic)) }
-                                Button(onClick = {
-                                    app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO2_AUDIO_TRACK)
-                                }) { Text(stringResource(R.string.tempo2_track)) }
-                                Button(onClick = {
-                                    app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO3_VINYL)
-                                }) { Text(stringResource(R.string.tempo3_vinyl)) }
-                                Button(onClick = {
-                                    app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO3_MASTER)
-                                }) { Text(stringResource(R.string.tempo3_mt)) }
-                                Button(onClick = {
-                                    app.weddingcue.engine.TempoProbe.launch(
-                                        measureContext,
-                                        app.weddingcue.engine.TempoProbe.Job.TEMPO3_VINYL_AUDIO_TRACK,
-                                    )
-                                }) { Text(stringResource(R.string.tempo3_vinyl_track)) }
-                                Button(onClick = {
-                                    app.weddingcue.engine.TempoProbe.launch(
-                                        measureContext,
-                                        app.weddingcue.engine.TempoProbe.Job.TEMPO3_MASTER_AUDIO_TRACK,
-                                    )
-                                }) { Text(stringResource(R.string.tempo3_mt_track)) }
-                                Button(onClick = {
-                                    app.weddingcue.engine.TempoProbe.launch(measureContext, app.weddingcue.engine.TempoProbe.Job.TEMPO5)
-                                }) { Text(stringResource(R.string.tempo5_lock)) }
-                            }
                         }
                         SettingCard(stringResource(R.string.smart_cue)) {
                             Text(stringResource(R.string.smart_cue_body))
@@ -548,13 +518,6 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null, onEngineLab
                                 Text(stringResource(R.string.clear_cache))
                             }
                         }
-                        SettingCard(stringResource(R.string.about_title)) {
-                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                stringResource(R.string.app_version, BuildConfig.VERSION_NAME),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                         SettingCard(stringResource(R.string.factory_reset)) {
                             Text(
                                 stringResource(R.string.factory_reset_body),
@@ -565,6 +528,46 @@ fun SettingsScreen(onBack: () -> Unit, focusSection: String? = null, onEngineLab
                                 onClick = { factoryReset = true },
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text(stringResource(R.string.factory_reset)) }
+                        }
+                        val buildTime = AppVersion.formatBuildTime(BuildConfig.BUILD_TIME)
+                        val versionLine = AppVersion.copyLine(
+                            versionName = BuildConfig.VERSION_NAME,
+                            versionCode = BuildConfig.VERSION_CODE,
+                            buildType = BuildConfig.BUILD_TYPE,
+                            hash = BuildConfig.GIT_HASH,
+                            dirty = BuildConfig.GIT_DIRTY,
+                            buildTime = buildTime,
+                        )
+                        val copiedText = stringResource(R.string.version_copied)
+                        SettingCard(
+                            stringResource(R.string.about_title),
+                            modifier = Modifier.combinedClickable(
+                                onClick = { copyVersionLine(context, versionLine, copiedText) },
+                                onLongClick = { copyVersionLine(context, versionLine, copiedText) },
+                            ),
+                        ) {
+                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(R.string.version_label) + ": " + BuildConfig.VERSION_NAME,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                stringResource(R.string.build_label) + ": " + BuildConfig.VERSION_CODE,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                stringResource(R.string.build_type_label) + ": " + BuildConfig.BUILD_TYPE,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                stringResource(R.string.commit_label) + ": " +
+                                    AppVersion.commitLabel(BuildConfig.GIT_HASH, BuildConfig.GIT_DIRTY),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                stringResource(R.string.build_time_label) + ": " + buildTime,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -639,6 +642,12 @@ private fun SettingsTabButton(label: String, selected: Boolean, onClick: () -> U
     } else {
         OutlinedButton(onClick = onClick) { Text(label) }
     }
+}
+
+private fun copyVersionLine(context: Context, line: String, copiedText: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("WeddingCue", line))
+    Toast.makeText(context, copiedText, Toast.LENGTH_SHORT).show()
 }
 
 @Composable

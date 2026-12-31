@@ -57,6 +57,7 @@ class LibraryRepository(
         scope.launch(Dispatchers.IO) {
             libraryLock.withLock { collapseTabletDuplicates() }
             refreshLoudness()
+            refreshFileCheck()
         }
     }
 
@@ -107,8 +108,47 @@ class LibraryRepository(
 
     suspend fun enqueueMissingKeys() {
         for (track in db.tracks().missingKey()) {
-            if (track.playUri != null) analyzer.enqueue(track.id)
+            enqueueIfNeeded(track)
         }
+    }
+
+    private suspend fun refreshFileCheck() {
+        val stored = analysisPrefs().getInt(FILE_CHECK_VERSION, 0)
+        val pending = db.tracks().all().filter { needsAnalysis(it) }
+        if (pending.isNotEmpty()) {
+            analyzer.enqueueAll(pending.map { it.id })
+        }
+        if (stored < TrackFileStatus.VERSION) {
+            analysisPrefs().edit().putInt(FILE_CHECK_VERSION, TrackFileStatus.VERSION).apply()
+        }
+    }
+
+    private fun needsAnalysis(track: TrackEntity, forcePending: Boolean = false): Boolean {
+        if (track.playUri.isNullOrBlank()) return false
+        val status = TrackFileStatus.normalize(track.fileStatus)
+        if (status == TrackFileStatus.DAMAGED) {
+            return TrackFileStatus.fileChanged(
+                track.sizeBytes,
+                track.modifiedMs,
+                track.checkedSizeBytes,
+                track.checkedModifiedMs,
+            )
+        }
+        if (forcePending) return true
+        return TrackFileStatus.shouldAnalyze(
+            status = track.fileStatus,
+            sizeBytes = track.sizeBytes,
+            modifiedMs = track.modifiedMs,
+            checkedSizeBytes = track.checkedSizeBytes,
+            checkedModifiedMs = track.checkedModifiedMs,
+            analysisState = track.analysisState,
+            musicalKey = track.musicalKey,
+            peak = track.peak,
+        )
+    }
+
+    private fun enqueueIfNeeded(track: TrackEntity, forcePending: Boolean = false) {
+        if (needsAnalysis(track, forcePending)) analyzer.enqueue(track.id)
     }
 
     suspend fun importTabletMusic(folderName: String): Boolean = withContext(Dispatchers.IO) {
@@ -180,18 +220,27 @@ class LibraryRepository(
             bpm = existing?.bpm,
             firstBeatMs = existing?.firstBeatMs,
             rms = existing?.rms,
+            peak = existing?.peak,
             analysisState = existing?.analysisState ?: "none",
             musicalKey = existing?.musicalKey,
+            fileStatus = existing?.fileStatus ?: TrackFileStatus.PENDING,
+            fileStatusReason = existing?.fileStatusReason,
+            modifiedMs = existing?.modifiedMs ?: 0L,
+            checkedSizeBytes = existing?.checkedSizeBytes ?: 0L,
+            checkedModifiedMs = existing?.checkedModifiedMs ?: 0L,
         )
-        db.tracks().upsert(track)
-        return track
+        val stored = if (existing != null && existing.sizeBytes != sizeBytes && sizeBytes > 0L) {
+            track.copy(fileStatus = TrackFileStatus.PENDING, fileStatusReason = null, sizeBytes = sizeBytes)
+        } else {
+            track
+        }
+        db.tracks().upsert(stored)
+        return stored
     }
 
     suspend fun markDownloaded(track: TrackEntity) {
         db.tracks().upsert(track)
-        if (track.readable && track.playUri != null && (track.analysisState != "ready" || track.musicalKey == null)) {
-            analyzer.enqueue(track.id)
-        }
+        enqueueIfNeeded(track)
     }
 
     suspend fun deleteDownload(trackId: String) {
@@ -233,25 +282,36 @@ class LibraryRepository(
 
     fun freeBytes(): Long = StatFs(context.filesDir.absolutePath).availableBytes
 
-    fun cacheFile(fileId: String, name: String): File {
+    fun cacheFile(fileId: String, name: String, mime: String? = null): File {
         val id = DriveSecurity.fileId(fileId) ?: error("drive")
-        val ext = name.substringAfterLast('.', "mp3").lowercase().filter { it.isLetterOrDigit() }
-        val safe = if (ext == "wav" || ext == "mp3") ext else "mp3"
+        val safe = AudioFormats.cacheExtension(name, mime)
         return StorageGuard.childFile(cacheDir(), "$id.$safe") ?: error("drive")
     }
 
     suspend fun track(id: String): TrackEntity? = db.tracks().get(id)
 
+    suspend fun storeNativePeak(id: String, peak: Float) {
+        db.tracks().updatePeak(id, peak)
+    }
+
     fun requestAnalysis(trackId: String) {
-        analyzer.enqueue(trackId)
+        scope.launch(Dispatchers.IO) {
+            val track = db.tracks().get(trackId) ?: return@launch
+            enqueueIfNeeded(track, forcePending = true)
+        }
     }
 
     fun reanalyze(trackIds: Collection<String>) {
-        trackIds.distinct().forEach { analyzer.enqueue(it) }
+        scope.launch(Dispatchers.IO) {
+            trackIds.distinct().forEach { id ->
+                val track = db.tracks().get(id) ?: return@forEach
+                enqueueIfNeeded(track, forcePending = true)
+            }
+        }
     }
 
     suspend fun reanalyzeLibrary() {
-        val ids = db.tracks().readableIds()
+        val ids = db.tracks().all().filter { needsAnalysis(it, forcePending = true) }.map { it.id }
         if (ids.isEmpty()) {
             if (_gridUpdateNeeded.value) markGridCurrent()
             return
@@ -290,11 +350,11 @@ class LibraryRepository(
         }
     }
 
-    /** Older libraries stored the whole-song RMS. Remeasure the loudest section once. */
+    /** Older libraries stored the whole-song RMS. Remeasure loudness and whole-track peak once. */
     private suspend fun refreshLoudness() {
         val stored = analysisPrefs().getInt(LOUDNESS_VERSION, 1)
         if (stored >= MixMath.LOUDNESS_VERSION) return
-        val ids = db.tracks().readableIds()
+        val ids = db.tracks().all().filter { needsAnalysis(it, forcePending = true) }.map { it.id }
         if (ids.isEmpty()) {
             analysisPrefs().edit().putInt(LOUDNESS_VERSION, MixMath.LOUDNESS_VERSION).apply()
             return
@@ -383,31 +443,42 @@ class LibraryRepository(
         val sameId = db.tracks().get(track.id)
         val twin = sameId ?: findTabletTwin(track)
         if (twin != null && twin.id != track.id && uriAlive(twin.playUri)) {
-            if (twin.readable && (twin.analysisState != "ready" || twin.musicalKey == null)) {
-                analyzer.enqueue(twin.id)
-            }
+            enqueueIfNeeded(twin)
             return twin.id
         }
         val kept = if (twin != null && twin.id != track.id) twin else sameId
+        val changed = kept != null && TrackFileStatus.fileChanged(
+            track.sizeBytes,
+            track.modifiedMs,
+            kept.sizeBytes,
+            kept.modifiedMs,
+        )
         val stored = track.copy(
             id = kept?.id ?: track.id,
             bpm = kept?.bpm,
             firstBeatMs = kept?.firstBeatMs,
             rms = kept?.rms,
-            analysisState = kept?.analysisState ?: "none",
+            peak = kept?.peak,
+            analysisState = if (changed) "none" else kept?.analysisState ?: "none",
             musicalKey = kept?.musicalKey,
             downbeatBeatIndex = kept?.downbeatBeatIndex ?: 0,
             downbeatConfident = kept?.downbeatConfident ?: true,
             tempoStable = kept?.tempoStable ?: true,
             gridLocked = kept?.gridLocked ?: false,
+            fileStatus = when {
+                kept == null || changed -> TrackFileStatus.PENDING
+                else -> kept.fileStatus
+            },
+            fileStatusReason = if (kept == null || changed) null else kept.fileStatusReason,
+            checkedSizeBytes = if (changed) 0L else kept?.checkedSizeBytes ?: 0L,
+            checkedModifiedMs = if (changed) 0L else kept?.checkedModifiedMs ?: 0L,
         )
         db.tracks().upsert(stored)
         if (kept != null && kept.id != track.id) {
             copyWaveform(kept.id, stored.id)
             retargetLists(kept.id, stored.id, stored.playUri)
         }
-        val needsKey = stored.musicalKey == null
-        if (stored.readable && (stored.analysisState != "ready" || needsKey)) analyzer.enqueue(stored.id)
+        enqueueIfNeeded(stored)
         return stored.id
     }
 
@@ -453,6 +524,7 @@ class LibraryRepository(
                 bpm = dropped.bpm,
                 firstBeatMs = dropped.firstBeatMs,
                 rms = dropped.rms,
+                peak = dropped.peak,
                 analysisState = dropped.analysisState,
                 musicalKey = dropped.musicalKey ?: survivor.musicalKey,
                 downbeatBeatIndex = dropped.downbeatBeatIndex,
@@ -460,6 +532,10 @@ class LibraryRepository(
                 tempoStable = dropped.tempoStable,
                 gridLocked = dropped.gridLocked || survivor.gridLocked,
                 durationMs = if (survivor.durationMs > 0L) survivor.durationMs else dropped.durationMs,
+                fileStatus = dropped.fileStatus,
+                fileStatusReason = dropped.fileStatusReason,
+                checkedSizeBytes = dropped.checkedSizeBytes,
+                checkedModifiedMs = dropped.checkedModifiedMs,
             )
         } else if (survivor.musicalKey == null && dropped.musicalKey != null) {
             survivor = survivor.copy(musicalKey = dropped.musicalKey)
@@ -474,9 +550,7 @@ class LibraryRepository(
         db.cues().deleteTrack(dropped.id)
         WaveformStore.file(context, dropped.id).delete()
         db.tracks().delete(dropped.id)
-        if (survivor.readable && survivor.playUri != null && (survivor.analysisState != "ready" || survivor.musicalKey == null)) {
-            analyzer.enqueue(survivor.id)
-        }
+        enqueueIfNeeded(survivor)
     }
 
     private suspend fun retargetLists(droppedId: String, keptId: String, playUri: String?) {
@@ -577,6 +651,7 @@ class LibraryRepository(
             val titleCol = it.getColumnIndex(MediaStore.MediaColumns.TITLE)
             val durationCol = it.getColumnIndex(MediaStore.MediaColumns.DURATION)
             val artistCol = it.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+            val modifiedCol = it.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
             if (idCol < 0 || nameCol < 0) return
             while (it.moveToNext()) {
                 val name = it.getString(nameCol) ?: continue
@@ -587,14 +662,16 @@ class LibraryRepository(
                 val title = if (titleCol >= 0) it.getString(titleCol) else null
                 val artist = cleanArtist(if (artistCol >= 0) it.getString(artistCol) else null)
                 val duration = if (durationCol >= 0) it.getLong(durationCol) else 0L
+                val modifiedMs = if (modifiedCol >= 0) it.getLong(modifiedCol) * 1000L else 0L
                 val fallback = name.substringBeforeLast('.').ifBlank { name }
+                val tagged = if (AudioFormats.isAiff(name, mime)) aiffTags(uri) else null
                 val meta = Meta(
-                    title = title?.takeIf { value -> value.isNotBlank() } ?: fallback,
-                    artist = artist,
-                    durationMs = duration,
+                    title = tagged?.title ?: title?.takeIf { value -> value.isNotBlank() } ?: fallback,
+                    artist = tagged?.artist ?: artist,
+                    durationMs = if (duration > 0L) duration else tagged?.durationMs ?: 0L,
                     readable = true,
                 )
-                val track = contentTrack(uri, name, size, TABLET_LIBRARY, meta)
+                val track = contentTrack(uri, name, size, TABLET_LIBRARY, meta, modifiedMs)
                 out[track.id] = track
             }
         }
@@ -613,7 +690,14 @@ class LibraryRepository(
         }
     }
 
-    private fun contentTrack(uri: Uri, name: String, size: Long, folderUri: String, meta: Meta): TrackEntity {
+    private fun contentTrack(
+        uri: Uri,
+        name: String,
+        size: Long,
+        folderUri: String,
+        meta: Meta,
+        modifiedMs: Long = 0L,
+    ): TrackEntity {
         return TrackEntity(
             id = tabletId(uri),
             title = meta.title,
@@ -630,7 +714,10 @@ class LibraryRepository(
             bpm = null,
             firstBeatMs = null,
             rms = null,
+            peak = null,
             analysisState = "none",
+            fileStatus = TrackFileStatus.PENDING,
+            modifiedMs = modifiedMs,
         )
     }
 
@@ -666,27 +753,65 @@ class LibraryRepository(
             bpm = null,
             firstBeatMs = null,
             rms = null,
+            peak = null,
             analysisState = "none",
+            fileStatus = TrackFileStatus.PENDING,
+            modifiedMs = file.lastModified(),
         )
     }
 
     private fun readMeta(uri: Uri, fileName: String): Meta {
         val fallbackTitle = fileName.substringBeforeLast('.').ifBlank { fileName }
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        val tagged = if (AudioFormats.isAiff(fileName, mime) || looksLikeAiff(uri)) aiffTags(uri) else null
         val retriever = android.media.MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, uri)
-            val title = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
-                ?.takeIf { it.isNotBlank() }
+            val title = tagged?.title
+                ?: retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    ?.takeIf { it.isNotBlank() }
                 ?: fallbackTitle
-            val artist = cleanArtist(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST))
+            val artist = tagged?.artist
+                ?: cleanArtist(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST))
             val duration = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toLongOrNull() ?: 0L
+                ?.toLongOrNull()?.takeIf { it > 0L }
+                ?: tagged?.durationMs
+                ?: 0L
             Meta(title, artist, duration, readable = true)
         } catch (_: Exception) {
-            Meta(fallbackTitle, "", 0L, readable = false)
+            if (tagged != null) {
+                Meta(tagged.title ?: fallbackTitle, tagged.artist.orEmpty(), tagged.durationMs, readable = true)
+            } else {
+                Meta(fallbackTitle, "", 0L, readable = false)
+            }
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    private fun aiffTags(uri: Uri): AiffTags.Tags? {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { AiffTags.read(it) }
+        }.getOrNull()
+    }
+
+    private fun looksLikeAiff(uri: Uri): Boolean {
+        val head = ByteArray(12)
+        val got = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                var n = 0
+                while (n < head.size) {
+                    val read = input.read(head, n, head.size - n)
+                    if (read < 0) break
+                    n += read
+                }
+                n
+            } ?: 0
+        }.getOrDefault(0)
+        if (got < 12) return false
+        if (String(head, 0, 4, Charsets.US_ASCII) != "FORM") return false
+        val form = String(head, 8, 4, Charsets.US_ASCII)
+        return form == "AIFF" || form == "AIFC"
     }
 
     private fun deletePlayFile(playUri: String?) {
@@ -706,16 +831,7 @@ class LibraryRepository(
         return if (artist.equals("<unknown>", ignoreCase = true)) "" else artist
     }
 
-    private fun isAudio(name: String?, mime: String?): Boolean {
-        val lowerName = name?.lowercase().orEmpty()
-        val lowerMime = mime?.lowercase().orEmpty()
-        if (lowerName.endsWith(".mp3") || lowerName.endsWith(".wav")) return true
-        return lowerMime == "audio/mpeg" ||
-            lowerMime == "audio/mp3" ||
-            lowerMime == "audio/wav" ||
-            lowerMime == "audio/x-wav" ||
-            lowerMime == "audio/wave"
-    }
+    private fun isAudio(name: String?, mime: String?): Boolean = AudioFormats.isRecognized(name, mime)
 
     private data class Meta(
         val title: String,
@@ -732,6 +848,7 @@ class LibraryRepository(
         const val TABLET_LIBRARY = "tablet:library"
         private const val BEAT_GRID_VERSION = "beat_grid_version"
         private const val LOUDNESS_VERSION = "loudness_version"
+        private const val FILE_CHECK_VERSION = "file_check_version"
         private val AUDIO_COLUMNS = arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,
@@ -740,6 +857,7 @@ class LibraryRepository(
             MediaStore.MediaColumns.TITLE,
             MediaStore.MediaColumns.DURATION,
             MediaStore.Audio.Media.ARTIST,
+            MediaStore.MediaColumns.DATE_MODIFIED,
         )
         fun tabletId(uri: Uri): String = "tablet:$uri"
         fun driveId(fileId: String): String = "drive:$fileId"

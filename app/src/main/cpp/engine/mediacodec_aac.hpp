@@ -48,6 +48,7 @@ struct MediaCodecAacDecoder {
   int32_t pcmEncoding = kAudioFormatPcm16bit;
   bool inputEos = false;
   bool outputEos = false;
+  bool decodeError = false;
   bool isAlac = false;
 
   // Decoded stereo float not yet consumed by readStereo.
@@ -80,6 +81,7 @@ struct MediaCodecAacDecoder {
     pcmEncoding = kAudioFormatPcm16bit;
     inputEos = false;
     outputEos = false;
+    decodeError = false;
     isAlac = false;
     pending.clear();
     pendingRead = 0;
@@ -242,6 +244,7 @@ struct MediaCodecAacDecoder {
     pcmCursor = 0;
     inputEos = false;
     outputEos = false;
+    decodeError = false;
     pending.clear();
     pendingRead = 0;
     return true;
@@ -267,6 +270,7 @@ struct MediaCodecAacDecoder {
     pendingRead = 0;
     inputEos = false;
     outputEos = false;
+    decodeError = false;
 
     // sampleTime is 0 at t=0; <0 means no current sample after seek.
     const int64_t sampleTime = AMediaExtractor_getSampleTime(extractor);
@@ -320,6 +324,9 @@ struct MediaCodecAacDecoder {
         break;
       }
       if (!pump()) {
+        if (!outputEos) {
+          decodeError = true;
+        }
         break;
       }
     }
@@ -340,6 +347,7 @@ struct MediaCodecAacDecoder {
     pendingRead = 0;
     inputEos = false;
     outputEos = false;
+    decodeError = false;
     pcmCursor = 0;
   }
 
@@ -370,6 +378,7 @@ struct MediaCodecAacDecoder {
     size_t bufSize = 0;
     uint8_t* buf = AMediaCodec_getInputBuffer(codec, (size_t)ix, &bufSize);
     if (!buf || bufSize == 0) {
+      decodeError = true;
       return false;
     }
     const ssize_t sampleSize = AMediaExtractor_readSampleData(extractor, buf, bufSize);
@@ -513,6 +522,7 @@ struct MediaCodecAacDecoder {
       return true;
     }
     if (ox < 0) {
+      decodeError = true;
       return false;
     }
 

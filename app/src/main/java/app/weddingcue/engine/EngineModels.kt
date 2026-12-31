@@ -38,6 +38,9 @@ data class DeckUi(
     val masterTempo: Boolean = true,
     val syncLocked: Boolean = false,
     val effectiveBpm: Double? = null,
+    val peakCapped: Boolean = false,
+    val sourceLost: Boolean = false,
+    val sourceLostReason: Int = 0,
 )
 
 data class StatusInfo(

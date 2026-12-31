@@ -50,16 +50,16 @@ interface TrackDao {
     @Query("DELETE FROM tracks WHERE folderUri = :folder")
     suspend fun deleteFolder(folder: String)
 
-    @Query("SELECT * FROM tracks WHERE bpm IS NOT NULL OR firstBeatMs IS NOT NULL OR rms IS NOT NULL")
+    @Query("SELECT * FROM tracks WHERE bpm IS NOT NULL OR firstBeatMs IS NOT NULL OR rms IS NOT NULL OR peak IS NOT NULL")
     suspend fun analyzed(): List<TrackEntity>
 
     @Query("SELECT id FROM tracks WHERE readable = 1 AND playUri IS NOT NULL")
     suspend fun readableIds(): List<String>
 
-    @Query("SELECT id, bpm, musicalKey, tempoStable FROM tracks")
+    @Query("SELECT id, bpm, musicalKey, tempoStable, fileStatus FROM tracks")
     fun observeFacts(): Flow<List<TrackFacts>>
 
-    @Query("SELECT id, bpm, musicalKey, tempoStable FROM tracks")
+    @Query("SELECT id, bpm, musicalKey, tempoStable, fileStatus FROM tracks")
     suspend fun facts(): List<TrackFacts>
 
     @Query("SELECT * FROM tracks WHERE musicalKey IS NULL AND readable = 1")
@@ -68,12 +68,16 @@ interface TrackDao {
     @Query(
         """
         UPDATE tracks
-        SET bpm = :bpm, firstBeatMs = :firstBeatMs, rms = :rms, musicalKey = :musicalKey,
+        SET bpm = :bpm, firstBeatMs = :firstBeatMs, rms = :rms, peak = :peak, musicalKey = :musicalKey,
             analysisState = :state, readable = :readable,
             downbeatBeatIndex = :downbeatBeatIndex,
             downbeatConfident = :downbeatConfident,
             tempoStable = :tempoStable,
             gridLocked = :gridLocked,
+            fileStatus = :fileStatus,
+            fileStatusReason = :fileStatusReason,
+            checkedSizeBytes = :checkedSizeBytes,
+            checkedModifiedMs = :checkedModifiedMs,
             durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END
         WHERE id = :id
         """,
@@ -83,6 +87,7 @@ interface TrackDao {
         bpm: Float?,
         firstBeatMs: Long?,
         rms: Float?,
+        peak: Float?,
         state: String,
         readable: Boolean,
         durationMs: Long,
@@ -91,7 +96,33 @@ interface TrackDao {
         downbeatConfident: Boolean,
         tempoStable: Boolean,
         gridLocked: Boolean,
+        fileStatus: String,
+        fileStatusReason: String?,
+        checkedSizeBytes: Long,
+        checkedModifiedMs: Long,
     )
+
+    @Query(
+        """
+        UPDATE tracks
+        SET fileStatus = :fileStatus, fileStatusReason = :fileStatusReason,
+            checkedSizeBytes = :checkedSizeBytes, checkedModifiedMs = :checkedModifiedMs,
+            analysisState = :analysisState, readable = :readable
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateFileStatus(
+        id: String,
+        fileStatus: String,
+        fileStatusReason: String?,
+        checkedSizeBytes: Long,
+        checkedModifiedMs: Long,
+        analysisState: String,
+        readable: Boolean,
+    )
+
+    @Query("UPDATE tracks SET peak = :peak WHERE id = :id")
+    suspend fun updatePeak(id: String, peak: Float)
 
     @Query("UPDATE tracks SET gridLocked = 0 WHERE id = :id")
     suspend fun unlockGrid(id: String)

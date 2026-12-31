@@ -5,23 +5,35 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
@@ -59,6 +71,7 @@ import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.data.LibraryRepository
 import app.weddingcue.data.TrackEntity
+import app.weddingcue.data.TrackFileStatus
 import app.weddingcue.drive.DriveEntry
 import app.weddingcue.engine.LibraryArea
 import app.weddingcue.engine.LoadPlace
@@ -129,13 +142,25 @@ fun LibraryScreen(
     }
     ScreenColumn(onOpenPlayer = onPlayer) {
         Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { BackTitle(stringResource(R.string.library), onBack) }
-                TextButton(onClick = { scope.launch { graph.library.reanalyzeLibrary() } }) {
-                    Text(stringResource(R.string.reanalyze_library), maxLines = 1)
-                }
+            val driveState by graph.drive.state.collectAsState()
+            val downloadedLabel = if (driveState.jobs.isNotEmpty()) {
+                stringResource(R.string.source_downloaded) + " (" + driveState.jobs.size + ")"
+            } else {
+                stringResource(R.string.source_downloaded)
             }
+            LibraryHeader(
+                tab = tab,
+                downloadedLabel = downloadedLabel,
+                query = query,
+                driveEmail = driveState.email,
+                onBack = onBack,
+                onTab = { tab = it },
+                onQuery = { query = it },
+                onReanalyze = { scope.launch { graph.library.reanalyzeLibrary() } },
+                onDisconnect = graph.drive::disconnect,
+            )
             AnalysisProgress()
+            EngineBanner()
             if (targetDeck != null) Text(stringResource(R.string.load_on_deck, targetDeck.name))
             if (playlistId != null) {
                 val playlistName = playlists.firstOrNull { it.id == playlistId }?.name
@@ -147,24 +172,6 @@ fun LibraryScreen(
                     )
                 }
             }
-            val driveState by graph.drive.state.collectAsState()
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TabButton(stringResource(R.string.source_tablet), tab == LibraryTab.TABLET) { tab = LibraryTab.TABLET }
-                TabButton(stringResource(R.string.source_drive), tab == LibraryTab.DRIVE) { tab = LibraryTab.DRIVE }
-                val downloadedLabel = if (driveState.jobs.isNotEmpty()) {
-                    stringResource(R.string.source_downloaded) + " (" + driveState.jobs.size + ")"
-                } else {
-                    stringResource(R.string.source_downloaded)
-                }
-                TabButton(downloadedLabel, tab == LibraryTab.DOWNLOADED) { tab = LibraryTab.DOWNLOADED }
-            }
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text(stringResource(R.string.search)) },
-            )
             when (tab) {
                 LibraryTab.TABLET -> TabletPane(
                     folders = folders.map { it.treeUri to it.name },
@@ -179,7 +186,7 @@ fun LibraryScreen(
                             LoadPlace.Library(track.id, LibraryArea.TABLET, track.folderUri, null),
                         )
                         graph.engine.loadTrack(deck, track.id)
-                        onLoaded()
+                        if (TrackFileStatus.normalize(track.fileStatus) == TrackFileStatus.OK) onLoaded()
                     },
                     onQueue = { tracks ->
                         scope.launch {
@@ -201,7 +208,10 @@ fun LibraryScreen(
                             LoadPlace.Library(id, LibraryArea.DRIVE, folder.first, folder.second),
                         )
                         graph.engine.loadTrack(deck, id)
-                        onLoaded()
+                        scope.launch {
+                            val track = graph.library.track(id)
+                            if (TrackFileStatus.normalize(track?.fileStatus) == TrackFileStatus.OK) onLoaded()
+                        }
                     },
                     onQueue = { entries ->
                         scope.launch {
@@ -230,7 +240,7 @@ fun LibraryScreen(
                             LoadPlace.Library(track.id, LibraryArea.DOWNLOADED, null, null),
                         )
                         graph.engine.loadTrack(deck, track.id)
-                        onLoaded()
+                        if (TrackFileStatus.normalize(track.fileStatus) == TrackFileStatus.OK) onLoaded()
                     },
                     onDelete = { track ->
                         scope.launch { graph.library.deleteDownload(track.id) }
@@ -407,26 +417,18 @@ private fun ColumnScope.TabletPane(
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (folders.isEmpty()) Text(stringResource(R.string.empty_library_tablet))
         if (visibleTracks.isNotEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TriStateCheckbox(state = selectionState, onClick = { toggleAll() })
-                Text(
-                    stringResource(R.string.select_all),
-                    modifier = Modifier.clickable { toggleAll() },
-                )
-                Text(
-                    stringResource(R.string.selected_count, chosen.size),
-                    modifier = Modifier.padding(start = 12.dp).weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            SelectionToolbar(
+                selectionState = selectionState,
+                selectedCount = chosen.size,
+                onToggleAll = { toggleAll() },
+            ) {
                 Button(
                     onClick = {
                         onPlaylist(chosen)
                         selected = emptySet()
                     },
                     enabled = chosen.isNotEmpty(),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(
                         stringResource(
@@ -438,6 +440,7 @@ private fun ColumnScope.TabletPane(
                     TextButton(
                         onClick = { onQueue(chosen) },
                         enabled = chosen.isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.to_queue))
                     }
@@ -501,10 +504,11 @@ private fun FolderBlock(
             Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             TextButton(onClick = onRemove) { Text(stringResource(R.string.remove_folder)) }
         }
-        shown.forEach { track ->
+        shown.forEachIndexed { index, track ->
             FocusAnchor(focused = track.id == focusTrackId) {
                 TrackRow(
                     track = track,
+                    index = index,
                     targetDeck = targetDeck,
                     showLoad = track.readable,
                     checked = track.id in selected,
@@ -556,26 +560,18 @@ private fun ColumnScope.DownloadedPane(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (tracks.isNotEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TriStateCheckbox(state = selectionState, onClick = { toggleAll() })
-                Text(
-                    stringResource(R.string.select_all),
-                    modifier = Modifier.clickable { toggleAll() },
-                )
-                Text(
-                    stringResource(R.string.selected_count, chosen.size),
-                    modifier = Modifier.padding(start = 12.dp).weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            SelectionToolbar(
+                selectionState = selectionState,
+                selectedCount = chosen.size,
+                onToggleAll = { toggleAll() },
+            ) {
                 Button(
                     onClick = {
                         onPlaylist(chosen)
                         selected = emptySet()
                     },
                     enabled = chosen.isNotEmpty(),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(
                         stringResource(
@@ -584,7 +580,11 @@ private fun ColumnScope.DownloadedPane(
                     )
                 }
                 if (!playlistTarget) {
-                    TextButton(onClick = { onQueue(chosen) }, enabled = chosen.isNotEmpty()) {
+                    TextButton(
+                        onClick = { onQueue(chosen) },
+                        enabled = chosen.isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Text(stringResource(R.string.to_queue))
                     }
                 }
@@ -599,10 +599,26 @@ private fun ColumnScope.DownloadedPane(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (jobs.isNotEmpty()) {
-                Text(stringResource(R.string.downloads_section), style = MaterialTheme.typography.titleMedium)
-                jobs.forEach { job ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.downloads_section),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (jobs.any { it.error == null }) {
+                        TextButton(onClick = { graph.drive.cancelAllDownloads() }) {
+                            Text(stringResource(R.string.download_stop_all))
+                        }
+                    }
+                }
+                jobs.forEachIndexed { index, job ->
                     key(job.id) {
-                        DownloadJobRow(job = job, onRetry = { graph.drive.retryDownload(job.id) })
+                        DownloadJobRow(
+                            job = job,
+                            index = index,
+                            onRetry = { graph.drive.retryDownload(job.id) },
+                            onStop = { graph.drive.cancelDownload(job.id) },
+                        )
                     }
                 }
             }
@@ -610,13 +626,15 @@ private fun ColumnScope.DownloadedPane(
                 if (jobs.isNotEmpty()) {
                     Text(stringResource(R.string.downloaded_section), style = MaterialTheme.typography.titleMedium)
                 }
-                tracks.forEach { track ->
+                tracks.forEachIndexed { index, track ->
                     key(track.id) {
                         val focused = track.id == focusTrackId
                         val available = track.readable && !track.playUri.isNullOrBlank()
                         FocusAnchor(focused = focused, highlight = false) {
                             DownloadedTrackRow(
                                 track = track,
+                                index = index,
+                                focused = focused,
                                 checked = track.id in selected,
                                 available = available,
                                 onChecked = { on ->
@@ -647,6 +665,8 @@ private fun ColumnScope.DownloadedPane(
 @Composable
 private fun DownloadedTrackRow(
     track: TrackEntity,
+    index: Int,
+    focused: Boolean,
     checked: Boolean,
     available: Boolean,
     onChecked: (Boolean) -> Unit,
@@ -655,11 +675,19 @@ private fun DownloadedTrackRow(
     onLoad: ((DeckId) -> Unit)?,
 ) {
     var confirmRemove by remember { mutableStateOf(false) }
+    val graph = LocalGraph.current
+    val damagedText = stringResource(R.string.file_damaged)
+    val damaged = TrackFileStatus.normalize(track.fileStatus) == TrackFileStatus.DAMAGED
     Row(
-        Modifier.fillMaxWidth().clickable { onChecked(!checked) },
+        Modifier.fillMaxWidth().background(listRowColor(index, focused)).clickable {
+            if (damaged) graph.engine.showBanner(damagedText) else onChecked(!checked)
+        },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = checked, onCheckedChange = onChecked)
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { if (damaged) graph.engine.showBanner(damagedText) else onChecked(it) },
+        )
         Text(
             track.title,
             modifier = Modifier.weight(1.4f).padding(end = 8.dp),
@@ -677,15 +705,24 @@ private fun DownloadedTrackRow(
             )
         }
         Text(formatClock(track.durationMs), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
-        if (!available) {
-            Text(
+        when {
+            damaged -> Text(
+                damagedText,
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            !available -> Text(
                 stringResource(R.string.unavailable),
                 modifier = Modifier.padding(end = 8.dp),
                 maxLines = 1,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (onLoad != null) LoadButtons(onLoad)
+        if (onLoad != null) LoadButtons { deck ->
+            if (damaged) graph.engine.showBanner(damagedText) else onLoad(deck)
+        }
         if (onReanalyze != null) {
             IconButton(onClick = onReanalyze) {
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reanalyze_track))
@@ -712,10 +749,16 @@ private fun DownloadedTrackRow(
 }
 
 @Composable
-private fun DownloadJobRow(job: app.weddingcue.drive.DownloadJob, onRetry: () -> Unit) {
+private fun DownloadJobRow(
+    job: app.weddingcue.drive.DownloadJob,
+    index: Int,
+    onRetry: () -> Unit,
+    onStop: () -> Unit,
+) {
     Column(
         Modifier
             .fillMaxWidth()
+            .background(listRowColor(index))
             .padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -744,6 +787,9 @@ private fun DownloadJobRow(job: app.weddingcue.drive.DownloadJob, onRetry: () ->
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (job.error == null) {
+                TextButton(onClick = onStop) { Text(stringResource(R.string.download_stop)) }
             }
         }
         if (job.error != null) {
@@ -793,8 +839,8 @@ private fun ColumnScope.DrivePane(
         }
     }
     val visible = drive.entries.filter { query.isBlank() || it.name.contains(query, true) }
-    val folders = visible.filter { it.folder }
-    val files = visible.filter { !it.folder }
+    val folders = visible.filter { it.folder }.distinctBy { it.id }
+    val files = visible.filter { !it.folder }.distinctBy { it.id }
     val chosen = files.filter { it.id in selected }
     val selectionState = when {
         files.isEmpty() || chosen.isEmpty() -> ToggleableState.Off
@@ -809,101 +855,74 @@ private fun ColumnScope.DrivePane(
         selected = emptySet()
         go()
     }
-    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DriveSetupButton()
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!drive.online) {
+            DriveSetupButton()
             Text(stringResource(R.string.drive_need_network))
             return@Column
         }
         if (drive.email == null) {
-            Button(onClick = { signIn.launch(graph.drive.signInIntent()) }) {
+            DriveSetupButton()
+            Button(
+                onClick = { signIn.launch(graph.drive.signInIntent()) },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
                 Text(stringResource(R.string.drive_connect))
             }
             drive.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             return@Column
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(drive.email ?: "", modifier = Modifier.weight(1f))
-            TextButton(onClick = graph.drive::disconnect) { Text(stringResource(R.string.drive_disconnect)) }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (drive.canGoUp) {
-                TextButton(onClick = { leaveFolder(graph.drive::up) }) { Text("↑") }
-            }
-            Text(
-                drive.folderName,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        DriveToolbar(
+            folderName = drive.folderName,
+            canGoUp = drive.canGoUp,
+            selectionState = selectionState,
+            selectedCount = chosen.size,
+            showSelection = files.isNotEmpty(),
+            playlistTarget = playlistTarget,
+            downloadEnabled = chosen.any { !it.downloaded },
+            actionsEnabled = chosen.isNotEmpty(),
+            loadDeck = chosen.singleOrNull()?.takeIf { it.downloaded }?.let { only ->
+                { deck: DeckId -> onLoad(LibraryRepository.driveId(only.id), deck) }
+            },
+            onUp = { leaveFolder(graph.drive::up) },
+            onToggleAll = { toggleAll() },
+            onDownload = { startDownloads(chosen) },
+            onPlaylist = {
+                onPlaylist(chosen)
+                selected = emptySet()
+            },
+            onQueue = { onQueue(chosen) },
+        )
         drive.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (drive.loading) Text(stringResource(R.string.scanning))
-        if (files.isNotEmpty()) {
+        if (drive.pendingDownloads > 0) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TriStateCheckbox(state = selectionState, onClick = { toggleAll() })
-                Text(
-                    stringResource(R.string.select_all),
-                    modifier = Modifier.clickable { toggleAll() },
-                )
-                Text(
-                    stringResource(R.string.selected_count, chosen.size),
-                    modifier = Modifier.padding(start = 12.dp).weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = { startDownloads(chosen) },
-                    enabled = chosen.any { !it.downloaded },
-                ) { Text(stringResource(R.string.download)) }
-                Button(
-                    onClick = {
-                        onPlaylist(chosen)
-                        selected = emptySet()
-                    },
-                    enabled = chosen.isNotEmpty(),
-                ) {
-                    Text(
-                        stringResource(
-                            if (playlistTarget) R.string.add_selected else R.string.to_playlist,
-                        ),
-                    )
-                }
-                if (!playlistTarget) {
-                    TextButton(onClick = { onQueue(chosen) }, enabled = chosen.isNotEmpty()) {
-                        Text(stringResource(R.string.to_queue))
-                    }
-                }
-                val only = chosen.singleOrNull()
-                if (only != null && only.downloaded) {
-                    LoadButtons { onLoad(LibraryRepository.driveId(only.id), it) }
-                }
-            }
-            if (drive.pendingDownloads > 0) {
                 Text(
                     stringResource(R.string.download_waiting, drive.pendingDownloads),
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                TextButton(onClick = { graph.drive.cancelAllDownloads() }) {
+                    Text(stringResource(R.string.download_stop_all))
+                }
             }
         }
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(1),
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            folders.forEach { entry ->
+            itemsIndexed(folders, key = { _, entry -> entry.id }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, entry ->
                 Surface(
-                    modifier = Modifier.fillMaxWidth().clickable {
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
                         leaveFolder { graph.drive.openFolder(entry.id, entry.name) }
                     },
                     shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = listRowColor(index),
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
@@ -927,34 +946,51 @@ private fun ColumnScope.DrivePane(
                     }
                 }
             }
-            files.forEach { entry ->
+            itemsIndexed(files, key = { _, entry -> entry.id }) { index, entry ->
                 FocusAnchor(focused = entry.id == focusFileId) {
-                DriveFileRow(
-                    entry = entry,
-                    checked = entry.id in selected,
-                    download = drive.downloads[entry.id],
-                    onChecked = { on ->
-                        selected = if (on) selected + entry.id else selected - entry.id
-                    },
-                    onRetry = { startDownloads(listOf(entry)) },
-                )
+                    val job = drive.jobs.firstOrNull { it.id == entry.id }
+                    DriveFileRow(
+                        entry = entry,
+                        index = index,
+                        focused = entry.id == focusFileId,
+                        checked = entry.id in selected,
+                        download = drive.downloads[entry.id],
+                        pending = job != null && job.error == null,
+                        onChecked = { on ->
+                            selected = if (on) selected + entry.id else selected - entry.id
+                        },
+                        onRetry = { startDownloads(listOf(entry)) },
+                        onStop = { graph.drive.cancelDownload(entry.id) },
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DriveFileRow(
     entry: DriveEntry,
+    index: Int,
+    focused: Boolean,
     checked: Boolean,
     download: app.weddingcue.drive.DownloadState?,
+    pending: Boolean,
     onChecked: (Boolean) -> Unit,
     onRetry: () -> Unit,
+    onStop: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
+    var showFullName by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().background(listRowColor(index, focused))) {
         Row(
-            Modifier.fillMaxWidth().clickable { onChecked(!checked) },
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .combinedClickable(
+                    onClick = { onChecked(!checked) },
+                    onLongClick = { showFullName = true },
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Checkbox(checked = checked, onCheckedChange = onChecked)
@@ -976,6 +1012,7 @@ private fun DriveFileRow(
                     )
                     TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
                 }
+                pending -> TextButton(onClick = onStop) { Text(stringResource(R.string.download_stop)) }
                 entry.downloaded -> Text(
                     stringResource(R.string.source_downloaded),
                     style = MaterialTheme.typography.bodySmall,
@@ -984,15 +1021,31 @@ private fun DriveFileRow(
                 )
             }
         }
-        if (download != null && download.error == null) {
-            LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth())
+        if ((download != null && download.error == null) || pending) {
+            LinearProgressIndicator(
+                progress = { download?.progress?.coerceIn(0f, 1f) ?: 0f },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
+    }
+    if (showFullName) {
+        AlertDialog(
+            onDismissRequest = { showFullName = false },
+            title = { Text(stringResource(R.string.file_full_name)) },
+            text = { Text(entry.name) },
+            confirmButton = {
+                TextButton(onClick = { showFullName = false }) {
+                    Text(stringResource(R.string.drive_setup_close))
+                }
+            },
+        )
     }
 }
 
 @Composable
 private fun TrackRow(
     track: TrackEntity,
+    index: Int,
     targetDeck: DeckId?,
     showLoad: Boolean,
     checked: Boolean,
@@ -1001,11 +1054,19 @@ private fun TrackRow(
     onDelete: ((TrackEntity) -> Unit)?,
     onReanalyze: (() -> Unit)? = null,
 ) {
+    val graph = LocalGraph.current
+    val damagedText = stringResource(R.string.file_damaged)
+    val damaged = TrackFileStatus.normalize(track.fileStatus) == TrackFileStatus.DAMAGED
     Row(
-        Modifier.fillMaxWidth().clickable { onChecked(!checked) }.padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().background(listRowColor(index)).clickable {
+            if (damaged) graph.engine.showBanner(damagedText) else onChecked(!checked)
+        }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = checked, onCheckedChange = onChecked)
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { if (damaged) graph.engine.showBanner(damagedText) else onChecked(it) },
+        )
         Text(
             track.title,
             modifier = Modifier.weight(1.4f).padding(end = 8.dp),
@@ -1024,6 +1085,13 @@ private fun TrackRow(
         }
         Text(formatClock(track.durationMs), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
         when {
+            damaged -> Text(
+                damagedText,
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
             !track.readable -> Text(
                 stringResource(R.string.unreadable),
                 modifier = Modifier.padding(end = 8.dp),
@@ -1037,7 +1105,9 @@ private fun TrackRow(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (showLoad) LoadButtons { onLoad(track, it) }
+        if (showLoad) LoadButtons { deck ->
+            if (damaged) graph.engine.showBanner(damagedText) else onLoad(track, deck)
+        }
         if (onReanalyze != null) {
             IconButton(onClick = onReanalyze) {
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reanalyze_track))
@@ -1072,7 +1142,214 @@ private fun TrackFacts(track: TrackEntity) {
 
 @Composable
 private fun TabButton(label: String, selected: Boolean, onClick: () -> Unit) {
-    if (selected) Button(onClick = onClick) { Text(label) } else OutlinedButton(onClick = onClick) { Text(label) }
+    val modifier = Modifier.heightIn(min = 48.dp)
+    if (selected) {
+        Button(onClick = onClick, modifier = modifier) { Text(label, maxLines = 1) }
+    } else {
+        OutlinedButton(onClick = onClick, modifier = modifier) { Text(label, maxLines = 1) }
+    }
+}
+
+@Composable
+private fun LibraryHeader(
+    tab: LibraryTab,
+    downloadedLabel: String,
+    query: String,
+    driveEmail: String?,
+    onBack: () -> Unit,
+    onTab: (LibraryTab) -> Unit,
+    onQuery: (String) -> Unit,
+    onReanalyze: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    val tabs: @Composable () -> Unit = {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TabButton(stringResource(R.string.source_tablet), tab == LibraryTab.TABLET) { onTab(LibraryTab.TABLET) }
+            TabButton(stringResource(R.string.source_drive), tab == LibraryTab.DRIVE) { onTab(LibraryTab.DRIVE) }
+            TabButton(downloadedLabel, tab == LibraryTab.DOWNLOADED) { onTab(LibraryTab.DOWNLOADED) }
+        }
+    }
+    val search: @Composable (Modifier) -> Unit = { modifier ->
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQuery,
+            modifier = modifier.heightIn(min = 48.dp),
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.search)) },
+        )
+    }
+    val reanalyze: @Composable () -> Unit = {
+        IconButton(onClick = onReanalyze, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reanalyze_library))
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 840.dp) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BackTitle(stringResource(R.string.library), onBack)
+                tabs()
+                search(Modifier.weight(1f).widthIn(min = 120.dp))
+                if (tab == LibraryTab.DRIVE && driveEmail != null) {
+                    DriveAccountButton(email = driveEmail, onDisconnect = onDisconnect)
+                }
+                reanalyze()
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    BackTitle(stringResource(R.string.library), onBack)
+                    Spacer(Modifier.weight(1f))
+                    if (tab == LibraryTab.DRIVE && driveEmail != null) {
+                        DriveAccountButton(email = driveEmail, onDisconnect = onDisconnect)
+                    }
+                    reanalyze()
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    tabs()
+                    search(Modifier.weight(1f).widthIn(min = 96.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DriveAccountButton(email: String, onDisconnect: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var setup by remember { mutableStateOf(false) }
+    IconButton(onClick = { open = true }, modifier = Modifier.size(48.dp)) {
+        Icon(Icons.Filled.AccountCircle, contentDescription = stringResource(R.string.google_account))
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(stringResource(R.string.google_account)) },
+            text = { Text(email) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        open = false
+                        onDisconnect()
+                    },
+                ) { Text(stringResource(R.string.drive_disconnect)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        open = false
+                        setup = true
+                    },
+                ) { Text(stringResource(R.string.drive_setup_button)) }
+            },
+        )
+    }
+    if (setup) DriveSetupDialog(onDismiss = { setup = false })
+}
+
+@Composable
+private fun SelectionToolbar(
+    selectionState: ToggleableState,
+    selectedCount: Int,
+    onToggleAll: () -> Unit,
+    leading: @Composable () -> Unit = {},
+    actions: @Composable () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        leading()
+        TriStateCheckbox(state = selectionState, onClick = onToggleAll)
+        Text(
+            stringResource(R.string.select_all),
+            modifier = Modifier.clickable(onClick = onToggleAll),
+        )
+        Text(
+            stringResource(R.string.selected_count, selectedCount),
+            modifier = Modifier.padding(start = 8.dp).weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        actions()
+    }
+}
+
+@Composable
+private fun DriveToolbar(
+    folderName: String,
+    canGoUp: Boolean,
+    selectionState: ToggleableState,
+    selectedCount: Int,
+    showSelection: Boolean,
+    playlistTarget: Boolean,
+    downloadEnabled: Boolean,
+    actionsEnabled: Boolean,
+    loadDeck: ((DeckId) -> Unit)?,
+    onUp: () -> Unit,
+    onToggleAll: () -> Unit,
+    onDownload: () -> Unit,
+    onPlaylist: () -> Unit,
+    onQueue: () -> Unit,
+) {
+    SelectionToolbar(
+        selectionState = selectionState,
+        selectedCount = selectedCount,
+        onToggleAll = onToggleAll,
+        leading = {
+            if (canGoUp) {
+                IconButton(onClick = onUp, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowUp,
+                        contentDescription = stringResource(R.string.drive_folder_up),
+                    )
+                }
+            }
+            Text(
+                folderName,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.widthIn(max = 220.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+    ) {
+        if (showSelection) {
+            Button(
+                onClick = onDownload,
+                enabled = downloadEnabled,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text(stringResource(R.string.download), maxLines = 1) }
+            Button(
+                onClick = onPlaylist,
+                enabled = actionsEnabled,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    stringResource(if (playlistTarget) R.string.add_selected else R.string.to_playlist),
+                    maxLines = 1,
+                )
+            }
+            if (!playlistTarget) {
+                TextButton(
+                    onClick = onQueue,
+                    enabled = actionsEnabled,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(stringResource(R.string.to_queue), maxLines = 1) }
+            }
+            if (loadDeck != null) LoadButtons(loadDeck)
+        }
+    }
 }
 
 private fun matches(track: TrackEntity, query: String): Boolean {

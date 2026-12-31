@@ -67,6 +67,63 @@ JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeLoadWithAnalysi
   return dj_load_with_analysis(asEngine(handle), deck, utf.c_str(), bpm, key, beatOffset);
 }
 
+JNIEXPORT jlong JNICALL Java_app_weddingcue_engine_DjEngine_nativeAiffOpen(JNIEnv* env, jobject, jstring path) {
+  const std::string utf = jstringToUtf8(env, path);
+  return reinterpret_cast<jlong>(dj_aiff_pcm_open(utf.c_str()));
+}
+
+JNIEXPORT jlongArray JNICALL Java_app_weddingcue_engine_DjEngine_nativeAiffInfo(JNIEnv* env, jobject, jlong handle) {
+  int sampleRate = 0;
+  int channels = 0;
+  int64_t frames = 0;
+  int64_t declared = 0;
+  const int ok = dj_aiff_pcm_info(reinterpret_cast<void*>(handle), &sampleRate, &channels, &frames, &declared);
+  jlong values[5] = {ok, sampleRate, channels, frames, declared};
+  jlongArray out = env->NewLongArray(5);
+  if (out) {
+    env->SetLongArrayRegion(out, 0, 5, values);
+  }
+  return out;
+}
+
+JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeAiffRead(JNIEnv* env, jobject, jlong handle,
+                                                                        jfloatArray out, jint frames) {
+  if (handle == 0 || !out || frames <= 0) {
+    return 0;
+  }
+  const jsize cap = env->GetArrayLength(out);
+  jfloat* samples = env->GetFloatArrayElements(out, nullptr);
+  if (!samples) {
+    return 0;
+  }
+  int channels = 0;
+  dj_aiff_pcm_info(reinterpret_cast<void*>(handle), nullptr, &channels, nullptr, nullptr);
+  if (channels < 1 || (jlong)frames * channels > cap) {
+    env->ReleaseFloatArrayElements(out, samples, JNI_ABORT);
+    return 0;
+  }
+  const int got = dj_aiff_pcm_read(reinterpret_cast<void*>(handle), samples, frames);
+  env->ReleaseFloatArrayElements(out, samples, 0);
+  return got;
+}
+
+JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeAiffClose(JNIEnv*, jobject, jlong handle) {
+  if (handle != 0) {
+    dj_aiff_pcm_close(reinterpret_cast<void*>(handle));
+  }
+}
+
+JNIEXPORT jstring JNICALL Java_app_weddingcue_engine_DjEngine_nativeCheckPlayable(JNIEnv* env, jobject,
+                                                                               jstring path) {
+  const std::string utf = jstringToUtf8(env, path);
+  char reason[160] = {};
+  const int ok = dj_check_playable(utf.c_str(), reason, (int)sizeof(reason));
+  if (ok == 1) {
+    return env->NewStringUTF("");
+  }
+  return env->NewStringUTF(reason[0] ? reason : "unplayable");
+}
+
 JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeAnalyzeFile(
     JNIEnv* env, jobject, jstring path, jfloatArray bpm, jintArray key, jfloatArray beatOffset) {
   const std::string utf = jstringToUtf8(env, path);
@@ -301,6 +358,23 @@ JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeLoaded(JNIEnv*,
   return handle == 0 ? 0 : dj_loaded(asEngine(handle), deck);
 }
 
+JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeSourceLost(JNIEnv*, jobject, jlong handle,
+                                                                         jint deck) {
+  return handle == 0 ? 0 : dj_source_lost(asEngine(handle), deck);
+}
+
+JNIEXPORT jint JNICALL Java_app_weddingcue_engine_DjEngine_nativeSourceLostReason(JNIEnv*, jobject,
+                                                                               jlong handle, jint deck) {
+  return handle == 0 ? 0 : dj_source_lost_reason(asEngine(handle), deck);
+}
+
+JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeDebugInjectReadFailure(
+    JNIEnv*, jobject, jlong handle, jint deck, jdouble seconds) {
+  if (handle != 0) {
+    dj_debug_inject_read_failure(asEngine(handle), deck, seconds);
+  }
+}
+
 JNIEXPORT jstring JNICALL Java_app_weddingcue_engine_DjEngine_nativeLastError(JNIEnv* env, jobject) {
   const char* err = dj_last_error();
   return env->NewStringUTF(err ? err : "");
@@ -325,6 +399,39 @@ JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeGetLevel(JNIEnv
   if (peakDb && env->GetArrayLength(peakDb) > 0) {
     env->SetFloatArrayRegion(peakDb, 0, 1, &peak);
   }
+}
+
+JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeRtAllocReset(JNIEnv*, jobject) {
+  extern void dj_rt_alloc_reset(void);
+  dj_rt_alloc_reset();
+}
+
+JNIEXPORT jlong JNICALL Java_app_weddingcue_engine_DjEngine_nativeRtAllocCount(JNIEnv*, jobject) {
+  extern uint64_t dj_rt_alloc_count(void);
+  return (jlong)dj_rt_alloc_count();
+}
+
+JNIEXPORT void JNICALL Java_app_weddingcue_engine_DjEngine_nativeGapReset(JNIEnv*, jobject, jlong handle) {
+  extern void dj_gap_reset(DjEngine);
+  if (handle != 0) {
+    dj_gap_reset(asEngine(handle));
+  }
+}
+
+JNIEXPORT jintArray JNICALL Java_app_weddingcue_engine_DjEngine_nativeGapGet(JNIEnv* env, jobject,
+                                                                          jlong handle) {
+  extern void dj_gap_get(DjEngine, uint32_t*, int*, int*);
+  uint32_t maxUs = 0;
+  int over12 = 0, over24 = 0;
+  if (handle != 0) {
+    dj_gap_get(asEngine(handle), &maxUs, &over12, &over24);
+  }
+  jint vals[3] = {(jint)maxUs, over12, over24};
+  jintArray out = env->NewIntArray(3);
+  if (out) {
+    env->SetIntArrayRegion(out, 0, 3, vals);
+  }
+  return out;
 }
 
 JNIEXPORT jintArray JNICALL Java_app_weddingcue_engine_DjEngine_nativeStreamInfo(JNIEnv* env, jobject,

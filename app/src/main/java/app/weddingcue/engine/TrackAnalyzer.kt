@@ -11,8 +11,10 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import app.weddingcue.data.AppDatabase
+import app.weddingcue.data.TrackFileStatus
 import app.weddingcue.data.WaveformStore
 import app.weddingcue.engine.MixMath
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteOrder
@@ -58,6 +60,8 @@ class TrackAnalyzer(
     private val handler = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private var draining = false
+    private val nativeEngine = DjEngine()
+    private val access = EngineTrackAccess(context.applicationContext)
 
     fun enqueue(trackId: String) {
         enqueueAll(listOf(trackId))
@@ -85,7 +89,12 @@ class TrackAnalyzer(
         while (true) {
             val id = if (queue.isEmpty()) null else queue.removeFirst()
             if (id == null) break
-            val previousBeat = runCatching { analyze(id) }.getOrNull()
+            val previousBeat = try {
+                analyze(id)
+            } catch (_: Exception) {
+                markDamaged(id, "exception")
+                null
+            }
             pending.remove(id)
             publishRemaining()
             main.post { onDone?.invoke(id, previousBeat) }
@@ -102,14 +111,25 @@ class TrackAnalyzer(
     private fun analyze(trackId: String): Long? {
         val track = kotlinx.coroutines.runBlocking { db.tracks().get(trackId) } ?: return null
         val previousBeat = track.firstBeatMs
-        val uriValue = track.playUri ?: return previousBeat
-        val decoded = decode(Uri.parse(uriValue))
+        val uriValue = track.playUri ?: run {
+            markDamaged(trackId, "missing_uri", track)
+            return previousBeat
+        }
+        val uri = Uri.parse(uriValue)
+        val stamp = stamp(uri, track.sizeBytes, track.modifiedMs)
+        if (TrackFileStatus.normalize(track.fileStatus) == TrackFileStatus.DAMAGED &&
+            !TrackFileStatus.fileChanged(stamp.size, stamp.modifiedMs, track.checkedSizeBytes, track.checkedModifiedMs)
+        ) {
+            return previousBeat
+        }
+        val nativeReason = nativePlayableReason(uri)
+        if (nativeReason != null) {
+            markDamaged(trackId, nativeReason, track, stamp)
+            return previousBeat
+        }
+        val decoded = decode(uri)
         if (decoded == null) {
-            if (!track.gridLocked) {
-                kotlinx.coroutines.runBlocking {
-                    db.tracks().updateAnalysis(trackId, null, null, null, "failed", false, 0L, "", 0, false, true, track.gridLocked)
-                }
-            }
+            markDamaged(trackId, "decode_failed", track, stamp)
             return previousBeat
         }
         WaveformStore.save(context, trackId, WaveformAnalysis.encode(decoded.waveform))
@@ -141,11 +161,13 @@ class TrackAnalyzer(
         }
         val kept = mergeAnalysis(track.gridLocked, stored, measured)
         kotlinx.coroutines.runBlocking {
+            val latestPeak = db.tracks().get(trackId)?.peak
             db.tracks().updateAnalysis(
                 id = trackId,
                 bpm = kept?.bpm,
                 firstBeatMs = kept?.firstBeatMs,
                 rms = decoded.rms,
+                peak = latestPeak ?: decoded.peak,
                 state = "ready",
                 readable = true,
                 durationMs = decoded.durationMs,
@@ -154,12 +176,80 @@ class TrackAnalyzer(
                 downbeatConfident = kept?.downbeatConfident ?: false,
                 tempoStable = kept?.tempoStable ?: true,
                 gridLocked = track.gridLocked,
+                fileStatus = TrackFileStatus.OK,
+                fileStatusReason = null,
+                checkedSizeBytes = stamp.size,
+                checkedModifiedMs = stamp.modifiedMs,
             )
         }
         return previousBeat
     }
 
+    /** Native load-decoder check used by analysis and instrumented tests. */
+    fun checkPlayable(uri: Uri): String? = nativePlayableReason(uri)
+
+    private fun nativePlayableReason(uri: Uri): String? {
+        var opened = try {
+            access.open(uri)
+        } catch (_: Exception) {
+            return "open_failed"
+        }
+        try {
+            var reason = nativeEngine.checkPlayable(opened.path)
+            if (reason.isNotEmpty() && opened.usedFdPath) {
+                opened.close()
+                opened = access.copyToCache(uri)
+                reason = nativeEngine.checkPlayable(opened.path)
+            }
+            return reason.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            return "native_failed"
+        } finally {
+            opened.close()
+        }
+    }
+
+    private fun markDamaged(
+        trackId: String,
+        reason: String,
+        track: app.weddingcue.data.TrackEntity? = null,
+        stamp: Stamp? = null,
+    ) {
+        val current = track ?: kotlinx.coroutines.runBlocking { db.tracks().get(trackId) } ?: return
+        val checked = stamp ?: Stamp(current.sizeBytes, current.modifiedMs)
+        kotlinx.coroutines.runBlocking {
+            db.tracks().updateFileStatus(
+                id = trackId,
+                fileStatus = TrackFileStatus.DAMAGED,
+                fileStatusReason = reason.take(80),
+                checkedSizeBytes = checked.size,
+                checkedModifiedMs = checked.modifiedMs,
+                analysisState = "failed",
+                readable = current.playUri != null,
+            )
+        }
+    }
+
+    private data class Stamp(val size: Long, val modifiedMs: Long)
+
+    private fun stamp(uri: Uri, fallbackSize: Long, fallbackModified: Long): Stamp {
+        if (uri.scheme == "file") {
+            val file = File(uri.path ?: return Stamp(fallbackSize, fallbackModified))
+            return Stamp(file.length(), file.lastModified())
+        }
+        val size = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: fallbackSize
+        }.getOrDefault(fallbackSize)
+        val modified = runCatching {
+            androidx.documentfile.provider.DocumentFile.fromSingleUri(context, uri)?.lastModified()
+        }.getOrNull()?.takeIf { it > 0L } ?: fallbackModified
+        return Stamp(if (size > 0L) size else fallbackSize, modified)
+    }
+
     private fun decode(uri: Uri): Decoded? {
+        if (looksLikeAiff(uri)) {
+            return decodeAiff(uri)
+        }
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(context, uri, null)
@@ -227,6 +317,7 @@ class TrackAnalyzer(
         var beatLow = Biquad.lowpass(sampleRate, 140.0)
         var sampleCount = 0L
         var loudest = LoudestWindow((sampleRate * MixMath.LOUDNESS_WINDOW_MS / 1000).coerceAtLeast(1))
+        val peakMeter = TrackPeakMeter()
         val key = MusicalKey.Collector()
         val decoderName = codec.name
         Log.i(
@@ -304,6 +395,7 @@ class TrackAnalyzer(
                             if (sampleCount == 0L) {
                                 buckets = WaveformBuckets(sampleRate)
                                 loudest = LoudestWindow((sampleRate * MixMath.LOUDNESS_WINDOW_MS / 1000).coerceAtLeast(1))
+                                peakMeter.reset()
                             }
                             split = BandSplit(sampleRate)
                             beatLow = Biquad.lowpass(sampleRate, 140.0)
@@ -314,7 +406,9 @@ class TrackAnalyzer(
                             while (index + channels <= count) {
                                 var mixed = 0f
                                 for (channel in 0 until channels) {
-                                    mixed += buffer.float
+                                    val sample = buffer.float
+                                    peakMeter.observe(sample)
+                                    mixed += sample
                                     index++
                                 }
                                 take(mixed / channels)
@@ -323,12 +417,14 @@ class TrackAnalyzer(
                             val count = info.size / 2
                             var index = 0
                             while (index + channels <= count) {
-                                var mixed = 0
+                                var mixed = 0f
                                 for (channel in 0 until channels) {
-                                    mixed += buffer.short.toInt()
+                                    val sample = buffer.short / 32768f
+                                    peakMeter.observe(sample)
+                                    mixed += sample
                                     index++
                                 }
-                                take((mixed / channels) / 32768f)
+                                take(mixed / channels)
                             }
                         }
                     }
@@ -344,6 +440,7 @@ class TrackAnalyzer(
         if (sampleCount == 0L) return null
         val durationMs = if (durationUs > 0) durationUs / 1000L else sampleCount * 1000L / sampleRate
         val rms = loudest.finish()
+        val peak = peakMeter.peak()
         return Decoded(
             buckets.finish(),
             bass.toFloatArray(),
@@ -351,6 +448,7 @@ class TrackAnalyzer(
             midHop.toFloatArray(),
             highHop.toFloatArray(),
             rms,
+            peak,
             durationMs,
             hopMs,
             key.finish(),
@@ -365,6 +463,157 @@ class TrackAnalyzer(
                 durationUs = durationUs,
             ),
         )
+    }
+
+    private fun looksLikeAiff(uri: Uri): Boolean {
+        val head = ByteArray(12)
+        val read = try {
+            val input = if (uri.scheme == "file") {
+                uri.path?.let { File(it).inputStream() }
+            } else {
+                context.contentResolver.openInputStream(uri)
+            }
+            input?.use { stream ->
+                var got = 0
+                while (got < head.size) {
+                    val n = stream.read(head, got, head.size - got)
+                    if (n < 0) break
+                    got += n
+                }
+                got
+            } ?: 0
+        } catch (_: Exception) {
+            0
+        }
+        if (read < 12) return false
+        if (head[0] != 'F'.code.toByte() || head[1] != 'O'.code.toByte() ||
+            head[2] != 'R'.code.toByte() || head[3] != 'M'.code.toByte()
+        ) {
+            return false
+        }
+        val form = String(head, 8, 4, Charsets.US_ASCII)
+        return form == "AIFF" || form == "AIFC"
+    }
+
+    /**
+     * AIFF analysis uses the native decoder. MediaCodec does not open AIFF.
+     * Peak is the loudest channel sample. The analysis sample is the average of
+     * every channel, matching the MediaCodec path used by the other formats.
+     */
+    private fun decodeAiff(uri: Uri): Decoded? {
+        var opened = try {
+            access.open(uri)
+        } catch (_: Exception) {
+            return null
+        }
+        var handle = nativeEngine.aiffOpen(opened.path)
+        if (handle == 0L && opened.usedFdPath) {
+            opened.close()
+            opened = try {
+                access.copyToCache(uri)
+            } catch (_: Exception) {
+                return null
+            }
+            handle = nativeEngine.aiffOpen(opened.path)
+        }
+        if (handle == 0L) {
+            opened.close()
+            return null
+        }
+        try {
+            val info = nativeEngine.aiffInfo(handle)
+            if (info.size < 5 || info[0] == 0L) return null
+            val sampleRate = info[1].toInt().coerceAtLeast(1)
+            val channels = info[2].toInt().coerceAtLeast(1)
+            val declaredFrames = info[4]
+            val buckets = WaveformBuckets(sampleRate)
+            val split = BandSplit(sampleRate)
+            val hop = max(1, sampleRate / 200)
+            val hopMs = hop * 1000f / sampleRate
+            val bass = ArrayList<Float>(16_384)
+            val lowHop = ArrayList<Float>(16_384)
+            val midHop = ArrayList<Float>(16_384)
+            val highHop = ArrayList<Float>(16_384)
+            var bassAcc = 0.0
+            var lowAcc = 0.0
+            var midAcc = 0.0
+            var highAcc = 0.0
+            var bassCount = 0
+            var beatLow = Biquad.lowpass(sampleRate, 140.0)
+            var sampleCount = 0L
+            val loudest = LoudestWindow((sampleRate * MixMath.LOUDNESS_WINDOW_MS / 1000).coerceAtLeast(1))
+            val peakMeter = TrackPeakMeter()
+            val key = MusicalKey.Collector()
+            fun take(sample: Float) {
+                val low = split.low(sample)
+                val mid = split.mid(sample)
+                val high = split.high(sample)
+                key.push(sample, sampleRate)
+                buckets.push(sample, low, mid, high)
+                loudest.push(sample)
+                bassAcc += abs(beatLow.process(sample)).toDouble()
+                lowAcc += abs(low).toDouble()
+                midAcc += abs(mid).toDouble()
+                highAcc += abs(high).toDouble()
+                bassCount++
+                sampleCount++
+                if (bassCount >= hop) {
+                    bass.add((bassAcc / bassCount).toFloat())
+                    lowHop.add((lowAcc / bassCount).toFloat())
+                    midHop.add((midAcc / bassCount).toFloat())
+                    highHop.add((highAcc / bassCount).toFloat())
+                    bassAcc = 0.0
+                    lowAcc = 0.0
+                    midAcc = 0.0
+                    highAcc = 0.0
+                    bassCount = 0
+                }
+            }
+            val block = 1024
+            val buf = FloatArray(block * channels)
+            while (true) {
+                val got = nativeEngine.aiffRead(handle, buf, block)
+                if (got <= 0) break
+                var index = 0
+                repeat(got) {
+                    var mixed = 0f
+                    for (channel in 0 until channels) {
+                        val sample = buf[index++]
+                        peakMeter.observe(sample)
+                        mixed += sample
+                    }
+                    take(mixed / channels)
+                }
+            }
+            if (sampleCount == 0L) return null
+            val durationFrames = if (declaredFrames > 0L) declaredFrames else sampleCount
+            val durationMs = durationFrames * 1000L / sampleRate
+            return Decoded(
+                buckets.finish(),
+                bass.toFloatArray(),
+                lowHop.toFloatArray(),
+                midHop.toFloatArray(),
+                highHop.toFloatArray(),
+                loudest.finish(),
+                peakMeter.peak(),
+                durationMs,
+                hopMs,
+                key.finish(),
+                "aiff-native",
+                DecodeTrace(
+                    encoderDelay = null,
+                    encoderPadding = null,
+                    outputEncoderDelay = null,
+                    outputEncoderPadding = null,
+                    firstPresentationTimeUs = null,
+                    decodedFrames = sampleCount,
+                    durationUs = durationMs * 1000L,
+                ),
+            )
+        } finally {
+            nativeEngine.aiffClose(handle)
+            opened.close()
+        }
     }
 
     /** Same decode and grid the library uses. The platform output is not trimmed again. */
@@ -386,6 +635,7 @@ class TrackAnalyzer(
         val midHop: FloatArray,
         val highHop: FloatArray,
         val rms: Float,
+        val peak: Float,
         val durationMs: Long,
         val hopMs: Float,
         val musicalKey: String,
@@ -399,4 +649,22 @@ class TrackAnalyzer(
     companion object {
         private const val TAG = "WeddingCue"
     }
+}
+
+/** Whole-track sample peak on the analysis decode: max absolute channel sample. */
+internal class TrackPeakMeter {
+    var samplePeak: Float = 0f
+        private set
+
+    fun reset() {
+        samplePeak = 0f
+    }
+
+    fun observe(sample: Float) {
+        if (!sample.isFinite()) return
+        val amplitude = abs(sample)
+        if (amplitude > samplePeak) samplePeak = amplitude
+    }
+
+    fun peak(): Float = samplePeak
 }

@@ -53,7 +53,7 @@ You can:
 - Control the same buttons from that USB device, or from a Bluetooth controller. Bluetooth can also carry the music to a speaker. The controller and the speaker are chosen separately.
 - Use the app in Hungarian or English, and in a dark or a light theme.
 
-Songs must be mp3 or wav files. Files from Google Drive are copied onto the tablet first. After that, they play from the tablet with no network.
+Songs must be mp3, wav, or aiff files. Files from Google Drive are copied onto the tablet first. After that, they play from the tablet with no network.
 
 Music keeps playing when the screen turns off, and when you switch to another app. A set of about 4 hours is the goal on this tablet. There is a setting to keep the screen awake, and it starts turned off. It only keeps the screen on while WeddingCue is the app in front.
 
@@ -153,7 +153,7 @@ It does not remember which mode you were in, or which songs were loaded on the d
 
 ## Google Drive
 
-Drive is optional. Songs that are already on the tablet do not need any of this. You only do these steps if you want to browse Google Drive inside WeddingCue and copy mp3 or wav files onto the tablet.
+Drive is optional. Songs that are already on the tablet do not need any of this. You only do these steps if you want to browse Google Drive inside WeddingCue and copy mp3, wav, or aiff files onto the tablet.
 
 WeddingCue does not stream. It downloads a file into the tablet, then plays that copy. It can only see files. It does not change or delete anything in Drive.
 
@@ -204,7 +204,7 @@ The menu name depends on the age of the console. It is either **APIs & Services 
 
    `https://www.googleapis.com/auth/drive.file`
 
-   The first one lets WeddingCue see and download mp3 and wav files. The other two are only for the settings backup: one hidden file on the Google account, and one `WeddingCue-backup.json` file in Drive. Do not tick a scope that says the app can change or delete every file in Drive.
+   The first one lets WeddingCue see and download mp3, wav, and aiff files. The other two are only for the settings backup: one hidden file on the Google account, and one `WeddingCue-backup.json` file in Drive. Do not tick a scope that says the app can change or delete every file in Drive.
 9. Save. If there is a **Save and continue**, click through until the consent screen is stored.
 10. Open **Audience**, or the **Test users** step. Under **Test users**, click **Add users**.
 11. Type the Gmail address that will sign in on the tablet. That is the account that owns the music. Click **Add**, then **Save**.
@@ -320,7 +320,7 @@ The id is copied into the app at build time. An app that is already on the table
    You can also open **Library**, then **Google Drive**, then **Connect**. Both buttons start the same sign-in.
 5. Pick the Gmail address you added as a test user. If Google shows a warning that the app is not verified, that is normal in Testing. Choose **Continue** or **Advanced**, then continue, and allow the Drive permission.
 6. Come back to WeddingCue. The Google account line should show that email.
-7. Open **Library**, then **Google Drive**. You should see **My Drive**. Tap a folder. Only folders, mp3 files, and wav files are listed.
+7. Open **Library**, then **Google Drive**. You should see **My Drive**. Tap a folder. Only folders, mp3 files, wav files, and aiff files are listed.
 8. Tap **Download** on one song. A progress line appears. When it finishes, open **Downloaded**. The song is there, and **To A** and **To B** are available. Load it and press play.
 
 Until the download finishes, that Drive row cannot be loaded onto a deck.
@@ -384,7 +384,7 @@ Restore asks you to confirm, because it replaces the settings, playlists, queue,
 A short check on the pretend tablet:
 
 1. Open **Settings**. Switch the language to English, then back to Hungarian. Switch the theme to light, then back to dark. Each change should happen straight away.
-2. Open **Library**, then **On tablet**, and add a folder that contains an mp3 or a wav. Load it on deck A and press play. You should hear it.
+2. Open **Library**, then **On tablet**, and add a folder that contains an mp3, a wav, or an aiff. Load it on deck A and press play. You should hear it.
 3. Load a second song on deck B. Move the crossfader from left to right. The sound should move from A to B.
 4. Tap an empty cue pad, then tap it again. The song should jump back to that place.
 5. Open **Playlists**, create a list, add two songs, and start it. Turn **Auto mix** on and set **Overlap** to 8. Near the end of the first song, the next song should start on the other deck.
@@ -462,13 +462,7 @@ The same three checks run on GitHub for every pull request. The workflow file is
 Tablet tests are a separate command. `connectedDebugAndroidTest` does not accept `--tests`. On Windows, in PowerShell, with the tablet connected:
 
 ```
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.EncoderDelayTest"
-```
-
-One method, for example the Sonic tempo step:
-
-```
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2Sonic"
+.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.DjEngineSmokeTest"
 ```
 
 The quotes are required in PowerShell. The debug app id is `app.weddingcue.debug`, so this does not uninstall a Play release of `app.weddingcue`.
@@ -521,7 +515,7 @@ In a separate PowerShell window, from the project root, run:
 
 ```powershell
 adb logcat -c
-adb logcat -s T2 TEMPO2 TEMPO3 TEMPO5 WaveformClock | Out-File -Encoding utf8 meresek.txt
+adb logcat -s WeddingCueEngine WaveformClock | Out-File -Encoding utf8 meresek.txt
 ```
 
 The window will appear to be waiting while collecting logs. Stop it with Ctrl+C; the file is fully written when collection stops. In Windows PowerShell, `>` writes UTF-16, so use `Out-File -Encoding utf8` instead.
@@ -531,32 +525,26 @@ The window will appear to be waiting while collecting logs. Stop it with Ctrl+C;
 In another PowerShell window, from the project root, run these one at a time. `connectedDebugAndroidTest` does **not** accept `--tests`. Quote the runner argument in PowerShell and separate a method name with `#`.
 
 ```powershell
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.EncoderDelayTest"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2Sonic"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo2AudioTrack"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo3VinylAudioTrack"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo3MasterTempoAudioTrack"
-.\gradlew.bat :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=app.weddingcue.TempoProbeTest#tempo5"
+.\gradlew.bat :app:connectedDebugAndroidTest
 ```
 
-| Test | What it measures | Approximate time | Logcat tag |
-| --- | --- | --- | --- |
-| `EncoderDelayTest` | Encoder delay and grid/player agreement across five formats, within ±2 ms | 2 minutes | `T2` |
-| `tempo2Sonic` | Sonic reaction time. It logs the result and does not fail the 300 ms bar | 2 minutes | `TEMPO2` |
-| `tempo2AudioTrack` | AudioTrack reaction time. Median must be ≤ 300 ms | 2 minutes | `TEMPO2` |
-| `tempo3VinylAudioTrack`, `tempo3MasterTempoAudioTrack` | Tempo accuracy on the AudioTrack path. Two minutes at rate 1.00, then ten minutes. The logged error is raw minus that baseline | 12 minutes each | `TEMPO3` |
-| `tempo5` | Two-deck sync lock on the AudioTrack path | 10 minutes | `TEMPO5` |
+| Test | What it checks |
+| --- | --- |
+| `DjEngineSmokeTest` | Native library loads and create/destroy works |
+| `DjEngineLoadTest` | Load, play, and reload two tablet tracks |
+| `DjEngineControlTest` | Play, sync helpers, keylock, and loop on the native engine |
+| `DjEngineRapidReloadTest` | Rapid alternating loads leave the last requested track |
 
 ### 6. Results
 
 - HTML: `app\build\reports\androidTests\connected\debug\index.html`
 - XML: `app\build\outputs\androidTest-results\connected\`
-- Logcat tags: `T2`, `TEMPO2`, `TEMPO3`, `TEMPO5`, `WaveformClock`.
+- Logcat tags: `WeddingCueEngine`, `WaveformClock`.
 
 Each run overwrites the previous report. Save it after each run, using a different destination name each time:
 
 ```powershell
-Copy-Item .\app\build\reports\androidTests\connected\debug -Destination .\test-report-EncoderDelayTest -Recurse
+Copy-Item .\app\build\reports\androidTests\connected\debug -Destination .\test-report-connected -Recurse
 ```
 
 ## License / Licenc

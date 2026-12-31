@@ -46,6 +46,7 @@ import app.weddingcue.LocalGraph
 import app.weddingcue.R
 import app.weddingcue.data.PlaylistSummary
 import app.weddingcue.data.ResolvedEntry
+import app.weddingcue.data.TrackFileStatus
 import app.weddingcue.engine.LoadPlace
 import app.weddingcue.model.DeckId
 import app.weddingcue.model.PlaylistSort
@@ -90,6 +91,7 @@ private fun PlaylistIndex(onOpen: (String) -> Unit, onBack: () -> Unit, onPlayer
         Column(Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BackTitle(stringResource(R.string.playlists_title), onBack)
             AnalysisProgress()
+            EngineBanner()
             MixControls(queue = false)
             Button(onClick = { creating = true }) { Text(stringResource(R.string.new_playlist)) }
             if (lists.isEmpty()) Text(stringResource(R.string.empty_playlists))
@@ -257,6 +259,7 @@ private fun PlaylistDetail(
                 }
             }
             AnalysisProgress()
+            EngineBanner()
             if (entries.isNotEmpty()) {
                 Row(
                     Modifier
@@ -336,10 +339,15 @@ private fun PlaylistDetail(
                             },
                         ) {
                             if (entry.available) {
+                                val damagedText = stringResource(R.string.file_damaged)
                                 LoadButtons { deck ->
-                                    graph.engine.rememberLoad(LoadPlace.Playlist(id, entry.entryId))
-                                    graph.engine.loadTrack(deck, entry.trackId)
-                                    onLoaded()
+                                    if (TrackFileStatus.normalize(entry.fileStatus) == TrackFileStatus.DAMAGED) {
+                                        graph.engine.showBanner(damagedText)
+                                    } else {
+                                        graph.engine.rememberLoad(LoadPlace.Playlist(id, entry.entryId))
+                                        graph.engine.loadTrack(deck, entry.trackId)
+                                        if (TrackFileStatus.normalize(entry.fileStatus) == TrackFileStatus.OK) onLoaded()
+                                    }
                                 }
                             }
                         }
@@ -447,8 +455,15 @@ fun EntryRow(
             )
         }
         Text(formatClock(entry.durationMs), modifier = Modifier.padding(end = 8.dp), maxLines = 1)
-        if (!entry.available) {
-            Text(
+        when {
+            TrackFileStatus.normalize(entry.fileStatus) == TrackFileStatus.DAMAGED -> Text(
+                stringResource(R.string.file_damaged),
+                modifier = Modifier.padding(end = 8.dp),
+                maxLines = 1,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            !entry.available -> Text(
                 stringResource(R.string.unavailable),
                 modifier = Modifier.padding(end = 8.dp),
                 maxLines = 1,

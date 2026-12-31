@@ -108,8 +108,12 @@ import kotlin.math.sin
 fun DriveSetupButton() {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = true }) { Text(stringResource(R.string.drive_setup_button)) }
-    if (!open) return
-    Dialog(onDismissRequest = { open = false }) {
+    if (open) DriveSetupDialog(onDismiss = { open = false })
+}
+
+@Composable
+fun DriveSetupDialog(onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f),
@@ -120,7 +124,7 @@ fun DriveSetupButton() {
                     Text(stringResource(R.string.drive_setup_intro))
                     Text(stringResource(R.string.drive_setup_steps), modifier = Modifier.padding(top = 12.dp))
                 }
-                TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) {
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
                     Text(stringResource(R.string.drive_setup_close))
                 }
             }
@@ -189,8 +193,9 @@ private fun DeckSummary(label: String, deck: DeckUi, modifier: Modifier) {
     } else {
         stringResource(R.string.stopped_short)
     }
+    val emergency = if (deck.sourceLost) " · ${stringResource(R.string.emergency_loop_short)}" else ""
     Text(
-        text = "$label · $title · $state",
+        text = "$label · $title · $state$emergency",
         modifier = modifier,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -487,6 +492,19 @@ fun AnalysisProgress() {
         color = MaterialTheme.colorScheme.primary,
         style = MaterialTheme.typography.titleMedium,
     )
+}
+
+@Composable
+fun EngineBanner() {
+    val graph = LocalGraph.current
+    val ui by graph.engine.ui.collectAsState()
+    val banner = ui.banner ?: return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(banner, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = { graph.engine.dismissBanner() }) {
+            Text(stringResource(R.string.confirm))
+        }
+    }
 }
 
 @Composable

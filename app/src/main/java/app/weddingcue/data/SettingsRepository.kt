@@ -51,8 +51,6 @@ data class PersistedSettings(
     val masterTempoA: Boolean = true,
     val masterTempoB: Boolean = true,
     val invertTempoFader: Boolean = true,
-    val audioTrackTempo: Boolean = true,
-    val audioTrackTempoChosen: Boolean = false,
     val glideTempoAfterMix: Boolean = false,
 ) {
     companion object {
@@ -90,8 +88,6 @@ data class PersistedSettings(
             masterTempoA = true,
             masterTempoB = true,
             invertTempoFader = true,
-            audioTrackTempo = true,
-            audioTrackTempoChosen = false,
             glideTempoAfterMix = false,
         )
     }
@@ -259,11 +255,6 @@ class SettingsRepository(context: Context) {
         emit()
     }
 
-    fun setAudioTrackTempo(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_AUDIO_TRACK_TEMPO, enabled).apply()
-        emit()
-    }
-
     fun setGlideTempoAfterMix(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_GLIDE_TEMPO, enabled).apply()
         emit()
@@ -358,7 +349,6 @@ class SettingsRepository(context: Context) {
             .putFloat(KEY_CH_B, mixer.channelB)
             .putFloat(KEY_CROSS, mixer.crossfader)
             .putFloat(KEY_MASTER, mixer.master)
-            .putBoolean(KEY_AUDIO_TRACK_TEMPO, saved.audioTrackTempo)
             .putString(KEY_WAVEFORM_STYLE, saved.waveformStyle.name)
             .putString(KEY_PLAYHEAD_PLACE, saved.playheadPlace.name)
             .apply()
@@ -449,12 +439,6 @@ class SettingsRepository(context: Context) {
             masterTempoA = prefs.getBoolean(KEY_MASTER_A, true),
             masterTempoB = prefs.getBoolean(KEY_MASTER_B, true),
             invertTempoFader = prefs.getBoolean(KEY_INVERT_FADER, true),
-            audioTrackTempo = if (prefs.contains(KEY_AUDIO_TRACK_TEMPO)) {
-                prefs.getBoolean(KEY_AUDIO_TRACK_TEMPO, true)
-            } else {
-                true
-            },
-            audioTrackTempoChosen = prefs.contains(KEY_AUDIO_TRACK_TEMPO),
             glideTempoAfterMix = prefs.getBoolean(KEY_GLIDE_TEMPO, false),
         )
     }
@@ -518,7 +502,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_MASTER_A = "master_tempo_a"
         private const val KEY_MASTER_B = "master_tempo_b"
         private const val KEY_INVERT_FADER = "invert_tempo_fader"
-        private const val KEY_AUDIO_TRACK_TEMPO = "audio_track_tempo"
         private const val KEY_GLIDE_TEMPO = "glide_tempo_after_mix"
 
         private fun tempoRange(stored: String?): TempoRange =

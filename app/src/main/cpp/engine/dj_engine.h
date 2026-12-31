@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 /* Dart FFI resolves these via dlsym on the main executable. They must stay
  * globally visible and must not be stripped from Release/TestFlight builds. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -77,12 +79,33 @@ DJ_FFI_EXPORT int dj_analyze_file(const char* path, float* bpm, int* key, float*
 /** Length in seconds from the file header / decoder. Does not decode PCM. */
 DJ_FFI_EXPORT double dj_file_duration(const char* path);
 
+/**
+ * Full-file decode with the load-time StreamingDecoder.
+ * Returns 1 when playable. On failure writes a short reason into [reason].
+ */
+DJ_FFI_EXPORT int dj_check_playable(const char* path, char* reason, int reason_len);
+
+/** Open an AIFF for analysis. Null when the file is not a readable AIFF. */
+DJ_FFI_EXPORT void* dj_aiff_pcm_open(const char* path);
+DJ_FFI_EXPORT int dj_aiff_pcm_info(void* handle, int* sample_rate, int* channels,
+                                   int64_t* frames, int64_t* declared_frames);
+/** Interleaved float frames at the file channel count. Returns frames read. */
+DJ_FFI_EXPORT int dj_aiff_pcm_read(void* handle, float* out, int frames);
+DJ_FFI_EXPORT void dj_aiff_pcm_close(void* handle);
+
 /** Load PCM and apply previously cached analysis (skips BPM/key). bpm<=0 runs a full analyze. */
 DJ_FFI_EXPORT int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm, int key,
                                         float beat_offset);
 
 /** Null-terminated reason for the last failed dj_load / open, or "". */
 DJ_FFI_EXPORT const char* dj_last_error(void);
+
+/** 1 when the playing source is lost and the emergency loop is armed or running. */
+DJ_FFI_EXPORT int dj_source_lost(DjEngine engine, int deck);
+/** 0 none, 1 read, 2 decode, 3 injected test failure. */
+DJ_FFI_EXPORT int dj_source_lost_reason(DjEngine engine, int deck);
+/** Debug/test only. No-op in release builds. Position is seconds on the deck. */
+DJ_FFI_EXPORT void dj_debug_inject_read_failure(DjEngine engine, int deck, double seconds);
 
 #ifdef __cplusplus
 }

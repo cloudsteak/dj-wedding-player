@@ -3,6 +3,7 @@ package app.weddingcue.drive
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.os.SystemClock
 import android.util.Log
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -28,10 +29,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 data class DriveEntry(
     val id: String,
@@ -39,6 +40,7 @@ data class DriveEntry(
     val folder: Boolean,
     val sizeBytes: Long,
     val downloaded: Boolean,
+    val mimeType: String = "",
 )
 
 data class DownloadState(val progress: Float, val error: String?)
@@ -78,10 +80,12 @@ class DriveClient(
     private val downloads = HashMap<String, DownloadState>()
     private val catalog = HashMap<String, DriveEntry>()
     private val downloadQueue = ArrayDeque<DriveEntry>()
+    private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
     private var activeDownloadId: String? = null
     private var activeEntry: DriveEntry? = null
     @Volatile private var pausedOutsideApp = false
     @Volatile private var activeConnection: HttpURLConnection? = null
+    private val progressGate = ProgressGate(DriveByteCopy.PROGRESS_INTERVAL_MS)
     private val flow = MutableStateFlow(
         DriveUi(null, true, false, "", false, emptyList(), emptyMap(), emptyList(), null, null, 0),
     )
@@ -138,12 +142,39 @@ class DriveClient(
 
     fun retryDownload(id: String) {
         val entry = catalog[id] ?: return
+        cancelledIds.remove(id)
         downloads.remove(id)
         if (id == activeDownloadId || downloadQueue.any { it.id == id }) {
             publish(downloads = downloads.toMap())
             return
         }
         download(entry)
+    }
+
+    fun cancelDownload(id: String) {
+        cancelledIds.add(id)
+        val queued = downloadQueue.filter { it.id == id }
+        downloadQueue.removeAll { it.id == id }
+        downloads.remove(id)
+        if (id == activeDownloadId) {
+            activeConnection?.disconnect()
+        } else {
+            val entry = queued.firstOrNull() ?: catalog[id]
+            if (entry != null) deletePartial(entry)
+            catalog.remove(id)
+            cancelledIds.remove(id)
+        }
+        persistQueue()
+        publish(downloads = downloads.toMap())
+        if (activeDownloadId == null) pumpDownloads()
+    }
+
+    fun cancelAllDownloads() {
+        val ids = LinkedHashSet<String>()
+        activeDownloadId?.let(ids::add)
+        downloadQueue.forEach { ids.add(it.id) }
+        downloads.filter { it.value.error == null }.keys.forEach(ids::add)
+        ids.forEach(::cancelDownload)
     }
 
     fun pauseOutsideApp() {
@@ -255,6 +286,7 @@ class DriveClient(
 
     fun download(entry: DriveEntry) {
         if (entry.folder) return
+        cancelledIds.remove(entry.id)
         catalog[entry.id] = entry
         if (entry.id == activeDownloadId || downloadQueue.any { it.id == entry.id }) return
         if (!online()) {
@@ -312,13 +344,20 @@ class DriveClient(
         scope.launch {
             val result = runCatching { save(entry) }
             result.onSuccess {
+                cancelledIds.remove(entry.id)
                 downloads.remove(entry.id)
                 catalog.remove(entry.id)
                 raw = raw.map { if (it.id == entry.id) it.copy(downloaded = true) else it }
                 publish(entries = raw, downloads = downloads.toMap())
                 onLibraryChanged?.invoke()
             }.onFailure { error ->
-                if (pausedOutsideApp || error.message == "paused") {
+                if (cancelledIds.contains(entry.id) || error.message == "cancelled") {
+                    deletePartial(entry)
+                    downloads.remove(entry.id)
+                    catalog.remove(entry.id)
+                    cancelledIds.remove(entry.id)
+                    publish(downloads = downloads.toMap())
+                } else if (pausedOutsideApp || error.message == "paused") {
                     val partial = partialBytes(entry)
                     if (partial > 0L && entry.sizeBytes > 0L) {
                         downloads[entry.id] = DownloadState(
@@ -353,6 +392,7 @@ class DriveClient(
             activeEntry = null
             activeConnection = null
             persistQueue()
+            publish(downloads = downloads.toMap())
             pumpDownloads()
         }
     }
@@ -364,7 +404,7 @@ class DriveClient(
     }
 
     private suspend fun save(entry: DriveEntry) = withContext(Dispatchers.IO) {
-        val file = library.cacheFile(entry.id, entry.name)
+        val file = library.cacheFile(entry.id, entry.name, entry.mimeType)
         file.parentFile?.mkdirs()
         var keepPartial = false
         try {
@@ -374,10 +414,13 @@ class DriveClient(
                 existing = 0L
             }
             if (entry.sizeBytes > 0 && existing >= entry.sizeBytes && existing > 0L) {
+                if (cancelledIds.contains(entry.id)) error("cancelled")
                 finishDownload(entry, file)
                 return@withContext
             }
+            progressGate.allow(0L, force = true)
             var token = token()
+            if (cancelledIds.contains(entry.id)) error("cancelled")
             var connection = followGet(mediaUrl(entry.id), token, existing.takeIf { it > 0L })
             activeConnection = connection
             if (connection.responseCode == 401) {
@@ -386,6 +429,10 @@ class DriveClient(
                 connection.disconnect()
                 connection = followGet(mediaUrl(entry.id), token, existing.takeIf { it > 0L })
                 activeConnection = connection
+            }
+            if (cancelledIds.contains(entry.id)) {
+                connection.disconnect()
+                error("cancelled")
             }
             if (pausedOutsideApp) {
                 keepPartial = true
@@ -417,35 +464,35 @@ class DriveClient(
             val cap = if (declared > 0) declared + 1024 * 1024 else MAX_DOWNLOAD_BYTES
             val total = declared.coerceAtLeast(1L)
             connection.inputStream.use { input ->
-                FileOutputStream(file, append).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    var readSum = existing
-                    while (true) {
-                        if (pausedOutsideApp) {
-                            keepPartial = true
-                            error("paused")
+                DriveByteCopy.copyToFile(
+                    input = input,
+                    file = file,
+                    append = append,
+                    already = existing,
+                    expectedTotal = if (declared > 0) declared else 0L,
+                    maxBytes = cap,
+                    stopReason = {
+                        when {
+                            cancelledIds.contains(entry.id) -> "cancelled"
+                            pausedOutsideApp -> "paused"
+                            else -> null
                         }
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        readSum += read
-                        if (readSum > cap) {
-                            output.close()
-                            file.delete()
-                            error("drive")
-                        }
-                        output.write(buffer, 0, read)
-                        val progress = (readSum.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                        downloads[entry.id] = DownloadState(progress, null)
-                        withContext(Dispatchers.Main) { publish(downloads = downloads.toMap()) }
-                    }
-                }
+                    },
+                    deleteOnStop = { reason -> reason != "paused" },
+                    onProgress = { readSum ->
+                        publishDownloadProgress(entry.id, readSum, total, readSum >= total)
+                    },
+                )
             }
             connection.disconnect()
+            if (cancelledIds.contains(entry.id)) error("cancelled")
             finishDownload(entry, file)
         } catch (error: Throwable) {
-            if (!keepPartial && error.message != "paused") {
-                // Keep partial bytes for network/auth failures so retry can resume.
-                if (error.message == "drive" && file.exists() && entry.sizeBytes > 0 && file.length() > entry.sizeBytes) {
+            if (cancelledIds.contains(entry.id) || error.message == "cancelled") {
+                file.delete()
+            } else if (!keepPartial && error.message != "paused") {
+                // A failed transfer must not stay in the cache. Pause keeps its partial.
+                if (file.exists() && entry.sizeBytes > 0L && file.length() < entry.sizeBytes) {
                     file.delete()
                 }
             }
@@ -455,21 +502,43 @@ class DriveClient(
         }
     }
 
+    private fun publishDownloadProgress(id: String, readSum: Long, total: Long, force: Boolean) {
+        if (!progressGate.allow(SystemClock.elapsedRealtime(), force)) return
+        val progress = (readSum.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        scope.launch {
+            if (activeDownloadId != id) return@launch
+            downloads[id] = DownloadState(progress, null)
+            publish(downloads = downloads.toMap())
+        }
+    }
+
+    private fun deletePartial(entry: DriveEntry) {
+        runCatching { library.cacheFile(entry.id, entry.name, entry.mimeType).delete() }
+    }
+
     private suspend fun finishDownload(entry: DriveEntry, file: java.io.File) {
         val track = library.ensureDriveTrack(entry.id, entry.name, file.length(), Uri.fromFile(file).toString(), true)
+        val tagged = if (app.weddingcue.data.AudioFormats.isAiff(entry.name, null) || looksLikeAiff(file)) {
+            runCatching { file.inputStream().use { app.weddingcue.data.AiffTags.read(it) } }.getOrNull()
+        } else {
+            null
+        }
+        val fallbackTitle = entry.name.substringBeforeLast('.').ifBlank { entry.name }
         val updated = track.copy(
             playUri = Uri.fromFile(file).toString(),
             downloaded = true,
             readable = true,
             sizeBytes = file.length(),
-            title = entry.name.substringBeforeLast('.').ifBlank { entry.name },
+            title = tagged?.title ?: fallbackTitle,
+            artist = tagged?.artist ?: track.artist,
+            durationMs = tagged?.durationMs?.takeIf { it > 0L } ?: track.durationMs,
             fileName = entry.name,
         )
         library.markDownloaded(updated)
     }
 
     private fun partialBytes(entry: DriveEntry): Long {
-        val file = runCatching { library.cacheFile(entry.id, entry.name) }.getOrNull() ?: return 0L
+        val file = runCatching { library.cacheFile(entry.id, entry.name, entry.mimeType) }.getOrNull() ?: return 0L
         return if (file.exists()) file.length() else 0L
     }
 
@@ -477,6 +546,7 @@ class DriveClient(
         val out = ArrayList<DownloadJob>()
         val seen = HashSet<String>()
         fun add(entry: DriveEntry, active: Boolean) {
+            if (cancelledIds.contains(entry.id)) return
             if (!seen.add(entry.id)) return
             val state = downloads[entry.id]
             val partial = if (state == null) partialBytes(entry) else 0L
@@ -508,6 +578,7 @@ class DriveClient(
         val items = ArrayList<DriveEntry>()
         val seen = HashSet<String>()
         fun add(entry: DriveEntry) {
+            if (cancelledIds.contains(entry.id)) return
             if (!seen.add(entry.id)) return
             items.add(entry)
         }
@@ -523,7 +594,8 @@ class DriveClient(
                 JSONObject()
                     .put("id", entry.id)
                     .put("name", entry.name)
-                    .put("sizeBytes", entry.sizeBytes),
+                    .put("sizeBytes", entry.sizeBytes)
+                    .put("mimeType", entry.mimeType),
             )
         }
         prefs.edit().putString(KEY_QUEUE, array.toString()).apply()
@@ -544,6 +616,7 @@ class DriveClient(
                 folder = false,
                 sizeBytes = item.optLong("sizeBytes", 0L),
                 downloaded = false,
+                mimeType = item.optString("mimeType"),
             )
         }
         return out
@@ -553,17 +626,22 @@ class DriveClient(
         val parent = DriveSecurity.fileId(folderId) ?: return@withContext emptyList()
         val query = "'$parent' in parents and trashed = false and (" +
             "mimeType = 'application/vnd.google-apps.folder' or " +
-            "mimeType = 'audio/mpeg' or mimeType = 'audio/wav' or mimeType = 'audio/x-wav')"
+            "mimeType = 'audio/mpeg' or mimeType = 'audio/wav' or mimeType = 'audio/x-wav' or " +
+            "mimeType = 'audio/aiff' or mimeType = 'audio/x-aiff' or " +
+            "mimeType = 'audio/aifc' or mimeType = 'audio/x-aifc' or " +
+            "name contains '.aif' or name contains '.aifc')"
         val found = ArrayList<DriveEntry>()
+        val seenIds = HashSet<String>()
+        val seenPages = HashSet<String>()
         var page: String? = null
         var guard = 0
-        while (guard++ < 8) {
+        while (guard++ < 50) {
             val url = buildString {
                 append("https://www.googleapis.com/drive/v3/files?pageSize=100&orderBy=folder,name")
                 append("&fields=nextPageToken,files(id,name,mimeType,size)")
                 append("&q=")
                 append(URLEncoder.encode(query, "UTF-8"))
-                if (page != null && page.length <= 512) {
+                if (page != null) {
                     append("&pageToken=")
                     append(URLEncoder.encode(page, "UTF-8"))
                 }
@@ -575,6 +653,7 @@ class DriveClient(
                 for (index in 0 until files.length()) {
                     val file = files.getJSONObject(index)
                     val id = file.getString("id")
+                    if (!seenIds.add(id)) continue
                     val name = file.optString("name")
                     val mime = file.optString("mimeType")
                     val folder = mime == "application/vnd.google-apps.folder"
@@ -586,10 +665,14 @@ class DriveClient(
                         folder = folder,
                         sizeBytes = file.optLong("size", 0L),
                         downloaded = existing?.downloaded == true && library.uriExists(existing.playUri.orEmpty()),
+                        mimeType = mime,
                     )
                 }
             }
-            page = json.optString("nextPageToken").takeIf { it.isNotBlank() } ?: break
+            val next = json.optString("nextPageToken").takeIf { it.isNotBlank() } ?: break
+            val token = DriveSecurity.pageToken(next) ?: break
+            if (!seenPages.add(token)) break
+            page = token
         }
         found
     }
@@ -661,9 +744,26 @@ class DriveClient(
     }
 
     private fun isAudioName(name: String, mime: String): Boolean {
-        val lower = name.lowercase()
-        return lower.endsWith(".mp3") || lower.endsWith(".wav") ||
-            mime == "audio/mpeg" || mime == "audio/wav" || mime == "audio/x-wav"
+        return app.weddingcue.data.AudioFormats.isRecognized(name, mime)
+    }
+
+    private fun looksLikeAiff(file: java.io.File): Boolean {
+        val head = ByteArray(12)
+        val got = runCatching {
+            file.inputStream().use { input ->
+                var n = 0
+                while (n < head.size) {
+                    val read = input.read(head, n, head.size - n)
+                    if (read < 0) break
+                    n += read
+                }
+                n
+            }
+        }.getOrDefault(0)
+        if (got < 12) return false
+        if (String(head, 0, 4, Charsets.US_ASCII) != "FORM") return false
+        val form = String(head, 8, 4, Charsets.US_ASCII)
+        return form == "AIFF" || form == "AIFC"
     }
 
     suspend fun saveBackup(account: Boolean, json: String) = withContext(Dispatchers.IO) {

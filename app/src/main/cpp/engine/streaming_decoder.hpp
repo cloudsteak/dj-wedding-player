@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "aiff_decoder.hpp"
 #include "ebur128.h"
 #include "last_error.hpp"
 
@@ -22,10 +23,11 @@
 #endif
 
 struct StreamingDecoder {
-  enum class Kind { None, Wav, Mp3, Flac, Opus, Vorbis, M4a };
+  enum class Kind { None, Wav, Aiff, Mp3, Flac, Opus, Vorbis, M4a };
 
   Kind kind = Kind::None;
   drwav wav{};
+  AiffDecoder aiff{};
   drmp3 mp3{};
   drflac* flac = nullptr;
   OggOpusFile* opus = nullptr;
@@ -36,7 +38,13 @@ struct StreamingDecoder {
   unsigned channels = 0;
   unsigned sampleRate = 0;
   uint64_t totalFrames = 0;
+  // COMM frame count when it can differ from the frames actually present.
+  // 0 means the playable check should use totalFrames.
+  uint64_t declaredFrames = 0;
   std::vector<drmp3_seek_point> seekPoints;
+  // Set when a read or seek fails before the declared end. EOF is not an error.
+  bool readError = false;
+  bool reachedEof = false;
 
   StreamingDecoder() = default;
   StreamingDecoder(const StreamingDecoder&) = delete;
@@ -46,6 +54,8 @@ struct StreamingDecoder {
   void close() {
     if (kind == Kind::Wav) {
       drwav_uninit(&wav);
+    } else if (kind == Kind::Aiff) {
+      aiff.close();
     } else if (kind == Kind::Mp3) {
       drmp3_bind_seek_table(&mp3, 0, nullptr);
       drmp3_uninit(&mp3);
@@ -69,7 +79,10 @@ struct StreamingDecoder {
     channels = 0;
     sampleRate = 0;
     totalFrames = 0;
+    declaredFrames = 0;
     seekPoints.clear();
+    readError = false;
+    reachedEof = false;
     std::memset(&wav, 0, sizeof(wav));
     std::memset(&mp3, 0, sizeof(mp3));
   }
@@ -134,6 +147,18 @@ struct StreamingDecoder {
       return false;
     }
 #endif
+    // FORM/AIFF or FORM/AIFC is decided by content, even when the extension is wrong.
+    if (isAiff(head, nHead) || extIs(path, ".aif") || extIs(path, ".aiff") || extIs(path, ".aifc")) {
+      if (tryAiff(path)) {
+        return true;
+      }
+      if (isAiff(head, nHead)) {
+        if (djGetLastError()[0] == '\0') {
+          djSetLastError("Couldn't open this AIFF file.");
+        }
+        return false;
+      }
+    }
     if (isFlac(head, nHead) || extIs(path, ".flac")) {
       if (tryFlac(path)) {
         return true;
@@ -162,6 +187,9 @@ struct StreamingDecoder {
     if (kind == Kind::Wav) {
       return wav.readCursorInPCMFrames;
     }
+    if (kind == Kind::Aiff) {
+      return aiff.tell();
+    }
     if (kind == Kind::Mp3) {
       return mp3.currentPCMFrame;
     }
@@ -188,27 +216,44 @@ struct StreamingDecoder {
   bool hasSeekTable() const { return kind == Kind::Mp3 && !seekPoints.empty(); }
 
   bool seek(uint64_t frame) {
+    bool ok = false;
     if (kind == Kind::Wav) {
-      return drwav_seek_to_pcm_frame(&wav, frame) == DRWAV_TRUE;
-    }
-    if (kind == Kind::Mp3) {
-      return drmp3_seek_to_pcm_frame(&mp3, frame) == DRMP3_TRUE;
-    }
-    if (kind == Kind::Flac && flac) {
-      return drflac_seek_to_pcm_frame(flac, frame) == DRFLAC_TRUE;
-    }
-    if (kind == Kind::Opus && opus) {
-      return op_pcm_seek(opus, (ogg_int64_t)frame) == 0;
-    }
-    if (kind == Kind::Vorbis && vorbis) {
-      return ov_pcm_seek(vorbis.get(), (ogg_int64_t)frame) == 0;
+      ok = drwav_seek_to_pcm_frame(&wav, frame) == DRWAV_TRUE;
+    } else if (kind == Kind::Aiff) {
+      ok = aiff.seek(frame);
+      if (!ok && aiff.readError) {
+        readError = true;
+      }
+    } else if (kind == Kind::Mp3) {
+      ok = drmp3_seek_to_pcm_frame(&mp3, frame) == DRMP3_TRUE;
+    } else if (kind == Kind::Flac && flac) {
+      ok = drflac_seek_to_pcm_frame(flac, frame) == DRFLAC_TRUE;
+    } else if (kind == Kind::Opus && opus) {
+      ok = op_pcm_seek(opus, (ogg_int64_t)frame) == 0;
+    } else if (kind == Kind::Vorbis && vorbis) {
+      ok = ov_pcm_seek(vorbis.get(), (ogg_int64_t)frame) == 0;
     }
 #ifdef __ANDROID__
-    if (kind == Kind::M4a && aac) {
-      return aac->seek(frame);
+    else if (kind == Kind::M4a && aac) {
+      ok = aac->seek(frame);
     }
 #endif
-    return false;
+    if (!ok && totalFrames > 0 && frame + 1 < totalFrames) {
+      readError = true;
+    }
+    if (ok) {
+      reachedEof = false;
+    }
+    return ok;
+  }
+
+  // Interleaved samples at the file channel count. Used by AIFF analysis so
+  // every channel can be averaged the same way MediaCodec analysis does.
+  uint64_t readNative(float* out, uint64_t frames) {
+    if (kind != Kind::Aiff || !out || frames == 0) {
+      return 0;
+    }
+    return readInterleaved(out, frames);
   }
 
   // Always writes interleaved stereo. Returns frames actually read.
@@ -227,6 +272,21 @@ struct StreamingDecoder {
       }
       got += n;
     }
+    if (got < frames) {
+      const uint64_t pos = tell();
+      // More than one second before the declared end is a failure. A short
+      // tail is treated as EOF so a slightly long header does not start the
+      // emergency loop at the end of a healthy track.
+      const bool beforeEnd =
+          totalFrames > 0 && sampleRate > 0 && pos + (uint64_t)sampleRate < totalFrames;
+      if (readError || beforeEnd) {
+        if (beforeEnd) {
+          readError = true;
+        }
+      } else {
+        reachedEof = true;
+      }
+    }
     return got;
   }
 
@@ -235,17 +295,29 @@ struct StreamingDecoder {
   uint64_t readStereoOnce(float* out, uint64_t frames) {
 #ifdef __ANDROID__
     if (kind == Kind::M4a && aac) {
-      return aac->readStereo(out, frames);
+      const uint64_t n = aac->readStereo(out, frames);
+      if (n == 0 && aac->decodeError) {
+        readError = true;
+      }
+      return n;
     }
 #endif
     if (kind == Kind::Opus && opus) {
       if (channels >= 2) {
         const int n = op_read_float_stereo(opus, out, (int)frames * 2);
-        return n < 0 ? 0 : (uint64_t)n;
+        if (n < 0) {
+          readError = true;
+          return 0;
+        }
+        return (uint64_t)n;
       }
       std::vector<float> tmp((size_t)frames);
       const int n = op_read_float(opus, tmp.data(), (int)frames, nullptr);
-      if (n <= 0) {
+      if (n < 0) {
+        readError = true;
+        return 0;
+      }
+      if (n == 0) {
         return 0;
       }
       for (int i = 0; i < n; ++i) {
@@ -256,7 +328,11 @@ struct StreamingDecoder {
     if (kind == Kind::Vorbis && vorbis) {
       float** pcm = nullptr;
       const long n = ov_read_float(vorbis.get(), &pcm, (int)frames, nullptr);
-      if (n <= 0 || !pcm) {
+      if (n < 0) {
+        readError = true;
+        return 0;
+      }
+      if (n == 0 || !pcm) {
         return 0;
       }
       for (long i = 0; i < n; ++i) {
@@ -300,6 +376,10 @@ struct StreamingDecoder {
            b[9] == 'A' && b[10] == 'V' && b[11] == 'E';
   }
 
+  static bool isAiff(const unsigned char* b, size_t n) {
+    return AiffDecoder::looksLikeAiff(b, n);
+  }
+
   static bool isFlac(const unsigned char* b, size_t n) {
     return n >= 4 && b[0] == 'f' && b[1] == 'L' && b[2] == 'a' && b[3] == 'C';
   }
@@ -317,6 +397,8 @@ struct StreamingDecoder {
     switch (k) {
       case Kind::Wav:
         return tryWav(path);
+      case Kind::Aiff:
+        return tryAiff(path);
       case Kind::Flac:
         return tryFlac(path);
       case Kind::Opus:
@@ -342,6 +424,13 @@ struct StreamingDecoder {
   uint64_t readInterleaved(float* out, uint64_t frames) {
     if (kind == Kind::Wav) {
       return drwav_read_pcm_frames_f32(&wav, frames, out);
+    }
+    if (kind == Kind::Aiff) {
+      const uint64_t n = aiff.readInterleaved(out, frames);
+      if (aiff.readError) {
+        readError = true;
+      }
+      return n;
     }
     if (kind == Kind::Flac && flac) {
       return drflac_read_pcm_frames_f32(flac, frames, out);
@@ -369,6 +458,18 @@ struct StreamingDecoder {
     }
     kind = Kind::Wav;
     return acceptOpen(wav.channels, wav.sampleRate, wav.totalPCMFrameCount);
+  }
+
+  bool tryAiff(const char* path) {
+    if (!aiff.open(path)) {
+      if (aiff.error == AiffDecoder::Error::Unsupported) {
+        djSetLastError("unsupported");
+      }
+      return false;
+    }
+    kind = Kind::Aiff;
+    declaredFrames = aiff.declaredFrames;
+    return acceptOpen(aiff.channels, aiff.sampleRate, aiff.totalFrames);
   }
 
   bool tryFlac(const char* path) {
@@ -521,4 +622,145 @@ inline void scanWaveform(StreamingDecoder& dec, int bins, std::vector<float>& wa
       ebur128_destroy(&loudness);
     }
   }
+}
+
+/**
+ * Full-file decode with the same StreamingDecoder the engine uses at load.
+ * Playable means: the decoder opens, at least one frame is decoded, and if the
+ * container declares a length the decoded duration is not shorter than that
+ * length by more than max(1 s, 2%).
+ *
+ * Returns true when playable. On failure, writes a short reason into [reason].
+ */
+inline int mp3FrameBytes(unsigned char b1, unsigned char b2, unsigned char b3) {
+  const int ver = (b2 >> 3) & 3;
+  const int layer = (b2 >> 1) & 3;
+  const int brIdx = (b3 >> 4) & 15;
+  const int srIdx = (b3 >> 2) & 3;
+  const int pad = (b3 >> 1) & 1;
+  if (layer != 1 || brIdx == 0 || brIdx == 15 || srIdx == 3) {
+    return 0;
+  }
+  static const int kMpeg1L3[] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
+  static const int kMpeg2L3[] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160};
+  static const int kSr1[] = {44100, 48000, 32000};
+  static const int kSr2[] = {22050, 24000, 16000};
+  static const int kSr25[] = {11025, 12000, 8000};
+  int br = 0;
+  int sr = 0;
+  int coeff = 144;
+  if (ver == 3) {
+    br = kMpeg1L3[brIdx] * 1000;
+    sr = kSr1[srIdx];
+    coeff = 144;
+  } else if (ver == 2) {
+    br = kMpeg2L3[brIdx] * 1000;
+    sr = kSr2[srIdx];
+    coeff = 72;
+  } else if (ver == 0) {
+    br = kMpeg2L3[brIdx] * 1000;
+    sr = kSr25[srIdx];
+    coeff = 72;
+  } else {
+    return 0;
+  }
+  if (br <= 0 || sr <= 0) {
+    return 0;
+  }
+  return coeff * br / sr + pad;
+}
+
+inline bool mp3TailIncomplete(const char* path) {
+  FILE* f = std::fopen(path, "rb");
+  if (!f) {
+    return true;
+  }
+  if (std::fseek(f, 0, SEEK_END) != 0) {
+    std::fclose(f);
+    return true;
+  }
+  const long size = std::ftell(f);
+  if (size < 4) {
+    std::fclose(f);
+    return true;
+  }
+  const long window = size < 8192 ? size : 8192;
+  std::vector<unsigned char> buf((size_t)window);
+  if (std::fseek(f, size - window, SEEK_SET) != 0 ||
+      std::fread(buf.data(), 1, (size_t)window, f) != (size_t)window) {
+    std::fclose(f);
+    return true;
+  }
+  std::fclose(f);
+  for (long i = window - 4; i >= 0; --i) {
+    if (buf[(size_t)i] == 0xFF && (buf[(size_t)i + 1] & 0xE0) == 0xE0) {
+      const int frame = mp3FrameBytes(buf[(size_t)i], buf[(size_t)i + 1], buf[(size_t)i + 2]);
+      if (frame > 0) {
+        const long start = size - window + i;
+        return start + frame > size;
+      }
+    }
+  }
+  return false;
+}
+
+inline bool checkPlayable(const char* path, char* reason, int reasonLen) {
+  auto fail = [&](const char* code) {
+    if (reason && reasonLen > 0) {
+      std::snprintf(reason, (size_t)reasonLen, "%s", code);
+    }
+    return false;
+  };
+  if (!path || !path[0]) {
+    return fail("missing_path");
+  }
+  djClearLastError();
+  StreamingDecoder dec;
+  if (!dec.open(path)) {
+    const char* err = djGetLastError();
+    if (err && std::strcmp(err, "unsupported") == 0) {
+      return fail("unsupported");
+    }
+    return fail("open_failed");
+  }
+  if (dec.sampleRate == 0 || dec.channels == 0) {
+    return fail("bad_format");
+  }
+  const uint64_t declared = dec.declaredFrames > 0 ? dec.declaredFrames : dec.totalFrames;
+  const unsigned sr = dec.sampleRate;
+  dec.seek(0);
+  constexpr uint64_t kBuf = 4096;
+  std::vector<float> buf((size_t)kBuf * 2);
+  uint64_t decoded = 0;
+  while (true) {
+    const uint64_t got = dec.readStereo(buf.data(), kBuf);
+    if (got == 0) {
+      break;
+    }
+    decoded += got;
+    if (declared > 0 && decoded > declared + (uint64_t)sr * 2) {
+      break;
+    }
+  }
+  if (decoded == 0) {
+    return fail("zero_frames");
+  }
+  if (djGetLastError()[0] != '\0') {
+    return fail("decode_error");
+  }
+  if (declared > 0 && sr > 0) {
+    const double declaredMs = (double)declared * 1000.0 / (double)sr;
+    const double decodedMs = (double)decoded * 1000.0 / (double)sr;
+    const double slackMs = std::max(1000.0, declaredMs * 0.02);
+    if (decodedMs + slackMs < declaredMs) {
+      return fail("truncated");
+    }
+  }
+  if (dec.kind == StreamingDecoder::Kind::Mp3 && mp3TailIncomplete(path)) {
+    return fail("truncated");
+  }
+  if (reason && reasonLen > 0) {
+    reason[0] = '\0';
+  }
+  return true;
 }

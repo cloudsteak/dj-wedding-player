@@ -2,8 +2,10 @@
 
 #include "analyze.hpp"
 #include "biquad.hpp"
+#include "eq3band.hpp"
 #include "id3_meta.hpp"
 #include "last_error.hpp"
+#include "limiter.hpp"
 
 #include "log.hpp"
 #include "signalsmith-stretch.h"
@@ -17,7 +19,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -40,6 +44,9 @@
 #include <vorbis/vorbisfile.h>
 
 #include "chunk_cache.hpp"
+#include "emergency_loop.hpp"
+#include "stretch_bypass.hpp"
+#include "rt_alloc.hpp"
 
 namespace {
 
@@ -52,8 +59,6 @@ constexpr int kMaxStretchInFrames = kMaxCallbackFrames * 2 + 256;
 // hide a bass phase jump at the splice.
 constexpr int kLoopFadeFrames = 512;
 
-constexpr float kEqLowHz = 246.0f;
-constexpr float kEqHighHz = 2484.0f;
 constexpr float kFilterMinHz = 13.0f;
 constexpr float kFilterMaxHz = 22050.0f;
 constexpr float kXfaderTransform = 1.0f;
@@ -86,7 +91,7 @@ inline void xfaderGains(float x, float& gainA, float& gainB) {
 
 struct Deck {
   std::mutex mutex;
-  ChunkCache cache;
+  std::unique_ptr<ChunkCache> cache = std::make_unique<ChunkCache>();
   std::string path;
   int64_t totalFrames = 0;
   int sampleRate = 48000;
@@ -124,10 +129,7 @@ struct Deck {
   TrackLevel level;
   std::atomic<float> liveRms{0.0f};
 
-  LR4 eqLoL, eqLoR;         // LPF @ 246 Hz
-  LR4 eqMidHpL, eqMidHpR;   // HPF @ 246 Hz
-  LR4 eqMidLpL, eqMidLpR;   // LPF @ 2484 Hz
-  LR4 eqHiL, eqHiR;         // HPF @ 2484 Hz
+  Eq3Band eq;
   Biquad filtL, filtR;
 
   // Signalsmith Stretch: tempo change with pitch held (keylock).
@@ -139,6 +141,10 @@ struct Deck {
   double stretchInAccum = 0.0;
   double stretchRead = 0.0;
   std::vector<float> stretchInL, stretchInR, stretchOutL, stretchOutR;
+  std::vector<float> bypassOutL, bypassOutR;
+  StretchBypass stretchBypass;
+  EmergencyLoop emergency;
+  std::vector<float> histL, histR;
 
   // Wrap at loopEnd without a click: over the last kLoopFadeFrames of the
   // loop, crossfade into the run-up before loopStart. The fade lands exactly
@@ -153,8 +159,21 @@ struct Deck {
     const double a = loopStart * sr;
     const double b = loopEnd * sr;
     const double len = b - a;
+    if (emergency.active) {
+      // Source is gone. Read the captured history window at the same step the
+      // deck already uses, so tempo and keylock keep working.
+      int done = 0;
+      double p = pos;
+      while (done < n) {
+        emergency.read(p, L + done, R + done, 1);
+        p += st;
+        p = emergency.wrapPlayhead(p);
+        done += 1;
+      }
+      return p;
+    }
     if (!allowWrap || !loopEnabled || len <= 1.0e-6) {
-      cache.readRun(pos, st, L, R, n, priming);
+      cache->readRun(pos, st, L, R, n, priming);
       return pos + (double)n * st;
     }
     // Stay inside the loop, and only fade from run-up that exists. A loop
@@ -176,9 +195,9 @@ struct Deck {
       const bool fading = fade > 0.0 && pos >= fadeStart;
       int cnt = (int)std::ceil(((fading ? b : fadeStart) - pos) / st);
       cnt = std::max(1, std::min(cnt, n - done));
-      cache.readRun(pos, st, L + done, R + done, cnt, priming);
+      cache->readRun(pos, st, L + done, R + done, cnt, priming);
       if (fading) {
-        cache.readRun(pos - len, st, loopXfL.data(), loopXfR.data(), cnt, priming);
+        cache->readRun(pos - len, st, loopXfL.data(), loopXfR.data(), cnt, priming);
         for (int k = 0; k < cnt; ++k) {
           const float u = clamp01((float)((pos + (double)k * st - fadeStart) / fade));
           L[done + k] = L[done + k] * (1.0f - u) + loopXfL[k] * u;
@@ -194,7 +213,7 @@ struct Deck {
   // Every position you can jump to, re-hinted on each buffer so its chunk
   // stays resident in the cache. That is what makes a cue jump land on
   // decoded audio instead of waiting for the worker.
-  void hintAnchors() {
+  void hintAnchors(bool realtime = false) {
     const int sr = std::max(1, sampleRate);
     ChunkCache::Span spans[3 + kHotCues];
     int n = 0;
@@ -213,18 +232,18 @@ struct Deck {
       spans[n++] = {loopEndFrame - ChunkCache::kChunkFrames,
                     ChunkCache::kChunkFrames * 2};
     }
-    cache.hintEngineSpans(spans, n);
+    cache->hintEngineSpans(spans, n, false, realtime);
   }
 
-  void hintHot() {
+  void hintHot(bool realtime = true) {
     const int sr = std::max(1, sampleRate);
-    cache.setHotFrame((int64_t)playhead);
-    cache.hintEngineFrames((int64_t)playhead, sr);
-    hintAnchors();
+    cache->setHotFrame((int64_t)playhead);
+    cache->hintEngineFrames((int64_t)playhead, sr, false, realtime);
+    hintAnchors(realtime);
   }
 
   void commitJumpTo(double destFrames, bool shiftLoop = false, double loopDelta = 0.0) {
-    cache.jumpTo((int64_t)destFrames);
+    cache->jumpTo((int64_t)destFrames);
     hintAnchors();
     if (shiftLoop) {
       pendingLoopDelta.store(loopDelta);
@@ -243,18 +262,30 @@ struct Deck {
     if (stretcherReady && stretcherSr == sampleRate) {
       return;
     }
+    if (rtAudioActive()) {
+      return;
+    }
     stretcher.presetCheaper(2, (float)sampleRate, true);
     stretcher.setTransposeFactor(1.0f);
     stretcherSr = sampleRate;
     stretcherReady = true;
     stretchInAccum = 0.0;
     stretchPrimed = false;
-    growReadBuffers(stretcher.outputSeekLength(2.0f) + kMaxCallbackFrames * 2 + 256);
+    growReadBuffers(maxReadFrames());
   }
 
   // readLooped crossfades into loopXf, so it must hold as many frames as the
   // stretcher can ever ask for in one go.
   void growReadBuffers(int frames) {
+    // Load and configure run off the audio thread. The callback must already
+    // have these buffers; never resize on the audio path.
+    if (rtAudioActive()) {
+      return;
+    }
+    if ((int)histL.size() < frames) {
+      histL.resize((size_t)frames, 0.0f);
+      histR.resize((size_t)frames, 0.0f);
+    }
     if ((int)stretchInL.size() >= frames) {
       return;
     }
@@ -264,12 +295,48 @@ struct Deck {
     loopXfR.resize((size_t)frames, 0.0f);
   }
 
+  int maxReadFrames() const {
+    if (!stretcherReady) {
+      return kMaxCallbackFrames * 2 + 256;
+    }
+    return stretcher.outputSeekLength(2.0f) + kMaxCallbackFrames * 2 + 256;
+  }
+
+  void maybeEnterEmergency() {
+    if (emergency.active || !cache || !cache->sourceLost()) {
+      return;
+    }
+    emergency.enter(playhead, bpm, cache->sourceLostReason());
+    flushStretcher();
+  }
+
+  void recordHistory(double from, double to) {
+    if (emergency.active || !cache || !loaded) {
+      return;
+    }
+    const int a = (int)std::floor(from);
+    const int b = (int)std::floor(to);
+    int n = b - a;
+    if (n < 1) {
+      return;
+    }
+    if ((int)histL.size() < n) {
+      n = (int)histL.size();
+    }
+    if (n < 1) {
+      return;
+    }
+    cache->readRun((double)a, 1.0, histL.data(), histR.data(), n, true);
+    emergency.pushBlock(histL.data(), histR.data(), n);
+  }
+
   void flushStretcher() {
     if (stretcherReady) {
       stretcher.reset();
     }
     stretchInAccum = 0.0;
     stretchPrimed = false;
+    stretchBypass.reset();
   }
 
   // After reset, Stretch's output lags the input cursor. Prime so the next
@@ -280,7 +347,12 @@ struct Deck {
     if (need < 1) {
       need = 1;
     }
-    growReadBuffers(need);
+    if ((int)stretchInL.size() < need) {
+      need = (int)stretchInL.size();
+    }
+    if (need < 1) {
+      return;
+    }
     stretchRead =
         readLooped(playhead, 1.0, stretchInL.data(), stretchInR.data(), need, loopEnabled, true);
     float* ptrs[2] = {stretchInL.data(), stretchInR.data()};
@@ -289,14 +361,7 @@ struct Deck {
   }
 
   void resetFilters() {
-    eqLoL.reset();
-    eqLoR.reset();
-    eqMidHpL.reset();
-    eqMidHpR.reset();
-    eqMidLpL.reset();
-    eqMidLpR.reset();
-    eqHiL.reset();
-    eqHiR.reset();
+    eq.reset();
     filtL.reset();
     filtR.reset();
   }
@@ -311,17 +376,11 @@ struct Deck {
   }
 
   void rebuildEq(float sr) {
-    eqLoL.lowPass(sr, kEqLowHz);
-    eqLoR.lowPass(sr, kEqLowHz);
-    eqMidHpL.highPass(sr, kEqLowHz);
-    eqMidHpR.highPass(sr, kEqLowHz);
-    eqMidLpL.lowPass(sr, kEqHighHz);
-    eqMidLpR.lowPass(sr, kEqHighHz);
-    eqHiL.highPass(sr, kEqHighHz);
-    eqHiR.highPass(sr, kEqHighHz);
+    eq.prepare(sr);
     eqLowG = eqBandGain(eqLow);
     eqMidG = eqBandGain(eqMid);
     eqHighG = eqBandGain(eqHigh);
+    eq.setBands(eqLow, eqMid, eqHigh, eqLowG, eqMidG, eqHighG);
   }
 
   void rebuildFilter(float sr) {
@@ -448,6 +507,18 @@ struct Engine {
   std::atomic<bool> reconnecting{false};
   std::atomic<bool> managingStream{false};
   std::vector<float> mixAL, mixAR, mixBL, mixBR;
+  std::atomic<uint32_t> gapMaxUs_{0};
+  std::atomic<int> gapOver12_{0};
+  std::atomic<int> gapOver24_{0};
+  std::atomic<int64_t> lastCbStartNs_{0};
+  int leaveBypassBudget_ = 1;
+  int bufferBursts_ = 8;
+  std::atomic<bool> bufWatchStop_{true};
+  std::thread bufWatch_;
+  int lastXruns_ = 0;
+  MasterLimiter masterLim;
+  MasterLimiter usbLimA;
+  MasterLimiter usbLimB;
 
   Engine() {
 #ifdef __APPLE__
@@ -462,11 +533,20 @@ struct Engine {
       d.stretchInR.assign((size_t)kMaxStretchInFrames, 0.0f);
       d.stretchOutL.assign((size_t)kMaxCallbackFrames, 0.0f);
       d.stretchOutR.assign((size_t)kMaxCallbackFrames, 0.0f);
+      d.bypassOutL.assign((size_t)kMaxCallbackFrames, 0.0f);
+      d.bypassOutR.assign((size_t)kMaxCallbackFrames, 0.0f);
       d.jumpXfL.assign((size_t)kMaxCallbackFrames, 0.0f);
       d.jumpXfR.assign((size_t)kMaxCallbackFrames, 0.0f);
       d.loopXfL.assign((size_t)kMaxStretchInFrames, 0.0f);
       d.loopXfR.assign((size_t)kMaxStretchInFrames, 0.0f);
     }
+    prepareLimiters(48000.0f);
+  }
+
+  void prepareLimiters(float sampleRate) {
+    masterLim.prepare(sampleRate);
+    usbLimA.prepare(sampleRate);
+    usbLimB.prepare(sampleRate);
   }
 
   ~Engine() {
@@ -476,11 +556,12 @@ struct Engine {
     ios_audio_destroy(iosAudio);
     iosAudio = nullptr;
 #endif
-    decks[0].cache.stop();
-    decks[1].cache.stop();
+    decks[0].cache->stop();
+    decks[1].cache->stop();
   }
 
   void applyLoadedDeckSampleRate(int newSr) {
+    prepareLimiters((float)newSr);
     for (auto& d : decks) {
       std::string path;
       double playhead = 0;
@@ -503,19 +584,20 @@ struct Engine {
       }
       if (loaded && !path.empty() && oldSr > 0 && oldSr != newSr) {
         const double scale = (double)newSr / (double)oldSr;
-        d.cache.open(path.c_str(), newSr);
+        d.cache->open(path.c_str(), newSr);
         std::lock_guard<std::mutex> dl(d.mutex);
         d.playhead = playhead * scale;
         d.sampleRate = newSr;
-        d.totalFrames = d.cache.engineFrames();
+        d.totalFrames = d.cache->engineFrames();
         d.flushStretcher();
         d.stretcherReady = false;
         d.stretcherSr = 0;
         d.loaded = d.totalFrames > 1;
         d.playing = wasPlaying && d.loaded;
-        d.hintHot();
+        d.hintHot(false);
         d.rebuildEq((float)newSr);
         d.rebuildFilter((float)newSr);
+        d.emergency.prepare(newSr);
       } else {
         std::lock_guard<std::mutex> dl(d.mutex);
         if (!d.loaded) {
@@ -559,6 +641,7 @@ struct Engine {
 #endif
 
   bool openStream() {
+    stopBufferWatch();
     AtomicFlag busy(managingStream);
     std::lock_guard<std::mutex> lock(streamMutex);
 #ifdef __ANDROID__
@@ -597,7 +680,25 @@ struct Engine {
 
     applyLoadedDeckSampleRate(newSr);
 
+    // Two-deck keylock can stall a callback for about 29 ms. The default
+    // 2-burst buffer is 8 ms, so raise to 8 bursts (capacity on this class of
+    // tablet) and never lower it during the session.
+    const int burst = stream->getFramesPerBurst();
+    const int cap = stream->getBufferCapacityInFrames();
+    if (burst > 0 && cap > 0) {
+      int want = burst * std::max(1, bufferBursts_);
+      if (want > cap) {
+        want = cap;
+      }
+      const auto setBuf = stream->setBufferSizeInFrames(want);
+      LOGI("stream buffer want=%d got=%d cap=%d burst=%d", want,
+           setBuf ? setBuf.value() : -1, cap, burst);
+    }
+
     const oboe::Result result = stream->requestStart();
+    if (result == oboe::Result::OK) {
+      startBufferWatch();
+    }
     return result == oboe::Result::OK;
 #elif defined(__APPLE__)
     if (iosAudio == nullptr) {
@@ -633,7 +734,57 @@ struct Engine {
 #endif
   }
 
+  void startBufferWatch() {
+#ifdef __ANDROID__
+    stopBufferWatch();
+    bufWatchStop_.store(false);
+    lastXruns_ = 0;
+    if (stream) {
+      const auto x = stream->getXRunCount();
+      lastXruns_ = x ? x.value() : 0;
+    }
+    bufWatch_ = std::thread([this]() {
+      while (!bufWatchStop_.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        if (bufWatchStop_.load()) {
+          break;
+        }
+        std::lock_guard<std::mutex> lock(streamMutex);
+        if (!stream) {
+          continue;
+        }
+        const auto x = stream->getXRunCount();
+        const int now = x ? x.value() : lastXruns_;
+        if (now > lastXruns_) {
+          const int burst = stream->getFramesPerBurst();
+          const int cap = stream->getBufferCapacityInFrames();
+          if (burst > 0 && cap > 0) {
+            const int maxBursts = std::max(1, cap / burst);
+            if (bufferBursts_ < maxBursts) {
+              bufferBursts_ += 1;
+              int want = burst * bufferBursts_;
+              if (want > cap) {
+                want = cap;
+              }
+              stream->setBufferSizeInFrames(want);
+            }
+          }
+        }
+        lastXruns_ = now;
+      }
+    });
+#endif
+  }
+
+  void stopBufferWatch() {
+    bufWatchStop_.store(true);
+    if (bufWatch_.joinable()) {
+      bufWatch_.join();
+    }
+  }
+
   void closeStream() {
+    stopBufferWatch();
     AtomicFlag busy(managingStream);
     std::lock_guard<std::mutex> lock(streamMutex);
 #ifdef __ANDROID__
@@ -647,6 +798,25 @@ struct Engine {
       ios_audio_stop(iosAudio);
     }
 #endif
+  }
+
+  void advanceStretchPlayhead(Deck& d, int frames, float rate, bool allowLoopWrap) {
+    d.playhead += (double)frames * (double)rate;
+    if (d.emergency.active) {
+      d.playhead = d.emergency.wrapPlayhead(d.playhead);
+    } else if (allowLoopWrap && d.loopEnabled) {
+      const double sr = (double)std::max(1, d.sampleRate);
+      const double a = d.loopStart * sr;
+      const double b = d.loopEnd * sr;
+      const double len = b - a;
+      if (len > 1.0e-6 && d.playhead >= b) {
+        double rel = std::fmod(d.playhead - a, len);
+        if (rel < 0.0) {
+          rel += len;
+        }
+        d.playhead = a + rel;
+      }
+    }
   }
 
   void renderDeck(Deck& d, float* left, float* right, int frames) {
@@ -732,14 +902,7 @@ struct Engine {
     double meterSq = 0.0;
     int meterCount = 0;
     auto applyFx = [&](float& l, float& r) {
-      const float loL = d.eqLoL.process(l);
-      const float midL = d.eqMidLpL.process(d.eqMidHpL.process(l));
-      const float hiL = d.eqHiL.process(l);
-      l = loL * d.eqLowG + midL * d.eqMidG + hiL * d.eqHighG;
-      const float loR = d.eqLoR.process(r);
-      const float midR = d.eqMidLpR.process(d.eqMidHpR.process(r));
-      const float hiR = d.eqHiR.process(r);
-      r = loR * d.eqLowG + midR * d.eqMidG + hiR * d.eqHighG;
+      d.eq.process(l, r);
       l = d.filtL.process(l);
       r = d.filtR.process(r);
       // Channel meter is post-trim, pre-fader, so the fader does not move it.
@@ -763,12 +926,43 @@ struct Engine {
       d.liveRms.store(coeff * prev + (1.0f - coeff) * block, std::memory_order_relaxed);
     };
 
+    d.maybeEnterEmergency();
+
     if (useKeylock) {
       d.ensureStretcher();
-      if (!d.stretchPrimed) {
+    }
+    if (useKeylock && d.stretcherReady) {
+      bool change = false;
+      bool bypass =
+          d.stretchBypass.update(rate, 1.0f, d.sampleRate, change);
+      if (change && !bypass && leaveBypassBudget_ <= 0) {
+        // Spread two-deck leave across callbacks so one period does not
+        // start both crossfades at once.
+        d.stretchBypass.active = true;
+        bypass = true;
+        change = false;
+      }
+      if (change) {
+        if (!bypass) {
+          leaveBypassBudget_ -= 1;
+          if (!d.stretchPrimed) {
+            d.primeStretcher(rate);
+          }
+          d.stretchBypass.beginCrossfade(d.sampleRate, false);
+        } else if (d.stretchPrimed) {
+          d.stretchBypass.beginCrossfade(d.sampleRate, true);
+        }
+      }
+      const bool fading = d.stretchBypass.xfLeft > 0;
+      // Keep the stretcher warm while bypassed so leaving bypass does not
+      // prime thousands of frames in one callback. Audible output stays bypass.
+      const bool runStretch = true;
+      const bool runBypass = bypass || fading;
+
+      if (runStretch && !d.stretchPrimed) {
         d.primeStretcher(rate);
       }
-      if (d.playhead >= totalFrames - 1) {
+      if (!d.emergency.active && d.playhead >= totalFrames - 1) {
         d.playing = false;
         d.playhead = (double)std::max(0, totalFrames - 1);
         std::fill(left, left + frames, 0.0f);
@@ -776,57 +970,95 @@ struct Engine {
         return;
       }
 
-      d.stretchInAccum += (double)frames * (double)rate;
-      int inN = (int)d.stretchInAccum;
-      d.stretchInAccum -= (double)inN;
-      inN = std::max(1, std::min(inN, (int)d.stretchInL.size()));
+      if (runStretch) {
+        d.stretchInAccum += (double)frames * (double)rate;
+        int inN = (int)d.stretchInAccum;
+        d.stretchInAccum -= (double)inN;
+        inN = std::max(1, std::min(inN, (int)d.stretchInL.size()));
 
-      d.stretchRead = d.readLooped(d.stretchRead, 1.0, d.stretchInL.data(), d.stretchInR.data(),
-                                   inN, allowLoopWrap);
+        d.stretchRead = d.readLooped(d.stretchRead, 1.0, d.stretchInL.data(), d.stretchInR.data(),
+                                     inN, allowLoopWrap);
 
-      float* inPtrs[2] = {d.stretchInL.data(), d.stretchInR.data()};
-      float* outPtrs[2] = {d.stretchOutL.data(), d.stretchOutR.data()};
-      d.stretcher.process(inPtrs, inN, outPtrs, frames);
+        float* inPtrs[2] = {d.stretchInL.data(), d.stretchInR.data()};
+        float* outPtrs[2] = {d.stretchOutL.data(), d.stretchOutR.data()};
+        d.stretcher.process(inPtrs, inN, outPtrs, frames);
+      }
+
+      double bypassNext = d.playhead;
+      if (runBypass) {
+        float* byL = fading ? d.bypassOutL.data() : left;
+        float* byR = fading ? d.bypassOutR.data() : right;
+        bypassNext = d.readLooped(d.playhead, (double)rate, byL, byR, frames, allowLoopWrap);
+      }
 
       for (int i = 0; i < frames; ++i) {
-        float l = d.stretchOutL[i];
-        float r = d.stretchOutR[i];
+        float l = 0.0f;
+        float r = 0.0f;
+        if (fading) {
+          float outG = 0.0f;
+          float inG = 1.0f;
+          if (d.stretchBypass.xfLeft > 0) {
+            const int idx = d.stretchBypass.xfTotal - d.stretchBypass.xfLeft;
+            StretchBypass::equalPower(idx, d.stretchBypass.xfTotal, outG, inG);
+            d.stretchBypass.xfLeft -= 1;
+          }
+          if (d.stretchBypass.xfToBypass) {
+            l = d.stretchOutL[i] * outG + d.bypassOutL[i] * inG;
+            r = d.stretchOutR[i] * outG + d.bypassOutR[i] * inG;
+          } else {
+            l = d.bypassOutL[i] * outG + d.stretchOutL[i] * inG;
+            r = d.bypassOutR[i] * outG + d.stretchOutR[i] * inG;
+          }
+        } else if (bypass) {
+          l = left[i];
+          r = right[i];
+        } else {
+          l = d.stretchOutL[i];
+          r = d.stretchOutR[i];
+        }
         applyFx(l, r);
         left[i] = l;
         right[i] = r;
       }
-      d.playhead += (double)frames * (double)rate;
-      if (allowLoopWrap && d.loopEnabled) {
-        const double sr = (double)std::max(1, d.sampleRate);
-        const double a = d.loopStart * sr;
-        const double b = d.loopEnd * sr;
-        const double len = b - a;
-        if (len > 1.0e-6 && d.playhead >= b) {
-          double rel = std::fmod(d.playhead - a, len);
-          if (rel < 0.0) {
-            rel += len;
-          }
-          d.playhead = a + rel;
+
+      const double before = d.playhead;
+      if (runBypass && !runStretch) {
+        d.playhead = bypassNext;
+        if (d.emergency.active) {
+          d.playhead = d.emergency.wrapPlayhead(d.playhead);
         }
+      } else {
+        advanceStretchPlayhead(d, frames, rate, allowLoopWrap);
       }
-      if (d.playhead >= totalFrames - 1) {
+      if (!d.emergency.active) {
+        d.recordHistory(before, d.playhead);
+      }
+      if (!d.emergency.active && d.playhead >= totalFrames - 1) {
         d.playing = false;
         d.playhead = (double)std::max(0, totalFrames - 1);
       }
+      d.stretchBypass.tickHold(frames);
       publishMeter();
       d.hintHot();
       return;
     }
 
     d.stretchPrimed = false;
+    d.stretchBypass.reset();
 
     // Keylock off: classic resample (pitch follows tempo).
+    const double before = d.playhead;
     d.playhead = d.readLooped(d.playhead, (double)rate, left, right, frames, allowLoopWrap);
+    if (d.emergency.active) {
+      d.playhead = d.emergency.wrapPlayhead(d.playhead);
+    } else {
+      d.recordHistory(before, d.playhead);
+    }
     for (int i = 0; i < frames; ++i) {
       applyFx(left[i], right[i]);
     }
     publishMeter();
-    if (!d.loopEnabled && d.playhead >= totalFrames - 1) {
+    if (!d.emergency.active && !d.loopEnabled && d.playhead >= totalFrames - 1) {
       d.playing = false;
       d.playhead = (double)std::max(0, totalFrames - 1);
     }
@@ -850,25 +1082,33 @@ struct Engine {
 
     if (split) {
       for (int i = 0; i < n; ++i) {
+        mixAL[i] *= m;
+        mixAR[i] *= m;
+        mixBL[i] *= m;
+        mixBR[i] *= m;
+      }
+      usbLimA.processBlock(mixAL.data(), mixAR.data(), n);
+      usbLimB.processBlock(mixBL.data(), mixBR.data(), n);
+      for (int i = 0; i < n; ++i) {
         const int base = i * channels;
-        out[base + 0] = std::max(-1.0f, std::min(1.0f, mixAL[i] * m));
-        out[base + 1] = std::max(-1.0f, std::min(1.0f, mixAR[i] * m));
-        out[base + 2] = std::max(-1.0f, std::min(1.0f, mixBL[i] * m));
-        out[base + 3] = std::max(-1.0f, std::min(1.0f, mixBR[i] * m));
+        // Limiter output is already inside ±0.9999, so the ±1 clamp is a no-op.
+        out[base + 0] = mixAL[i];
+        out[base + 1] = mixAR[i];
+        out[base + 2] = mixBL[i];
+        out[base + 3] = mixBR[i];
         for (int c = 4; c < channels; ++c) {
           out[base + c] = 0.0f;
         }
       }
     } else {
       for (int i = 0; i < n; ++i) {
-        const float l = (mixAL[i] * gainA + mixBL[i] * gainB) * m;
-        const float r = (mixAR[i] * gainA + mixBR[i] * gainB) * m;
-        out[i * channels + 0] = std::max(-1.0f, std::min(1.0f, l));
-        out[i * channels + 1] = std::max(-1.0f, std::min(1.0f, r));
+        out[i * channels + 0] = (mixAL[i] * gainA + mixBL[i] * gainB) * m;
+        out[i * channels + 1] = (mixAR[i] * gainA + mixBR[i] * gainB) * m;
         for (int c = 2; c < channels; ++c) {
           out[i * channels + c] = 0.0f;
         }
       }
+      masterLim.processInterleaved(out, n, channels);
     }
     if (frames > n) {
       std::fill(out + n * channels, out + frames * channels, 0.0f);
@@ -883,7 +1123,28 @@ struct Engine {
     }
     const int ch = std::max(1, s->getChannelCount());
     engineChannels.store(ch);
+    const auto t0 = std::chrono::steady_clock::now();
+    const int64_t startNs =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count();
+    const int64_t prevStart = lastCbStartNs_.load(std::memory_order_relaxed);
+    if (prevStart != 0) {
+      const uint32_t gapUs = (uint32_t)((startNs - prevStart) / 1000);
+      uint32_t prev = gapMaxUs_.load(std::memory_order_relaxed);
+      while (gapUs > prev &&
+             !gapMaxUs_.compare_exchange_weak(prev, gapUs, std::memory_order_relaxed)) {
+      }
+      if (gapUs > 12000) {
+        gapOver12_.fetch_add(1, std::memory_order_relaxed);
+      }
+      if (gapUs > 24000) {
+        gapOver24_.fetch_add(1, std::memory_order_relaxed);
+      }
+    }
+    lastCbStartNs_.store(startNs, std::memory_order_relaxed);
+    leaveBypassBudget_ = 1;
+    rtAudioEnter();
     renderInterleaved(static_cast<float*>(audioData), numFrames, ch);
+    rtAudioLeave();
     return oboe::DataCallbackResult::Continue;
   }
 
@@ -1041,6 +1302,36 @@ int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm
   }
 
   Deck& d = e->decks[deck];
+  auto incoming = std::make_unique<ChunkCache>();
+  if (!incoming->open(path, sr)) {
+    if (djGetLastError()[0] == '\0') {
+      djSetLastError("Couldn't open this file for playback.");
+    }
+    return 0;
+  }
+  incoming->hintEngineFrames(0, (int64_t)sr * 2);
+
+  std::vector<float> wmin, wmax;
+  TrackLevel level;
+  {
+    StreamingDecoder scan;
+    if (!scan.open(path)) {
+      incoming->stop();
+      if (djGetLastError()[0] == '\0') {
+        djSetLastError("Couldn't open this file for playback.");
+      }
+      return 0;
+    }
+    scanWaveform(scan, kWaveformBins, wmin, wmax, &level);
+  }
+
+  incoming->waitChunk(0, 2500);
+  if (incoming->engineFrames() <= 1) {
+    incoming->stop();
+    djSetLastError("Couldn't decode this file.");
+    return 0;
+  }
+
   {
     std::lock_guard<std::mutex> lock(d.mutex);
     d.playing = false;
@@ -1050,35 +1341,14 @@ int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm
     d.gate = 0.0f;
     d.pauseXf = false;
   }
-  if (!d.cache.open(path, sr)) {
-    if (djGetLastError()[0] == '\0') {
-      djSetLastError("Couldn't open this file for playback.");
-    }
-    return 0;
-  }
-  d.cache.hintEngineFrames(0, (int64_t)sr * 2);
-
-  std::vector<float> wmin, wmax;
-  TrackLevel level;
-  {
-    StreamingDecoder scan;
-    if (!scan.open(path)) {
-      d.cache.stop();
-      if (djGetLastError()[0] == '\0') {
-        djSetLastError("Couldn't open this file for playback.");
-      }
-      return 0;
-    }
-    scanWaveform(scan, kWaveformBins, wmin, wmax, &level);
-  }
-
-  d.cache.waitChunk(0, 2500);
+  d.cache->stop();
+  d.cache = std::move(incoming);
 
   std::lock_guard<std::mutex> lock(d.mutex);
   d.path = path;
   d.sampleRate = sr;
   d.channels = 2;
-  d.totalFrames = d.cache.engineFrames();
+  d.totalFrames = d.cache->engineFrames();
   d.playhead = 0;
   d.cuePoint = 0;
   d.playing = false;
@@ -1103,12 +1373,96 @@ int dj_load_with_analysis(DjEngine engine, int deck, const char* path, float bpm
   d.rebuildEq((float)sr);
   d.rebuildFilter((float)sr);
   d.liveRms.store(0.0f, std::memory_order_relaxed);
-  d.hintHot();
+  d.emergency.prepare(sr);
+  d.growReadBuffers(d.maxReadFrames());
+  d.hintHot(false);
   LOGI("loaded deck %d frames=%lld bpm=%.2f key=%d", deck, (long long)d.totalFrames, d.bpm, d.key);
   return d.loaded ? 1 : 0;
 }
 
 const char* dj_last_error(void) { return djGetLastError(); }
+
+int dj_source_lost(DjEngine engine, int deck) {
+  if (deck < 0 || deck > 1) {
+    return 0;
+  }
+  Deck& d = asEngine(engine)->decks[deck];
+  std::lock_guard<std::mutex> lock(d.mutex);
+  return (d.emergency.active || (d.cache && d.cache->sourceLost())) ? 1 : 0;
+}
+
+int dj_source_lost_reason(DjEngine engine, int deck) {
+  if (deck < 0 || deck > 1) {
+    return 0;
+  }
+  Deck& d = asEngine(engine)->decks[deck];
+  std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active) {
+    return d.emergency.reason;
+  }
+  return d.cache ? d.cache->sourceLostReason() : 0;
+}
+
+void dj_debug_inject_read_failure(DjEngine engine, int deck, double seconds) {
+#if defined(NDEBUG)
+  (void)engine;
+  (void)deck;
+  (void)seconds;
+#else
+  if (deck < 0 || deck > 1) {
+    return;
+  }
+  Deck& d = asEngine(engine)->decks[deck];
+  std::lock_guard<std::mutex> lock(d.mutex);
+  if (!d.cache || d.sampleRate < 1) {
+    return;
+  }
+  const int64_t engineFrame = (int64_t)std::llround(seconds * (double)d.sampleRate);
+  d.cache->injectReadFailureAtEngine(engineFrame);
+  d.cache->hintEngineFrames(engineFrame, ChunkCache::kChunkFrames, true);
+#endif
+}
+
+int dj_check_playable(const char* path, char* reason, int reason_len) {
+  djClearLastError();
+  return checkPlayable(path, reason, reason_len) ? 1 : 0;
+}
+
+void* dj_aiff_pcm_open(const char* path) {
+  auto* dec = new StreamingDecoder();
+  if (!dec->open(path) || dec->kind != StreamingDecoder::Kind::Aiff) {
+    delete dec;
+    return nullptr;
+  }
+  return dec;
+}
+
+int dj_aiff_pcm_info(void* handle, int* sample_rate, int* channels, int64_t* frames,
+                     int64_t* declared_frames) {
+  auto* dec = static_cast<StreamingDecoder*>(handle);
+  if (!dec) {
+    return 0;
+  }
+  if (sample_rate) *sample_rate = (int)dec->sampleRate;
+  if (channels) *channels = (int)dec->channels;
+  if (frames) *frames = (int64_t)dec->totalFrames;
+  if (declared_frames) {
+    *declared_frames = (int64_t)(dec->declaredFrames > 0 ? dec->declaredFrames : dec->totalFrames);
+  }
+  return 1;
+}
+
+int dj_aiff_pcm_read(void* handle, float* out, int frames) {
+  auto* dec = static_cast<StreamingDecoder*>(handle);
+  if (!dec || !out || frames <= 0) {
+    return 0;
+  }
+  return (int)dec->readNative(out, (uint64_t)frames);
+}
+
+void dj_aiff_pcm_close(void* handle) {
+  delete static_cast<StreamingDecoder*>(handle);
+}
 
 int dj_analyze_file(const char* path, float* bpm, int* key, float* beat_offset) {
   if (!path) {
@@ -1159,8 +1513,9 @@ void dj_unload(DjEngine engine, int deck) {
     d.liveRms.store(0.0f, std::memory_order_relaxed);
     d.totalFrames = 0;
     d.path.clear();
+    d.emergency.clear();
   }
-  d.cache.stop();
+  d.cache->stop();
 }
 
 void dj_play(DjEngine engine, int deck, int playing) {
@@ -1184,6 +1539,9 @@ void dj_seek(DjEngine engine, int deck, double seconds) {
   }
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active || (d.cache && d.cache->sourceLost())) {
+    return;
+  }
   const double maxFrame = d.totalFrames < 2 ? 0.0 : (double)d.totalFrames - 1.0;
   const double dest =
       std::max(0.0, std::min(seconds * (double)std::max(1, d.sampleRate), maxFrame));
@@ -1205,6 +1563,9 @@ void dj_jump_cue(DjEngine engine, int deck) {
   }
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active || (d.cache && d.cache->sourceLost())) {
+    return;
+  }
   d.commitJumpTo(d.cuePoint * (double)d.sampleRate);
 }
 
@@ -1380,6 +1741,9 @@ void dj_set_loop(DjEngine engine, int deck, int enabled, float bars) {
   }
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active || (d.cache && d.cache->sourceLost())) {
+    return;
+  }
   d.loopBars = std::max(0.25f, std::min(8.0f, bars));
   const bool wasOn = d.loopEnabled;
   d.loopEnabled = enabled != 0;
@@ -1427,6 +1791,9 @@ void dj_jump_hotcue(DjEngine engine, int deck, int index) {
   }
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active || (d.cache && d.cache->sourceLost())) {
+    return;
+  }
   if (d.hotcues[index] >= 0) {
     d.commitJumpTo(d.hotcues[index] * (double)d.sampleRate);
   }
@@ -1456,6 +1823,9 @@ void dj_beat_jump(DjEngine engine, int deck, int beats) {
   }
   Deck& d = asEngine(engine)->decks[deck];
   std::lock_guard<std::mutex> lock(d.mutex);
+  if (d.emergency.active || (d.cache && d.cache->sourceLost())) {
+    return;
+  }
   const double delta = (60.0 / (double)std::max(1.0f, d.bpm)) * (double)beats;
   const double dest = std::max(0.0, d.playhead + delta * (double)d.sampleRate);
   d.commitJumpTo(dest, d.loopEnabled, delta);
@@ -1523,6 +1893,31 @@ int dj_stream_info(DjEngine engine, int* sample_rate, int* frames_per_burst, int
 
 } // extern "C"
 
+extern "C" void dj_rt_alloc_reset(void) { rtAudioAllocReset(); }
+
+extern "C" uint64_t dj_rt_alloc_count(void) { return rtAudioAllocCount(); }
+
+extern "C" void dj_gap_reset(DjEngine engine) {
+  auto* e = asEngine(engine);
+  if (!e) {
+    return;
+  }
+  e->gapMaxUs_.store(0, std::memory_order_relaxed);
+  e->gapOver12_.store(0, std::memory_order_relaxed);
+  e->gapOver24_.store(0, std::memory_order_relaxed);
+  e->lastCbStartNs_.store(0, std::memory_order_relaxed);
+}
+
+extern "C" void dj_gap_get(DjEngine engine, uint32_t* maxUs, int* over12, int* over24) {
+  auto* e = asEngine(engine);
+  if (!e) {
+    return;
+  }
+  if (maxUs) *maxUs = e->gapMaxUs_.load(std::memory_order_relaxed);
+  if (over12) *over12 = e->gapOver12_.load(std::memory_order_relaxed);
+  if (over24) *over24 = e->gapOver24_.load(std::memory_order_relaxed);
+}
+
 #ifdef __ANDROID__
 extern "C" JNIEXPORT void JNICALL
 Java_es_manifold_sidedeck_UsbPlayer_usbRender(JNIEnv* env, jclass, jlong handle, jobject jbuf,
@@ -1534,6 +1929,10 @@ Java_es_manifold_sidedeck_UsbPlayer_usbRender(JNIEnv* env, jclass, jlong handle,
   if (buf == nullptr) {
     return;
   }
-  asEngine(reinterpret_cast<DjEngine>(handle))->renderInterleaved(buf, (int)frames, (int)channels);
+  auto* engine = asEngine(reinterpret_cast<DjEngine>(handle));
+  engine->leaveBypassBudget_ = 1;
+  rtAudioEnter();
+  engine->renderInterleaved(buf, (int)frames, (int)channels);
+  rtAudioLeave();
 }
 #endif

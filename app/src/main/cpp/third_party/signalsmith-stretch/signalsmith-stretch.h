@@ -80,7 +80,7 @@ struct SignalsmithStretch {
 		bands = int(stft.bands());
 		_channelBands.assign(bands*channels, Band());
 		
-		peaks.reserve(bands/2);
+		peaks.reserve(bands);
 		energy.resize(bands);
 		smoothedEnergy.resize(bands);
 		outputMap.resize(bands);
@@ -91,6 +91,8 @@ struct SignalsmithStretch {
 
 		tmpProcessBuffer.resize(blockSamples + intervalSamples);
 		tmpPreRollBuffer.resize(outputLatency()*channels);
+		tmpProcessBuffer.reserve(blockSamples + intervalSamples);
+		tmpPreRollBuffer.reserve(outputLatency()*channels);
 	}
 	// For querying the existing config
 	int blockSamples() const {
@@ -138,24 +140,29 @@ struct SignalsmithStretch {
 	// You should ideally feed it `seekLength()` frames of input, unless it's directly after a `.reset()` (in which case `.outputSeek()` might be a better choice)
 	template<class Inputs>
 	void seek(Inputs &&inputs, int inputSamples, double playbackRate) {
-		tmpProcessBuffer.resize(0);
-		tmpProcessBuffer.resize(stft.blockSamples() + stft.defaultInterval());
+		const int seekBuf = int(stft.blockSamples() + stft.defaultInterval());
+		if ((int)tmpProcessBuffer.size() < seekBuf) {
+			tmpProcessBuffer.resize(seekBuf);
+		}
 
-		int startIndex = std::max<int>(0, inputSamples - int(tmpProcessBuffer.size())); // start position in input
-		int padStart = int(tmpProcessBuffer.size() + startIndex) - inputSamples; // start position in tmpProcessBuffer
+		int startIndex = std::max<int>(0, inputSamples - seekBuf); // start position in input
+		int padStart = seekBuf + startIndex - inputSamples; // start position in tmpProcessBuffer
 
 		Sample totalEnergy = 0;
 		for (int c = 0; c < channels; ++c) {
 			auto &&inputChannel = inputs[c];
+			for (int i = 0; i < padStart; ++i) {
+				tmpProcessBuffer[i] = 0;
+			}
 			for (int i = startIndex; i < inputSamples; ++i) {
 				Sample s = inputChannel[i];
 				totalEnergy += s*s;
 				tmpProcessBuffer[i - startIndex + padStart] = s;
 			}
 			
-			stft.writeInput(c, tmpProcessBuffer.size(), tmpProcessBuffer.data());
+			stft.writeInput(c, seekBuf, tmpProcessBuffer.data());
 		}
-		stft.moveInput(tmpProcessBuffer.size());
+		stft.moveInput(seekBuf);
 		if (totalEnergy >= noiseFloor) {
 			silenceCounter = 0;
 			silenceFirst = true;
@@ -181,7 +188,9 @@ struct SignalsmithStretch {
 		int seekSamples = inputLength - surplusInput;
 		seek(inputs, seekSamples, playbackRate);
 		
-		tmpPreRollBuffer.resize(outputLatency()*channels);
+		if ((int)tmpPreRollBuffer.size() < outputLatency()*channels) {
+			tmpPreRollBuffer.resize(outputLatency()*channels);
+		}
 		struct BufferOutput {
 			Sample *samples;
 			int length;
@@ -215,7 +224,9 @@ struct SignalsmithStretch {
 		auto copyInput = [&](int toIndex){
 
 			int length = std::min<int>(int(stft.blockSamples() + stft.defaultInterval()), toIndex - prevCopiedInput);
-			tmpProcessBuffer.resize(length);
+			if ((int)tmpProcessBuffer.size() < length) {
+				tmpProcessBuffer.resize(length);
+			}
 			int offset = toIndex - length;
 			for (int c = 0; c < channels; ++c) {
 				auto &&inputBuffer = inputs[c];
@@ -440,7 +451,9 @@ struct SignalsmithStretch {
 		if (outputBlock > 0) process(zeros, outputBlock*playbackRate, outputs, outputBlock);
 
 		int tailSamples = outputSamples - outputBlock; // at most one interval
-		tmpProcessBuffer.resize(tailSamples);
+		if ((int)tmpProcessBuffer.size() < tailSamples) {
+			tmpProcessBuffer.resize(tailSamples);
+		}
 		stft.finishOutput(1);
 		for (int c = 0; c < channels; ++c) {
 			stft.readOutput(c, tailSamples, tmpProcessBuffer.data());
